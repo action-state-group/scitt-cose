@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Northwind Demo Bank — disputed-refund capsule chain fixture generator.
 
-Emits a two-capsule chain demonstrating the Agent Action Capsule spec
+Emits a three-capsule chain demonstrating the Agent Action Capsule spec
 on the live SCITT transparency surface.  All content is SYNTHETIC —
 fictional bank name, fictional parties, labeled as demonstration records.
 Do NOT use real customer data or real bank names here.
@@ -23,7 +23,10 @@ Outputs (in --output directory):
 Run once to generate; the witness results are committed so the demo can
 reproduce the same permalinks without re-witnessing.
 
-HOLD on publish-permalinks until verify.agentactioncapsule.org P1 deploys.
+Needs agent-action-capsule 0.1.0 exactly (pip install
+"agent-action-capsule==0.1.0"): it uses emit(), which that package removed in
+0.10.0, and 0.1.0 is the version that reproduces the committed fixtures byte
+for byte.
 """
 from __future__ import annotations
 
@@ -36,14 +39,21 @@ from pathlib import Path
 # ---------------------------------------------------------------------------
 # Imports from the installed packages
 # ---------------------------------------------------------------------------
-from agent_action_capsule import (
-    ConstraintRecord,
-    Disposition,
-    EffectRecord,
-    emit,
-    json_digest,
-)
-from agent_action_capsule.anchor import submit_anchor
+try:
+    from agent_action_capsule import (
+        ConstraintRecord,
+        Disposition,
+        EffectRecord,
+        emit,
+        json_digest,
+    )
+    from agent_action_capsule.anchor import submit_anchor
+except ImportError as exc:  # emit() was removed in agent-action-capsule 0.10.0
+    raise SystemExit(
+        "this demo needs agent-action-capsule 0.1.0, which reproduces the "
+        'committed fixtures: pip install "agent-action-capsule==0.1.0" '
+        f"({exc})"
+    ) from exc
 
 
 def _sha256_jcs(obj: object) -> str:
@@ -499,7 +509,7 @@ def main(argv: list[str] | None = None) -> None:
                 "anchored": False,
             }
 
-    # Add permalink stubs (will be live after P1 deploy)
+    # Permalink stubs (these /c/ URLs do not resolve; see demo/README.md)
     for _label, meta in anchor_results["capsules"].items():
         meta["permalink_stub"] = (
             f"https://verify.agentactioncapsule.org/c/{meta['capsule_id']}"
@@ -524,7 +534,7 @@ def main(argv: list[str] | None = None) -> None:
         if f.is_file():
             print(f"  {f.relative_to(out.parent)}")
     print(
-        "\nPermalink format (HOLD until P1 deploy): "
+        "\nPermalink stub format (does not resolve; see demo/README.md): "
         "https://verify.agentactioncapsule.org/c/<capsule_id>"
     )
 

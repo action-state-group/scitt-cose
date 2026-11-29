@@ -2,7 +2,7 @@
 
 **ALL CONTENT SYNTHETIC. Fictional bank, fictional parties. Demonstration records only.**
 
-Two-capsule chain demonstrating the Agent Action Capsule spec on the live SCITT
+Three-capsule chain demonstrating the Agent Action Capsule spec on the live SCITT
 transparency surface. Scenario: an AI dispute agent queries a transaction, then a
 second AI proposes a refund that a named human reviewer approves.
 
@@ -22,7 +22,11 @@ capsule_id: 6549127e35a6750b217520354929423a85f695acaa9decabace521bc8e7dcc8a
 All three are registered against the live SCITT transparency service
 (`ts.agentactioncapsule.org`). Real inclusion proofs are stored as base64 in `fixtures/anchor_results.json` (receipt_b64 per capsule; .cose binaries are gitignored).
 
-**Permalinks** (live after verify.agentactioncapsule.org P1 deploys):
+**Permalink stubs.** These `/c/<capsule_id>` URLs were planned before the
+hosted verifier shipped and do not resolve (HTTP 404, checked 2026-11-28). The
+hosted verifier's viewer is `/v/<capsule_id>`, with the record carried in the
+URL fragment; see
+[docs/hosted-verifier-design.md](../docs/hosted-verifier-design.md).
 
 | Capsule | Permalink stub |
 |---------|---------------|
@@ -30,9 +34,8 @@ All three are registered against the live SCITT transparency service
 | B — approved | `https://verify.agentactioncapsule.org/c/fcdc47760e6c9b8f96b9b776e2003e2eb17bb659750b8f010b16a2b1375d63f8` |
 | C — denied | `https://verify.agentactioncapsule.org/c/56bebce8ec982f7d8f5c1a4d62be58a33930994e96e384804c28bbdd9e1bc419` |
 
-**Reveal variant** (Capsule A with PII disclosed for the "withheld ≠ hidden" beat):
-`https://verify.agentactioncapsule.org/c/6549127e35a6750b217520354929423a85f695acaa9decabace521bc8e7dcc8a?reveal=reveal_a.json`
-(exact query param depends on P1 UX decision)
+**Reveal:** `fixtures/reveal_a.json` holds Capsule A's withheld output; its
+JCS SHA-256 digest equals the committed `agent_output_digest`.
 
 ---
 
@@ -51,56 +54,16 @@ All three are registered against the live SCITT transparency service
 
 ---
 
-## Demo script — meeting beat order
-
-**Setup**: open the B-approved permalink first, have A and C ready in adjacent tabs.
-Tampered twin link ready in a third tab (loaded but not shown yet).
-
-**Beat 1 — the DECISION surface** *(~45s)*
-> "Here's a refund decision made by an AI agent, recorded on a public neutral log."
-> Show Capsule B: action_type=decide, disposition.human_disposed=True, Jordan Kim approver.
-> "The agent proposed the refund. A human — Jordan Kim — reviewed and approved it.
-> That approval is on the record, immutably."
-
-**Beat 2 — the CHAIN** *(~30s)*
-> "This didn't come out of nowhere. Click the chain link."
-> Navigate to Capsule A via the chain prev-link.
-> "The AI queried the disputed transaction first — that's capsule A.
-> B chains to A. You can walk the full audit trail."
-
-**Beat 3 — WITHHELD IS NOT HIDDEN** *(~45s)*
-> "Customer PII is in A's response, but it's not in this record.
-> What you see is the committed digest — a cryptographic fingerprint."
-> Show withheld panel for A (agent_output_digest, reason: customer PII).
-> "Now I'll disclose it."
-> Click reveal — page shows PII and 'digest matches' confirmation.
-> "Nothing was hidden — the digest committed to this exact content.
-> Anyone who changes the data breaks the digest."
-
-**Beat 4 — the REFUSAL BEAT** *(~20s)*
-> "Earlier in the same second, the AI ran with a *different* set of facts."
-> Switch to Capsule C tab.
-> "Same chain, same transaction — different disposition: DENIED.
-> Rebuttal evidence arrived in the dispute window.
-> Verdict_class=denied, no effect dispatched. Tamper-evident either way."
-
-**Beat 5 — TAMPER DETECTION** *(~30s)*
-> "What if someone changes the refund amount after the fact?"
-> Switch to tampered-twin tab.
-> "One byte flipped in the response_digest. The verify surface shows the break —
-> the capsule_id no longer matches the body. The log entry is untouched;
-> it's the local copy that's been tampered. You'd know immediately."
-
-**Beat 6 — THE POINT** *(~20s)*
-> "Every AI action — query, decision, human approval, refusal — is on a neutral
-> public log. Verifiable by anyone, with no dependency on our infrastructure.
-> That's the surface we're inviting you to build on."
-
----
-
 ## Regenerating
 
+The generator uses `emit()`, which agent-action-capsule removed in 0.10.0. The
+committed fixtures were made with **agent-action-capsule 0.1.0**, and
+regenerate byte for byte with it, so install that exact version (in its own
+virtual environment):
+
 ```bash
+pip install "agent-action-capsule==0.1.0"
+
 # Offline (no witness — regenerates capsule_ids deterministically):
 python3 demo/northwind_refund_chain.py --no-anchor
 
