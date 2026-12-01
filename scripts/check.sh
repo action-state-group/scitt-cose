@@ -18,7 +18,7 @@ for py in 3.9 3.12; do
   VIRTUAL_ENV="$tmp/test-$py" uv pip install -q -e ".[dev,serve]"
   SCITT_REQUIRE_GO=1 SCITT_REQUIRE_RUST=1 "$tmp/test-$py/bin/python" -m pytest -q
   "$tmp/test-$py/bin/python" -m ruff check .
-  "$tmp/test-$py/bin/python" -m pytest -q .github/test_release.py .github/test_leak_lint.py
+  "$tmp/test-$py/bin/python" -m pytest -q .github/test_release.py .github/test_leak_lint.py .github/test_hostname_lint.py
 done
 
 # ci.yml third-party-oracle.

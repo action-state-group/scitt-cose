@@ -495,5 +495,25 @@ def test_a_lockfile_url_value_is_still_checked_for_bracketed_ids(tmp_path):
     assert "bracketed-id" in result.stdout
 
 
+# ---- tracked-file listing ---------------------------------------------------------------------
+
+#: Tracked names `git ls-files` quotes without `-z` (non-ASCII, newline, double quote), plus a
+#: plain name and one with a space as controls. Each must still be scanned.
+UNUSUAL_NAMES = ["plain.md", "caf\u00e9.md", "with space.md", "new\nline.md", 'quo"te.md']
+
+
+@pytest.mark.parametrize("name", UNUSUAL_NAMES, ids=["plain", "non-ascii", "space", "newline", "quote"])
+def test_a_tracked_file_with_an_unusual_name_is_scanned(tmp_path, name):
+    repo = _init_repo(tmp_path)
+    # Pin git's default, so a global `core.quotePath false` cannot hide the quoting this
+    # test guards against.
+    subprocess.run(["git", "config", "core.quotePath", "true"], cwd=repo, check=True)
+    _write(repo, name, "See [unusual-name-internal-task-id] for context.\n")
+    _commit_all(repo)
+    result = _run(repo)
+    assert result.returncode == 1, result.stdout
+    assert f"{name}:1:bracketed-id" in result.stdout
+
+
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__, "-v"]))
