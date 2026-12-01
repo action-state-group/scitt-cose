@@ -49,7 +49,7 @@ jobs:
       - name: Lint
         run: python -m ruff check .
       - name: Release helper and leak-lint tests
-        run: python -m pytest -q .github/test_release.py .github/test_leak_lint.py
+        run: python -m pytest -q .github/test_release.py .github/test_leak_lint.py .github/test_hostname_lint.py
 
   third-party-oracle:
     # The pycose oracle skips itself on cbor2>=6 (pycose 1.1 limitation). The

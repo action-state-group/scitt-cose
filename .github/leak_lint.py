@@ -50,6 +50,7 @@ Exit 0 = clean; 1 = leak(s) found (prints file:line:class).
 from __future__ import annotations
 
 import base64
+import os
 import re
 import subprocess
 import sys
@@ -215,10 +216,11 @@ def term_text(name: str, line: str) -> str:
 
 
 def _tracked_files(root: Path) -> list[Path]:
-    out = subprocess.run(
-        ["git", "ls-files"], cwd=root, capture_output=True, text=True, check=True
-    )
-    return [root / p for p in out.stdout.splitlines() if p]
+    """Every tracked path, exactly. ``-z`` separates names with NUL and never
+    quotes them: without it, a name holding a non-ASCII character, a newline
+    or a double quote comes back quoted, names no file, and would be skipped."""
+    out = subprocess.run(["git", "ls-files", "-z"], cwd=root, capture_output=True, check=True)
+    return [root / os.fsdecode(p) for p in out.stdout.split(b"\0") if p]
 
 
 #: A comment line in the allowlist file is `#` followed by whitespace or end-of-line -- NOT
