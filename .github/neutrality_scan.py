@@ -200,9 +200,9 @@ def _reveal_matches() -> bool:
     Redaction is the DEFAULT, and the caller must opt in. The reserved list is
     withheld from this repository precisely so that it is not public; echoing a
     matched term back into a build log republishes the very thing the gate
-    exists to protect. Under ``pull_request_target`` the scan is reachable from
-    a fork, so on an untrusted run an outsider could recover the list one term
-    at a time by submitting a wordlist and reading the output. Actions' log
+    exists to protect. A pull request run is public and its workflow file is
+    editable by the PR, so an outsider with the secret in reach could recover
+    the list one term at a time by submitting a wordlist and reading the output. Actions' log
     masking does not help here: it masks the whole ``NEUTRALITY_TERMS`` JSON
     payload, not the individual terms this script parses out and re-emits.
 
@@ -216,8 +216,8 @@ def _reveal_matches() -> bool:
     time.
 
     THIS ENVIRONMENT VARIABLE IS THE WHOLE SECURITY BOUNDARY. The workflow is the
-    only intended caller: it grants the opt-in only when the run is not
-    ``pull_request_target`` or the head repository equals the base. It reads as a
+    only intended caller: it grants the opt-in only on push and
+    workflow_dispatch runs, never on a pull request. It reads as a
     convenience toggle and is not one.
     """
     return os.environ.get("NEUTRALITY_REVEAL", "").strip().lower() in (
@@ -549,8 +549,8 @@ def main(argv: list[str] | None = None) -> int:
             # Untrusted run: verdict only. The location count is the same oracle
             # at lower resolution, so it is withheld too.
             print(
-                "neutrality: content check failed. Details are withheld on fork "
-                "runs; a maintainer can re-run this gate on a trusted event."
+                "neutrality: content check failed. Details are withheld on pull "
+                "request runs; a maintainer reproduces it by running the base commit's copy of this script on the PR files with the term list."
             )
             return 1
         # "location(s)", not "hit(s)": a redacted entry collapses every hit on a
