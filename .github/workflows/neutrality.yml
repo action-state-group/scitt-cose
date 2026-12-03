@@ -30,8 +30,8 @@
 #     ./base), and the PR head is checked out separately into ./pr and only read
 #     as text by that scanner. Nothing from ./pr is ever executed, built or
 #     installed.
-#   - Matched terms stay redacted in the public log on every pull request run;
-#     only push and workflow_dispatch runs on main print them.
+#   - Matched terms stay redacted in the public log on every run (see LOG
+#     REDACTION below).
 #
 # TRUST MODEL: under `pull_request` this workflow file itself runs from the PR's
 # merge commit, so ANY pull request, a collaborator's or a fork's, can edit it
@@ -48,6 +48,24 @@
 # Scanning head.sha (what the contributor actually wrote) rather than the merge
 # ref is deliberate: `main` is independently gated on push, and a pinned sha
 # avoids a race with concurrent pushes to main.
+#
+# LOG REDACTION: the scan step pins NEUTRALITY_REVEAL to "false" on every
+# event (push, workflow_dispatch and pull_request), so a failing run prints one
+# constant verdict and never a matched term, path, line or count. This
+# repository and its Actions logs are public, and GitHub masks only the whole
+# NEUTRALITY_TERMS value, not each term the scanner parses out of it. Never set
+# the opt-in in a workflow, and never rerun on another CI event to see the
+# detail. A maintainer reproduces the run locally instead, with the term list
+# supplied locally, in the same layout as CI so a pull request's own scanner
+# never sees the list:
+#   - pull request: check out the PR's base commit into ./base (its scanner
+#     runs) and the PR head separately into ./pr (read as text only), then run
+#     the base scanner on ./pr;
+#   - push or workflow_dispatch: check out the commit that triggered the run
+#     into ./base and run its own scanner on it (ROOT is base).
+# From the directory holding ./base, with ROOT set to pr or base:
+#
+#   NEUTRALITY_REVEAL=1 NEUTRALITY_TERMS='<term list JSON>' python base/.github/neutrality_scan.py "$ROOT"
 #
 # To make this a required pre-merge gate, enable branch protection on `main`
 # and require the "neutrality" status check (repo Settings -> Branches).
@@ -141,14 +159,13 @@ jobs:
         env:
           NEUTRALITY_TERMS: ${{ secrets.NEUTRALITY_TERMS }}
           SCAN_ROOT: ${{ github.event_name == 'pull_request' && format('{0}/pr', github.workspace) || format('{0}/base', github.workspace) }}
-          # Print matched terms ONLY on push to main and workflow_dispatch on
-          # main. Pull request logs are public and the workflow file is
-          # PR-editable, so they carry one constant verdict with no term, path,
-          # line or count; a maintainer reproduces a hit by running the scanner
-          # locally on the PR files with the term list. Actions' log masking
-          # does not cover this: it masks the whole NEUTRALITY_TERMS JSON, not
-          # the individual terms the scanner parses out and re-emits.
-          NEUTRALITY_REVEAL: ${{ github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') }}
+          # Never print matched terms in CI, on any event: the Actions log is
+          # public, and GitHub masks only the whole NEUTRALITY_TERMS JSON, not
+          # the individual terms the scanner parses out and re-emits. A hit
+          # yields one constant verdict; for the detail, run the scanner
+          # locally as LOG REDACTION above says. The scanner's self-test checks
+          # that this stays the literal "false" on this step.
+          NEUTRALITY_REVEAL: "false"
         # The scanner enumerates via `git ls-files` with cwd=ROOT, so a separate
         # checkout directory works unmodified. Only base's copy of the script is
         # ever invoked.
