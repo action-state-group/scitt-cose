@@ -252,8 +252,12 @@ def _reveal_matches() -> bool:
     out separately, never the pull request's own scanner), never a rerun on
     another CI event.
 
-    THIS ENVIRONMENT VARIABLE IS THE WHOLE SECURITY BOUNDARY. It reads as a
-    convenience toggle and is not one.
+    THIS FUNCTION IS THE SCANNER'S SECURITY BOUNDARY. ``NEUTRALITY_REVEAL`` reads
+    as a convenience toggle and is not one. What the scanner itself guarantees
+    is narrow: the trusted scanner refuses the opt-in whenever its own process
+    sees ``GITHUB_ACTIONS=true``. Which scanner runs, and with what
+    environment, is the workflow's to keep right (its LOG REDACTION and trust
+    notes); review a workflow change with that in mind.
     """
     if os.environ.get("GITHUB_ACTIONS", "").strip().lower() == "true":
         return False
