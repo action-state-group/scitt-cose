@@ -33,12 +33,15 @@ included, a failing run prints one constant verdict: no term, path, line or
 count. Opt in on a local run only. CI never does: the workflow pins it to
 ``"false"`` on every event, because the Actions log is public and GitHub masks
 only the whole ``NEUTRALITY_TERMS`` value, not each term this script parses out
-of it. For the detail behind a red CI run, run this scanner locally with
-``NEUTRALITY_REVEAL=1`` and the term list in ``NEUTRALITY_TERMS``, in the layout
-the LOG REDACTION note in ``.github/workflows/neutrality.yml`` gives: for a pull
-request, the base commit's copy of this script on the PR head checked out
-separately; for a push or dispatch run, the triggering commit's own copy on that
-commit. Never run a pull request's own copy with a real term list.
+of it. Under GitHub Actions (``GITHUB_ACTIONS=true``) the opt-in is refused
+outright, so a pull request that changes the pin in its own workflow copy still
+gets only the verdict. For the detail behind a red CI run, run this scanner
+locally with ``NEUTRALITY_REVEAL=1`` and the term list in
+``NEUTRALITY_TERMS``, in the layout the LOG REDACTION note in
+``.github/workflows/neutrality.yml`` gives: for a pull request, the base
+commit's copy of this script on the PR head checked out separately; for a push
+or dispatch run, the triggering commit's own copy on that commit. Never run a
+pull request's own copy with a real term list.
 
 Usage: python .github/neutrality_scan.py [ROOT=.]
        python .github/neutrality_scan.py --self-test
@@ -65,10 +68,11 @@ SCAN_SUFFIXES = (
 #: CI run. It is constant so the public log carries nothing that varies with the
 #: scanned content.
 CI_VERDICT = (
-    "neutrality: content check failed. Details are withheld in CI; run "
-    ".github/neutrality_scan.py locally with NEUTRALITY_REVEAL=1 and the term "
-    "list in NEUTRALITY_TERMS, as .github/workflows/neutrality.yml describes, "
-    "to see them."
+    "neutrality: content check failed. Details are withheld in CI; to see them, "
+    "run the trusted scanner locally with NEUTRALITY_REVEAL=1 and the term list "
+    "in NEUTRALITY_TERMS, as the LOG REDACTION note in "
+    ".github/workflows/neutrality.yml says (for a pull request, the base "
+    "commit's scanner over the head; never the pull request's own scanner)."
 )
 
 #: The workflow that runs this scanner in CI, checked by the self-test. In CI
@@ -237,13 +241,26 @@ def _reveal_matches() -> bool:
 
     The same holds for push and dispatch runs on main: their Actions log is
     public too, so CI never opts in. The workflow pins ``NEUTRALITY_REVEAL`` to
-    ``"false"`` on every event, and the self-test checks that pin. The only
-    intended opt-in is a maintainer's local run with the term list supplied
-    locally, never a rerun on another CI event.
+    ``"false"`` on every event, and the self-test checks that pin. Under GitHub
+    Actions (``GITHUB_ACTIONS=true``) the opt-in is refused outright as well: a
+    pull request runs its own copy of the workflow but the base commit's
+    scanner, and the self-test reads the base commit's workflow, so a pull
+    request that changed the pin back would otherwise print terms in its own
+    public run. The pin stays as a second safeguard. The only intended opt-in is
+    a maintainer's local run of the trusted scanner with the term list supplied
+    locally (for a pull request, the base commit's scanner over the head checked
+    out separately, never the pull request's own scanner), never a rerun on
+    another CI event.
 
-    THIS ENVIRONMENT VARIABLE IS THE WHOLE SECURITY BOUNDARY. It reads as a
-    convenience toggle and is not one.
+    THIS FUNCTION IS THE SCANNER'S SECURITY BOUNDARY. ``NEUTRALITY_REVEAL`` reads
+    as a convenience toggle and is not one. What the scanner itself guarantees
+    is narrow: the trusted scanner refuses the opt-in whenever its own process
+    sees ``GITHUB_ACTIONS=true``. Which scanner runs, and with what
+    environment, is the workflow's to keep right (its LOG REDACTION and trust
+    notes); review a workflow change with that in mind.
     """
+    if os.environ.get("GITHUB_ACTIONS", "").strip().lower() == "true":
+        return False
     return os.environ.get("NEUTRALITY_REVEAL", "").strip().lower() in (
         "1", "true", "yes", "on",
     )
@@ -482,37 +499,50 @@ def _run_self_tests() -> None:
     # Default must be redacted: an unset NEUTRALITY_REVEAL is the untrusted
     # case, and this is the assertion that keeps redaction opt-in rather than
     # opt-out if the env plumbing is ever changed.
-    for value, expected in (("", False), ("0", False), ("no", False),
-                            ("1", True), ("true", True), ("YES", True)):
-        prior = os.environ.get("NEUTRALITY_REVEAL")
+    # Under GitHub Actions no value opts in, whatever the workflow sets; a local
+    # run (GITHUB_ACTIONS unset) keeps the opt-in.
+    for value, actions, expected in (
+        ("", "", False), ("0", "", False), ("no", "", False), ("false", "", False),
+        ("1", "", True), ("true", "", True), ("YES", "", True),
+        ("1", "true", False), ("true", "TRUE", False), ("", "true", False),
+    ):
+        names = ("NEUTRALITY_REVEAL", "GITHUB_ACTIONS")
+        priors = {name: os.environ.get(name) for name in names}
         try:
-            if value:
-                os.environ["NEUTRALITY_REVEAL"] = value
-            else:
-                os.environ.pop("NEUTRALITY_REVEAL", None)
+            for name, v in zip(names, (value, actions)):
+                if v:
+                    os.environ[name] = v
+                else:
+                    os.environ.pop(name, None)
             if _reveal_matches() is not expected:
                 errors.append(
                     f"reveal-env test failed: NEUTRALITY_REVEAL={value!r} "
-                    f"should be {expected}"
+                    f"GITHUB_ACTIONS={actions!r} should be {expected}"
                 )
         finally:
-            if prior is None:
-                os.environ.pop("NEUTRALITY_REVEAL", None)
-            else:
-                os.environ["NEUTRALITY_REVEAL"] = prior
+            for name, v in priors.items():
+                if v is None:
+                    os.environ.pop(name, None)
+                else:
+                    os.environ[name] = v
 
     # CI output carries NOTHING that varies with the input. Redacting the term
     # is not enough: path:line describes the scanned content, so one candidate
     # per line turns the log into a per-line oracle. This asserts the whole-run
     # output (stdout and stderr), not scan()'s return value, because the process
     # output is what the log sees. It covers both forms without the opt-in: the
-    # variable unset, and the literal "false" the workflow sets on every CI run.
+    # variable unset, and the literal "false" the workflow sets on every CI run;
+    # and, under GitHub Actions, every value including a truthy one, which is
+    # what a pull request that changed the pin in its own workflow copy gets.
     # The scanner runs as a child process, as in CI, so a write that bypasses
     # sys.stdout or sys.stderr is caught as well. The child gets only the
     # placeholder term list: any term list or opt-in in the caller's
     # environment is dropped.
-    for reveal_env in (None, "false"):
+    for reveal_env, actions in ((None, None), ("false", None), (None, "true"),
+                                ("false", "true"), ("1", "true")):
         label = "unset" if reveal_env is None else repr(reveal_env)
+        if actions is not None:
+            label += f", GITHUB_ACTIONS={actions}"
         with tempfile.TemporaryDirectory() as td:
             first = Path(td) / "first"
             first.mkdir()
@@ -535,6 +565,8 @@ def _run_self_tests() -> None:
                    "NEUTRALITY_TERMS": json.dumps({"substring": [secret_term]})}
             if reveal_env is not None:
                 env["NEUTRALITY_REVEAL"] = reveal_env
+            if actions is not None:
+                env["GITHUB_ACTIONS"] = actions
             for tree in (first, other):
                 r = subprocess.run(
                     [sys.executable, "-I", str(Path(__file__).resolve()), str(tree)],
@@ -553,8 +585,34 @@ def _run_self_tests() -> None:
     if secret_term in CI_VERDICT.lower():
         errors.append("CI-output test failed: the verdict itself names the stand-in term")
 
-    # The CI decision lives in the workflow: the scan step must pin the opt-in
-    # to the literal "false" on every event, never compute it.
+    # The local opt-in still works end to end: with GITHUB_ACTIONS unset and
+    # NEUTRALITY_REVEAL=1, the CLI prints the detail the verdict sends a
+    # maintainer to find. Without this, a main() that stopped revealing would
+    # pass every check above and break the recovery the verdict describes.
+    with tempfile.TemporaryDirectory() as td:
+        local = Path(td) / "local"
+        local.mkdir()
+        (local / "secretfile.md").write_text(
+            f"clean line\n{secret_term} here\nclean\n", encoding="utf-8"
+        )
+        env = {"PATH": os.environ.get("PATH", os.defpath),
+               "NEUTRALITY_TERMS": json.dumps({"substring": [secret_term]}),
+               "NEUTRALITY_REVEAL": "1"}
+        r = subprocess.run(
+            [sys.executable, "-I", str(Path(__file__).resolve()), str(local)],
+            env=env, capture_output=True, text=True, check=False,
+        )
+        where = "local-reveal test (NEUTRALITY_REVEAL '1', GITHUB_ACTIONS unset)"
+        if r.returncode != 1:
+            errors.append(f"{where}: expected exit 1, got {r.returncode}")
+        if f"  secretfile.md:2: '{secret_term}'\n" not in r.stdout:
+            errors.append(f"{where}: expected path, line and term, got {r.stdout!r}")
+        if r.stderr:
+            errors.append(f"{where}: stderr must be empty, got {r.stderr!r}")
+
+    # The workflow pin is the second safeguard, behind the GITHUB_ACTIONS
+    # refusal in _reveal_matches(): the scan step must pin the opt-in to the
+    # literal "false" on every event, never compute it.
     errors.extend(_check_workflow_reveal_pin(WORKFLOW_PATH))
     good = (
         "jobs:\n  neutrality:\n    steps:\n"
@@ -685,7 +743,7 @@ def _run_self_tests() -> None:
             print(f"  {e}")
         raise SystemExit(1)
 
-    print("neutrality self-test: OK (span-based allow-phrase exemption; no links followed; every tracked name scanned; redacted by default; CI output constant with NEUTRALITY_REVEAL unset or \"false\"; workflow pins NEUTRALITY_REVEAL to \"false\" on the scan step)")
+    print("neutrality self-test: OK (span-based allow-phrase exemption; no links followed; every tracked name scanned; redacted by default; CI output constant with NEUTRALITY_REVEAL unset or \"false\", and with any value under GITHUB_ACTIONS; local opt-in reveals; workflow pins NEUTRALITY_REVEAL to \"false\" on the scan step)")
 
 
 def main(argv: list[str] | None = None) -> int:
