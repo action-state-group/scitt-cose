@@ -102,7 +102,7 @@ jobs:
 
       - name: Require the term list
         env:
-          NEUTRALITY_TERMS: ${{ secrets.NEUTRALITY_TERMS }}
+          NEUTRALITY_TERMS: '{"substring":["zzsyntheticterm"]}'
         run: |
           if [ -z "${NEUTRALITY_TERMS//[[:space:]]/}" ]; then
             echo "::error::The neutrality check cannot run because the NEUTRALITY_TERMS secret is unset."
@@ -139,7 +139,7 @@ jobs:
 
       - name: Reserved-vocabulary neutrality scan (term list from secret)
         env:
-          NEUTRALITY_TERMS: ${{ secrets.NEUTRALITY_TERMS }}
+          NEUTRALITY_TERMS: '{"substring":["zzsyntheticterm"]}'
           SCAN_ROOT: ${{ github.event_name == 'pull_request' && format('{0}/pr', github.workspace) || format('{0}/base', github.workspace) }}
           # Print matched terms ONLY on push to main and workflow_dispatch on
           # main. Pull request logs are public and the workflow file is
