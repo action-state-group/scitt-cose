@@ -63,9 +63,13 @@
 #     the base scanner on ./pr;
 #   - push or workflow_dispatch: check out the commit that triggered the run
 #     into ./base and run its own scanner on it (ROOT is base).
-# From the directory holding ./base, with ROOT set to pr or base:
+# From the directory holding ./base, with ROOT set to pr or base, paste the
+# term list JSON at the silent prompt (never type it into a command line, which
+# shell history keeps), run, then clear it:
 #
-#   NEUTRALITY_REVEAL=1 NEUTRALITY_TERMS='<term list JSON>' python base/.github/neutrality_scan.py "$ROOT"
+#   read -rs NEUTRALITY_TERMS && export NEUTRALITY_TERMS
+#   NEUTRALITY_REVEAL=1 python base/.github/neutrality_scan.py "$ROOT"
+#   unset NEUTRALITY_TERMS
 #
 # To make this a required pre-merge gate, enable branch protection on `main`
 # and require the "neutrality" status check (repo Settings -> Branches).
