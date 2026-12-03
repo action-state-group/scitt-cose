@@ -63,12 +63,14 @@
 #     the base scanner on ./pr;
 #   - push or workflow_dispatch: check out the commit that triggered the run
 #     into ./base and run its own scanner on it (ROOT is base).
-# From the directory holding ./base, with ROOT set to pr or base, run the first
-# line, paste the term list JSON (one line or many; nothing is echoed), press
-# Enter and then Ctrl-D, run the scan, then clear the list. Never type the list
-# into a command line, which shell history keeps.
+# From the directory holding ./base, with ROOT set to pr or base, load the term
+# list JSON with a command that prints it (your local secret store's command,
+# `pbpaste` after copying it there, or `cat` of a file kept outside every
+# checkout), run the scan, then clear the list. Never type or paste the list
+# itself into the shell: history keeps command lines, and a terminal truncates
+# a long pasted line.
 #
-#   stty -echo; NEUTRALITY_TERMS=$(cat); stty echo; export NEUTRALITY_TERMS
+#   export NEUTRALITY_TERMS="$(<command that prints the term list JSON>)"
 #   NEUTRALITY_REVEAL=1 python base/.github/neutrality_scan.py "$ROOT"
 #   unset NEUTRALITY_TERMS
 #
