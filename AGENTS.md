@@ -133,6 +133,11 @@ says what a verified receipt does and does not establish.
   does not allow, and on an allowlist change that drops or re-points a
   mapping the manifests still use, which `scripts/check.sh` finds by
   comparing the allowlist with the one at your merge base with `origin/main`.
+  It reads every manifest string outside project metadata, scripts and tool
+  settings included, so an action-state-group reference there must be a
+  `github.com/action-state-group/<repository>` path or an
+  `@action-state-group/` package name of an allowed repository; any other
+  mention of the organisation in a manifest fails.
   A pull request is checked against its base commit's list as well as its
   own, so adding such a dependency takes a separate pull request that adds
   the repository to that file first. `scripts/neutrality_gate.sh .` is a

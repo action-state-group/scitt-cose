@@ -825,11 +825,15 @@ _REF_RE = re.compile(
 
 
 def _strings(value: object) -> list[str]:
-    """Every key and string value in a parsed manifest value, at any depth."""
+    """Every key and string value in a parsed manifest value, at any depth.
+    The key of an npm alias (``"key": "npm:target"``) is only a local name;
+    the parser judges the alias by its target, so the key is left out."""
     if isinstance(value, str):
         return [value]
     if isinstance(value, dict):
-        return [x for k, v in value.items() for x in [str(k), *_strings(v)]]
+        return [x for k, v in value.items()
+                for x in ([] if isinstance(v, str) and v.startswith("npm:") else [str(k)])
+                + _strings(v)]
     if isinstance(value, list):
         return [x for v in value for x in _strings(v)]
     return []
@@ -1245,7 +1249,7 @@ def _deps_self_tests(errors: list[str]) -> None:
             errors.append(f"dependency test go {directive.split()[0]}(: the block was not parsed")
         expect(f"go {directive.split()[0]}(", run({"go.mod": "module demo\n\n" + block}),
                1, f"belongs to {ORG}/capsule-cli")
-    expect("replace query pkgid", run({"Cargo.toml": '[replace]\n"https://example.com/x/capsule-emit'
+    expect("replace query pkgid", run({"Cargo.toml": '[replace]\n"git+https://example.com/x/capsule-emit'
                                                      '?branch=dev#0.1.0" = { path = "x" }\n'}),
            1, f"belongs to {ORG}/capsule-emit")
     for key, chains, want in (("@action-state-group/capsule-viewer@>=1", False,
@@ -1265,6 +1269,8 @@ def _deps_self_tests(errors: list[str]) -> None:
     expect("reference in a tool table", run({"pyproject.toml": '[[tool.uv.index]]\nurl = '
                                              '"https://github.com/action-state-group/capsule-cli"\n'}),
            1, f"belongs to {ORG}/capsule-cli")
+    expect("alias key is a local name", run({"package.json": json.dumps(
+        {"dependencies": {"@action-state-group/capsule-viewer": "npm:cborg@6.1.2"}})}), 0, "OK")
     expect("unrecognised reference", run({"Cargo.toml": '[dependencies]\nt = { version = "1", '
                                           'registry = "action-state-group" }\n'}),
            1, "cannot judge")
