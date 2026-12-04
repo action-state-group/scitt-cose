@@ -584,9 +584,10 @@ def _go_deps(text: str, where: str) -> list[_Dep]:
                 continue
             directive, rest = block, line
         else:
-            # Go separates tokens with any whitespace, a tab included.
-            directive, rest = (line.split(None, 1) + [""])[:2]
-            rest = rest.strip()
+            # Go separates tokens with any whitespace, a tab included, and
+            # "(" is a token of its own: "require(" opens a block.
+            m = re.match(r"([A-Za-z]+)\s*(.*)$", line)
+            directive, rest = (m.group(1), m.group(2).strip()) if m else (line, "")
             if rest == "(":
                 block = directive
                 continue
@@ -650,7 +651,10 @@ def _cargo_deps(text: str, where: str) -> list[_Dep]:
         if sep:
             name = re.split(r"[@:]", frag, maxsplit=1)[0]
             if not name or name[0].isdigit():
-                name = _strip_git(url.rstrip("/").rsplit("/", 1)[-1])
+                from urllib.parse import urlsplit
+
+                path = urlsplit(url.split("+", 1)[-1] if "+" in url.split("://", 1)[0] else url).path
+                name = _strip_git(path.rstrip("/").rsplit("/", 1)[-1])
         else:
             url, name = "", re.split(r"[:@]", pkgid, maxsplit=1)[0]
         deps.append(_Dep(f"{where} [replace] {pkgid}", "crates", name, url))
@@ -717,10 +721,12 @@ _NPM_DEP_SECTIONS = ("dependencies", "devDependencies", "peerDependencies",
 _NPM_KEY_RE = re.compile(r"^(@[^/@]+/[^@/]+|[^@/]+)")
 
 
-def _selector_target(key: str) -> str:
-    """The package a selector key names: the last package of a pnpm
-    ``a>b`` chain or a Yarn ``a/**/@scope/b`` path, without its ``@version``."""
-    last = key.split(">")[-1].strip()
+def _selector_target(key: str, chains: bool = False) -> str:
+    """The package a selector key names, without its ``@version``: the last
+    package of a Yarn ``a/**/@scope/b`` path, or with *chains* of a pnpm
+    ``a>b`` chain. An npm override key may hold a range such as ``@>=1``, so
+    only pnpm keys split on ``>``."""
+    last = key.split(">")[-1].strip() if chains else key.strip()
     segments = [seg for seg in last.split("/") if seg and seg != "**"]
     if len(segments) >= 2 and segments[-2].startswith("@"):
         last = f"{segments[-2]}/{segments[-1]}"
@@ -730,10 +736,10 @@ def _selector_target(key: str) -> str:
     return m.group(1) if m else last
 
 
-def _npm_dep(key: str, spec: object, where: str) -> _Dep:
+def _npm_dep(key: str, spec: object, where: str, chains: bool = False) -> _Dep:
     """One package.json entry. An ``npm:`` spec is an alias: the package is
     the alias target, whatever the key says. Any other spec is the source."""
-    name = _selector_target(key)
+    name = _selector_target(key, chains)
     source = spec if isinstance(spec, str) else ""
     if source.startswith("npm:"):
         target = source[4:]
@@ -742,7 +748,7 @@ def _npm_dep(key: str, spec: object, where: str) -> _Dep:
     return _Dep(f"{where} {key}", "npm", name, source)
 
 
-def _npm_overrides(table: object, where: str) -> list[_Dep]:
+def _npm_overrides(table: object, where: str, chains: bool = False) -> list[_Dep]:
     deps: list[_Dep] = []
     if not isinstance(table, dict):
         return deps
@@ -750,10 +756,10 @@ def _npm_overrides(table: object, where: str) -> list[_Dep]:
         if key == ".":
             continue
         if isinstance(spec, dict):
-            deps.append(_npm_dep(key, spec.get(".", ""), where))
-            deps += _npm_overrides(spec, where)
+            deps.append(_npm_dep(key, spec.get(".", ""), where, chains))
+            deps += _npm_overrides(spec, where, chains)
         else:
-            deps.append(_npm_dep(key, spec, where))
+            deps.append(_npm_dep(key, spec, where, chains))
     return deps
 
 
@@ -775,12 +781,104 @@ def _npm_deps(text: str, where: str) -> list[_Dep]:
         if isinstance(names, list):
             deps += [_npm_dep(n, "", f"{where} [{section}]") for n in names if isinstance(n, str)]
     deps += _npm_overrides(doc.get("overrides"), f"{where} [overrides]")
-    deps += _npm_overrides((doc.get("pnpm") or {}).get("overrides"), f"{where} [pnpm.overrides]")
+    deps += _npm_overrides((doc.get("pnpm") or {}).get("overrides"), f"{where} [pnpm.overrides]",
+                           chains=True)
     return deps
 
 
 _PARSERS = {"go.mod": _go_deps, "Cargo.toml": _cargo_deps,
             "pyproject.toml": _pyproject_deps, "package.json": _npm_deps}
+
+
+# A second, syntax-independent pass over the same manifests. The parsers above
+# know each format's dependency forms; a form they miss must not let an
+# organisation dependency through. So every string in a manifest outside its
+# project metadata (keys and values, at any depth; every go.mod line but
+# `module`) is searched for the organisation's name, and each occurrence must be
+# a reference this check can judge: a GitHub repository path or shorthand, or
+# an @action-state-group/ npm name. Any other occurrence fails.
+_METADATA_KEYS = {
+    # Top-level keys that describe the project itself, never a dependency.
+    "Cargo.toml": {"package", "lib", "bin", "example", "test", "bench", "badges",
+                   "profile", "lints", "features", "cargo-features"},
+    "pyproject.toml": set(),
+    "package.json": {"name", "version", "description", "keywords", "homepage", "bugs",
+                     "license", "author", "contributors", "maintainers", "funding",
+                     "repository", "private", "publishConfig", "files", "main",
+                     "module", "browser", "types", "typings", "exports", "type",
+                     "engines", "os", "cpu", "directories", "man"},
+}
+_PROJECT_METADATA = {"name", "version", "description", "readme", "license",
+                     "license-files", "authors", "maintainers", "keywords",
+                     "classifiers", "urls", "requires-python", "dynamic",
+                     "scripts", "gui-scripts", "entry-points"}
+_POETRY_METADATA = {"name", "version", "description", "readme", "license", "authors",
+                    "maintainers", "homepage", "repository", "documentation",
+                    "keywords", "classifiers", "urls", "packages", "include",
+                    "exclude", "scripts", "plugins"}
+_REF_RE = re.compile(
+    r"github\.com(?::\d+)?[/:]" + ORG + r"/([A-Za-z0-9._-]+)"      # URL or scp form
+    r"|(?:^|[\s\"'=$:])(?:github:)?" + ORG + r"/([A-Za-z0-9._-]+)"  # npm shorthand
+    r"|@" + ORG + r"/([A-Za-z0-9._-]+)",                             # npm scope
+    re.IGNORECASE,
+)
+
+
+def _strings(value: object) -> list[str]:
+    """Every key and string value in a parsed manifest value, at any depth."""
+    if isinstance(value, str):
+        return [value]
+    if isinstance(value, dict):
+        return [x for k, v in value.items() for x in [str(k), *_strings(v)]]
+    if isinstance(value, list):
+        return [x for v in value for x in _strings(v)]
+    return []
+
+
+def _manifest_strings(kind: str, text: str, where: str) -> list[str]:
+    """The strings of a manifest outside its project metadata."""
+    if kind == "go.mod":
+        return [line for line in text.splitlines()
+                if not re.match(r"\s*module[\s(]", line.split("//", 1)[0])]
+    if kind == "package.json":
+        doc = json.loads(text)
+        return _strings({k: v for k, v in doc.items() if k not in _METADATA_KEYS[kind]})
+    doc = _toml_loads(text, where)
+    if kind == "Cargo.toml":
+        doc = dict(doc)
+        workspace = dict(doc.pop("workspace", None) or {})
+        workspace.pop("package", None)
+        workspace.pop("metadata", None)
+        workspace.pop("lints", None)
+        keep = {k: v for k, v in doc.items() if k not in _METADATA_KEYS[kind]}
+        return _strings(keep) + _strings(workspace)
+    # pyproject.toml
+    doc = dict(doc)
+    project = {k: v for k, v in (doc.pop("project", None) or {}).items()
+               if k not in _PROJECT_METADATA}
+    tool = dict(doc.pop("tool", None) or {})
+    poetry = {k: v for k, v in (tool.pop("poetry", None) or {}).items()
+              if k not in _POETRY_METADATA}
+    return _strings(doc) + _strings(project) + _strings(tool) + _strings(poetry)
+
+
+def _org_references(kind: str, text: str, where: str) -> list[_Dep]:
+    """Each occurrence of the organisation's name outside project metadata, as
+    a dependency the check can judge; an occurrence in no known form becomes an
+    ``unrecognised`` entry, which fails."""
+    refs: list[_Dep] = []
+    for string in _manifest_strings(kind, text, where):
+        found = 0
+        for m in _REF_RE.finditer(string):
+            found += 1
+            repo = m.group(1) or m.group(2)
+            if repo:
+                refs.append(_Dep(where, "go", _GO_ORG_PREFIX + _strip_git(repo)))
+            else:
+                refs.append(_Dep(where, "npm", f"@{ORG}/{m.group(3)}"))
+        if string.lower().count(ORG.lower()) > found:
+            refs.append(_Dep(where, "unrecognised", string))
+    return refs
 
 
 def collect_dependencies(root: Path) -> list[_Dep]:
@@ -802,6 +900,7 @@ def collect_dependencies(root: Path) -> list[_Dep]:
             raise DepsError(f"{rel}: cannot read this manifest (a symbolic link, "
                             f"not a regular file, or unreadable)")
         deps += _PARSERS[path.name](text, rel)
+        deps += _org_references(path.name, text, rel)
     return deps
 
 
@@ -809,6 +908,8 @@ def _org_repos(dep: _Dep, maps: list[dict]) -> set[str]:
     """The organisation's repositories *dep* belongs to; empty for a
     third-party package. ``"?"`` marks an organisation package whose repository
     no map names."""
+    if dep.registry == "unrecognised":
+        return {"!"}
     repos: set[str] = set()
     from_source = _source_repo(dep.source)
     if from_source:
@@ -845,7 +946,13 @@ def check_dependencies(root: Path, base: dict, head: dict, permit: str) -> list[
     guarded: set[tuple[str, str]] = set()
     for dep in collect_dependencies(root):
         for repo in sorted(_org_repos(dep, [base, head])):
-            if repo == "?":
+            if repo == "!":
+                problems.append(
+                    f"{dep.where}: {dep.name!r} names {ORG} in a form this check "
+                    f"cannot judge; write it as a github.com/{ORG}/<repository> URL "
+                    f"or an @{ORG}/ package name"
+                )
+            elif repo == "?":
                 problems.append(
                     f"{dep.where}: {dep.name} is an {ORG} package that "
                     f"{DEPS_FILE} does not map to a repository"
@@ -856,7 +963,7 @@ def check_dependencies(root: Path, base: dict, head: dict, permit: str) -> list[
                     f"{DEPS_FILE} does not allow (allowed_repositories, "
                     f"{'base and head lists' if permit == 'both' else permit + ' list'})"
                 )
-        if dep.registry == "go":
+        if dep.registry not in REGISTRIES:
             continue
         name = _normalize(dep.registry, dep.name)
         was = base["packages"][dep.registry].get(name)
@@ -1090,9 +1197,14 @@ def _deps_self_tests(errors: list[str]) -> None:
     expect("scp url", run({"Cargo.toml": '[dependencies]\nt = { git = '
                                          '"git@github.com:action-state-group/capsule-cli.git" }\n'}),
            1, f"belongs to {ORG}/capsule-cli")
+    # A mirror whose path merely contains a GitHub path of the organisation is
+    # not owned by it (the parser judges the URL by its host), but the
+    # syntax-independent pass still sees the reference and fails closed.
+    if _source_repo("https://example.com/github.com/action-state-group/x.tgz") is not None:
+        errors.append("dependency test mirror url: a mirror path was read as the organisation's")
     expect("mirror url", run({"pyproject.toml": '[project]\nname = "d"\ndependencies = '
                               '["pycose @ https://example.com/github.com/action-state-group/x.tgz"]\n'}),
-           0, "OK")
+           1, "x.tgz")
     expect("scoped name with allowed source", run({"package.json": json.dumps(
         {"dependencies": {"@action-state-group/new-thing":
                           "github:action-state-group/checkpointed-local-log"}})}),
@@ -1119,6 +1231,43 @@ def _deps_self_tests(errors: list[str]) -> None:
         {"dependencies": {"@action-state-group/x\n::warning::injected": "1"}})})
     if status != 1 or "\n::warning::" in out or "\\x0a::warning::" not in out:
         errors.append(f"dependency test control characters: expected an escaped key, got {out!r}")
+    # Round-two review cases: npm's git+ssh form with a colon; "require(" and
+    # "replace(" with no space; a branch-qualified [replace] id on another
+    # host; an npm override key with a range.
+    expect("npm git+ssh colon", run({"package.json": json.dumps(
+        {"dependencies": {"t": "git+ssh://git@github.com:action-state-group/capsule-cli.git"}})}),
+        1, f"belongs to {ORG}/capsule-cli")
+    for directive in ("require", "replace example.com/x =>"):
+        block = ("require(\n\tgithub.com/action-state-group/capsule-cli v0.1.0\n)\n"
+                 if directive == "require" else
+                 "replace(\n\texample.com/x => github.com/action-state-group/capsule-cli v0.1.0\n)\n")
+        if _go_deps(block, "go.mod") == []:
+            errors.append(f"dependency test go {directive.split()[0]}(: the block was not parsed")
+        expect(f"go {directive.split()[0]}(", run({"go.mod": "module demo\n\n" + block}),
+               1, f"belongs to {ORG}/capsule-cli")
+    expect("replace query pkgid", run({"Cargo.toml": '[replace]\n"https://example.com/x/capsule-emit'
+                                                     '?branch=dev#0.1.0" = { path = "x" }\n'}),
+           1, f"belongs to {ORG}/capsule-emit")
+    for key, chains, want in (("@action-state-group/capsule-viewer@>=1", False,
+                               "@action-state-group/capsule-viewer"),
+                              ("a>@action-state-group/x@1", True, "@action-state-group/x")):
+        if _selector_target(key, chains) != want:
+            errors.append(f"dependency test selector {key!r}: got {_selector_target(key, chains)!r}")
+    expect("override range key", run({"package.json": json.dumps(
+        {"overrides": {"@action-state-group/capsule-viewer@>=1": "2"}})}),
+        1, f"belongs to {ORG}/capsule-viewer")
+    # The syntax-independent pass: a reference outside every parsed form still
+    # counts, and one in no known form fails; project metadata stays exempt
+    # (the "clean manifests" case above names the organisation there).
+    expect("reference in scripts", run({"package.json": json.dumps(
+        {"scripts": {"x": "npx github:action-state-group/capsule-cli"}})}),
+        1, f"belongs to {ORG}/capsule-cli")
+    expect("reference in a tool table", run({"pyproject.toml": '[[tool.uv.index]]\nurl = '
+                                             '"https://github.com/action-state-group/capsule-cli"\n'}),
+           1, f"belongs to {ORG}/capsule-cli")
+    expect("unrecognised reference", run({"Cargo.toml": '[dependencies]\nt = { version = "1", '
+                                          'registry = "action-state-group" }\n'}),
+           1, "cannot judge")
     # A scoped name no map lists has no known repository, and fails.
     expect("unmapped scope", run({"package.json": json.dumps(
         {"dependencies": {"@action-state-group/new-thing": "1"}})}), 1, "does not map")
@@ -1202,6 +1351,24 @@ _DEPS_STEP = (
 )
 
 
+#: The step before it that decides whether a pull request's base carries the
+#: check (only the pull request adding it does not), line for line.
+_DEPS_PROBE = (
+    "- name: Does the base carry the dependency check?",
+    "id: base",
+    "if: github.event_name == 'pull_request'",
+    "run: |",
+    "if [ -f base/.github/neutrality-dependencies.json ] || grep -rqF "
+    "neutrality-dependencies.json base/.github; then",
+    'echo "run=true" >> "$GITHUB_OUTPUT"',
+    "else",
+    'echo "::notice::The base commit predates the dependency allowlist, so there is '
+    'no trusted list to check against."',
+    'echo "run=false" >> "$GITHUB_OUTPUT"',
+    "fi",
+)
+
+
 def _check_workflow_deps_step(workflow: Path) -> list[str]:
     """Problems with the dependency check's step in *workflow*; empty when it
     is correct: exactly one ``run:`` line matching _DEPS_RUN_RE, and the step
@@ -1227,6 +1394,11 @@ def _check_workflow_deps_step(workflow: Path) -> list[str]:
     if step != _DEPS_STEP or extra:
         return [f"workflow deps check: the --deps step must be exactly {_DEPS_STEP!r} "
                 f"before its run: line and nothing after it, found {step!r} and {extra!r}"]
+    # The probe step must be the one just before it, exactly.
+    before = [line.strip() for line in lines[:start] if _significant(line)]
+    if tuple(before[-len(_DEPS_PROBE):]) != _DEPS_PROBE \
+            or sum(1 for line in lines if line.strip() == "id: base") != 1:
+        return [f"workflow deps check: the step before it must be exactly {_DEPS_PROBE!r}"]
     return []
 
 
@@ -1464,7 +1636,11 @@ def _run_self_tests() -> None:
     # literal "false" on every event, never compute it.
     errors.extend(_check_workflow_reveal_pin(WORKFLOW_PATH))
     errors.extend(_check_workflow_deps_step(WORKFLOW_PATH))
-    deps_good = "".join(
+    probe = "".join(
+        ("      " if line.startswith("- ") else "          " if i > 3 else "        ") + line + "\n"
+        for i, line in enumerate(_DEPS_PROBE)
+    )
+    deps_good = probe + "".join(
         ("      " if line.startswith("- ") else "        "
          + ("  " if line.startswith(("DEPS_ROOT", "PERMIT")) else "")) + line + "\n"
         for line in _DEPS_STEP
@@ -1484,6 +1660,11 @@ def _run_self_tests() -> None:
             "if: github.event_name != 'pull_request' || steps.base.outputs.run == 'true'",
             "if: false"), False),
         ("an extra key after run:", deps_good + "        continue-on-error: true\n", False),
+        ("the probe disabled", deps_good.replace(
+            "if: github.event_name == 'pull_request'\n", "if: false\n", 1), False),
+        ("the probe renamed", deps_good.replace("id: base", "id: other"), False),
+        ("the probe never says run", deps_good.replace('echo "run=true"', 'echo "run=no"'), False),
+        ("no probe", deps_good.replace(probe, ""), False),
         ("no deps step", "", False),
         ("two deps steps", deps_good + deps_good, False),
     ):

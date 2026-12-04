@@ -18,7 +18,10 @@ library code. Releases follow [RELEASING.md](RELEASING.md).
   (`rustup update stable` if yours is older).
 - Node 22 or later: the JavaScript harness tests run when `node` is on
   `PATH` and skip otherwise, and the viewer's dependencies need 22.
-- [Bun](https://bun.sh/), only to rebuild the viewer bundles.
+- [Bun](https://bun.sh/) 1.3.12, only to rebuild the viewer bundles. It
+  rebuilds the committed bundles byte for byte; other Bun versions (1.2.x,
+  1.4.x) change the bundler's helper code, so `git diff viewer/dist` would show
+  changes you did not make.
 
 ## Check everything
 
@@ -50,7 +53,10 @@ SCITT_REQUIRE_GO=1 SCITT_REQUIRE_RUST=1 .venv/bin/python -m pytest -q
 
 The Go and Rust cross-language tests skip when `go` or `cargo` is missing;
 `SCITT_REQUIRE_GO=1` and `SCITT_REQUIRE_RUST=1` turn those skips into
-failures, as CI does. The third-party COSE oracle (pycose) needs `cbor2<6`, so
+failures, as CI does. A few skips are expected on a plain checkout: the
+pycose oracle (below), the end-to-end tests that need a sibling
+`capsule-ledger` checkout, and the live tests that need `AAC_LIVE_CAPSULE_ID`
+or the `requests` package. The third-party COSE oracle (pycose) needs `cbor2<6`, so
 run it in its own environment:
 
 ```bash
@@ -120,19 +126,13 @@ says what a verified receipt does and does not establish.
 
 - **Neutrality.** CI scans every tracked file for reserved terms from a
   repository secret, so that scan does not run locally. Its self-test and the
-  dependency check do, and `scripts/check.sh` runs both. The dependency check
+  dependency check do: `scripts/check.sh` runs both, and the self-test alone
+  is `python3 .github/neutrality_scan.py --self-test`. The dependency check
   fails on a dependency on another action-state-group repository that
   [.github/neutrality-dependencies.json](.github/neutrality-dependencies.json)
   does not allow, and on an allowlist change that drops or re-points a
-  mapping the manifests still use; it compares the allowlist with the one at
-  your merge base. To run both alone:
-
-  ```bash
-  python3 .github/neutrality_scan.py --self-test
-  git show "$(git merge-base HEAD origin/main)":.github/neutrality-dependencies.json > ../base-deps.json
-  python3 .github/neutrality_scan.py --deps . --base ../base-deps.json --head .github/neutrality-dependencies.json --permit head
-  ```
-
+  mapping the manifests still use, which `scripts/check.sh` finds by
+  comparing the allowlist with the one at your merge base with `origin/main`.
   A pull request is checked against its base commit's list as well as its
   own, so adding such a dependency takes a separate pull request that adds
   the repository to that file first. `scripts/neutrality_gate.sh .` is a
