@@ -824,6 +824,14 @@ _REF_RE = re.compile(
 )
 
 
+def _is_npm_alias(spec: object) -> bool:
+    """Whether *spec* is an npm alias the parser resolves by its target: a
+    string ``npm:...``, or an override object whose ``"."`` entry is one."""
+    if isinstance(spec, dict):
+        spec = spec.get(".")
+    return isinstance(spec, str) and spec.startswith("npm:")
+
+
 def _strings(value: object, aliases: bool = False) -> list[str]:
     """Every key and string value in a parsed manifest value, at any depth.
     With *aliases* (package.json dependency and override tables only), the
@@ -833,8 +841,8 @@ def _strings(value: object, aliases: bool = False) -> list[str]:
         return [value]
     if isinstance(value, dict):
         return [x for k, v in value.items()
-                for x in ([] if aliases and isinstance(v, str) and v.startswith("npm:")
-                          else [str(k)]) + _strings(v, aliases)]
+                for x in ([] if aliases and _is_npm_alias(v) else [str(k)])
+                + _strings(v, aliases)]
     if isinstance(value, list):
         return [x for v in value for x in _strings(v, aliases)]
     return []
@@ -1278,6 +1286,9 @@ def _deps_self_tests(errors: list[str]) -> None:
            1, f"belongs to {ORG}/capsule-cli")
     expect("alias key is a local name", run({"package.json": json.dumps(
         {"dependencies": {"@action-state-group/capsule-viewer": "npm:cborg@6.1.2"}})}), 0, "OK")
+    expect("override object alias key", run({"package.json": json.dumps(
+        {"overrides": {"@action-state-group/capsule-viewer": {".": "npm:cborg@6.1.2"}}})}),
+        0, "OK")
     # Only in dependency and override tables: elsewhere such a key is scanned.
     expect("npm: value outside dependency tables", run({"package.json": json.dumps(
         {"scripts": {"action-state-group:lint": "npm:lint"}})}), 1, "cannot judge")
