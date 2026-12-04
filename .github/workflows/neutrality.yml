@@ -21,11 +21,16 @@
 # trigger in the Actions policy (issue #123).
 #
 # What that changes:
-#   - Same-repository PRs receive NEUTRALITY_TERMS and are scanned.
-#   - Fork PRs (and Dependabot PRs) receive no secret. The gate fails closed
-#     with one sentence saying it cannot run without the term list; it never
-#     passes silently. A maintainer re-homes the change to a branch of this
-#     repository so it can be checked.
+#   - Same-repository PRs that Dependabot neither opened nor triggered receive
+#     NEUTRALITY_TERMS and are scanned.
+#   - Fork PRs receive no secret, and a run that Dependabot triggers may get a
+#     separate Dependabot secret of the same name. The first step therefore
+#     refuses a fork PR, and a Dependabot PR by its author
+#     (github.event.pull_request.user.login) or by github.actor, before any
+#     later step loads the term list, so a maintainer's push to a Dependabot
+#     branch is refused too. The gate fails closed with one sentence saying it
+#     cannot run without the term list; it never passes silently. A maintainer
+#     re-homes the change to a branch of this repository so it can be checked.
 #   - The scanner and its self-test come from the BASE commit (checked out into
 #     ./base), and the PR head is checked out separately into ./pr and only read
 #     as text by that scanner. Nothing from ./pr is ever executed, built or
@@ -113,14 +118,18 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
           THIS_REPO: ${{ github.repository }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
           ACTOR: ${{ github.actor }}
         run: |
           fail() { echo "::error::$1"; exit 2; }
           if [ "$IS_PR" = "true" ]; then
             [ -n "$BASE_SHA" ] || fail "The neutrality check cannot run because the pull request names no base commit to take the scanner from."
-            # Fork runs get no secret, and Dependabot runs may carry a separate
-            # Dependabot secret of the same name; neither may reach the scan.
-            if [ "$HEAD_REPO" != "$THIS_REPO" ] || [ "$ACTOR" = "dependabot[bot]" ]; then
+            # Fork runs get no secret, and Dependabot-triggered runs may carry
+            # a separate Dependabot secret of the same name; neither may reach
+            # the scan. Dependabot is matched by the pull request author as
+            # well as the actor, so a maintainer's push to a Dependabot branch
+            # (actor: the maintainer) is refused too.
+            if [ "$HEAD_REPO" != "$THIS_REPO" ] || [ "$PR_AUTHOR" = "dependabot[bot]" ] || [ "$ACTOR" = "dependabot[bot]" ]; then
               fail "The neutrality check cannot run on a fork or Dependabot pull request without the term list; re-home the change to a branch of this repository."
             fi
           fi
