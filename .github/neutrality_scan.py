@@ -824,18 +824,19 @@ _REF_RE = re.compile(
 )
 
 
-def _strings(value: object) -> list[str]:
+def _strings(value: object, aliases: bool = False) -> list[str]:
     """Every key and string value in a parsed manifest value, at any depth.
-    The key of an npm alias (``"key": "npm:target"``) is only a local name;
-    the parser judges the alias by its target, so the key is left out."""
+    With *aliases* (package.json dependency and override tables only), the
+    key of an npm alias (``"key": "npm:target"``) is left out: it is only a
+    local name, and the parser judges the alias by its target."""
     if isinstance(value, str):
         return [value]
     if isinstance(value, dict):
         return [x for k, v in value.items()
-                for x in ([] if isinstance(v, str) and v.startswith("npm:") else [str(k)])
-                + _strings(v)]
+                for x in ([] if aliases and isinstance(v, str) and v.startswith("npm:")
+                          else [str(k)]) + _strings(v, aliases)]
     if isinstance(value, list):
-        return [x for v in value for x in _strings(v)]
+        return [x for v in value for x in _strings(v, aliases)]
     return []
 
 
@@ -845,8 +846,14 @@ def _manifest_strings(kind: str, text: str, where: str) -> list[str]:
         return [line for line in text.splitlines()
                 if not re.match(r"\s*module[\s(]", line.split("//", 1)[0])]
     if kind == "package.json":
-        doc = json.loads(text)
-        return _strings({k: v for k, v in doc.items() if k not in _METADATA_KEYS[kind]})
+        doc = {k: v for k, v in json.loads(text).items() if k not in _METADATA_KEYS[kind]}
+        tables = [doc.pop(k) for k in (*_NPM_DEP_SECTIONS, "overrides") if k in doc]
+        pnpm = doc.pop("pnpm", None)
+        if isinstance(pnpm, dict):
+            pnpm = dict(pnpm)
+            tables.append(pnpm.pop("overrides", None))
+            doc["pnpm"] = pnpm
+        return _strings(tables, aliases=True) + _strings(doc)
     doc = _toml_loads(text, where)
     if kind == "Cargo.toml":
         doc = dict(doc)
@@ -1271,6 +1278,12 @@ def _deps_self_tests(errors: list[str]) -> None:
            1, f"belongs to {ORG}/capsule-cli")
     expect("alias key is a local name", run({"package.json": json.dumps(
         {"dependencies": {"@action-state-group/capsule-viewer": "npm:cborg@6.1.2"}})}), 0, "OK")
+    # Only in dependency and override tables: elsewhere such a key is scanned.
+    expect("npm: value outside dependency tables", run({"package.json": json.dumps(
+        {"scripts": {"action-state-group:lint": "npm:lint"}})}), 1, "cannot judge")
+    expect("npm: value in a tool table", run({"pyproject.toml": '[tool.x]\n'
+                                              '"action-state-group:y" = "npm:z"\n'}),
+           1, "cannot judge")
     expect("unrecognised reference", run({"Cargo.toml": '[dependencies]\nt = { version = "1", '
                                           'registry = "action-state-group" }\n'}),
            1, "cannot judge")
