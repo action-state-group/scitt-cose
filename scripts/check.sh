@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # Runs locally what CI runs on pull requests and main: every job in
-# .github/workflows/ci.yml, hostname-lint.yml, leak-lint.yml and
-# neutrality.yml's scanner self-test. Not run: neutrality.yml's scan itself,
-# which needs the NEUTRALITY_TERMS repository secret, and dco.yml's sign-off
-# check. Needs uv (it provides Python 3.9 and 3.12), Go and the current
-# stable Rust with clippy, as CI uses (`rustup update stable` if older).
+# .github/workflows/ci.yml, hostname-lint.yml, leak-lint.yml, and
+# neutrality.yml's scanner self-test and dependency check. Not run:
+# neutrality.yml's scan itself, which needs the NEUTRALITY_TERMS repository
+# secret, and dco.yml's sign-off check. Needs uv (it provides Python 3.9 and
+# 3.12), Go, the current stable Rust with clippy, as CI uses (`rustup update
+# stable` if older), and an origin/main ref (a clone has one).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 root="$PWD"
@@ -55,3 +56,23 @@ scripts/neutrality_gate.sh .
 "$tmp/runtime/bin/python" .github/hostname_lint.py .
 "$tmp/runtime/bin/python" .github/leak_lint.py .
 "$tmp/runtime/bin/python" .github/neutrality_scan.py --self-test
+
+# neutrality.yml dependency check, judged with this tree's own allowlist
+# (--permit head), so an allowlist change that drops a repository or a mapping
+# the manifests still use fails before it merges. The merge base with
+# origin/main supplies the --base allowlist; only a merge base from before the
+# check existed has none, and then this tree's file stands in.
+deps_list=.github/neutrality-dependencies.json
+merge_base="$(git merge-base HEAD origin/main)"
+if git cat-file -e "$merge_base:$deps_list" 2>/dev/null; then
+  git show "$merge_base:$deps_list" > "$tmp/base-deps.json"
+# A here-string, not a pipe: under pipefail, grep -q stopping at the first
+# match could fail the writer and so the test.
+elif grep -q -- '--deps' <<<"$(git show "$merge_base:.github/neutrality_scan.py")"; then
+  echo "check.sh: $deps_list is missing at the merge base $merge_base" >&2
+  exit 1
+else
+  cp "$deps_list" "$tmp/base-deps.json"
+fi
+"$tmp/runtime/bin/python" .github/neutrality_scan.py --deps . \
+  --base "$tmp/base-deps.json" --head "$deps_list" --permit head

@@ -310,6 +310,16 @@ _SELF_TEST_RUN_RE = re.compile(
 _SCAN_RUN_RE = re.compile(
     r'\s*run:\s*python3?\s+base/\.github/neutrality_scan\.py\s+"\$SCAN_ROOT"\s*$'
 )
+#: The dependency check's one invocation: the base scanner, the base allowlist
+#: as --base. It runs with no secret; _check_workflow_deps_step() checks it.
+_DEPS_RUN_RE = re.compile(
+    r'\s*run:\s*python3?\s+base/\.github/neutrality_scan\.py\s+--deps\s+"\$DEPS_ROOT"'
+    r'\s+--base\s+base/\.github/neutrality-dependencies\.json'
+    r'\s+--head\s+"\$DEPS_ROOT/\.github/neutrality-dependencies\.json"'
+    r'\s+--permit\s+"\$PERMIT"\s*$'
+)
+#: On a pull request both lists decide; on push and dispatch the commit's own.
+_DEPS_PERMIT_LINE = "PERMIT: ${{ github.event_name == 'pull_request' && 'both' || 'head' }}"
 
 
 def _indent(line: str) -> int:
@@ -364,7 +374,7 @@ def _check_workflow_reveal_pin(workflow: Path) -> list[str]:
                      and _indent(lines[j]) < env_indent), len(lines))
     mentions = [j for j, line in enumerate(lines)
                 if _significant(line) and "neutrality_scan.py" in line
-                and not _SELF_TEST_RUN_RE.match(line)]
+                and not _SELF_TEST_RUN_RE.match(line) and not _DEPS_RUN_RE.match(line)]
     scan_runs = [j for j in mentions if _SCAN_RUN_RE.match(lines[j])]
     if len(scan_runs) != len(mentions):
         return [("workflow-pin check: a line other than the self-test and the scan "
@@ -378,6 +388,712 @@ def _check_workflow_reveal_pin(workflow: Path) -> list[str]:
             and _indent(lines[scan_runs[0]]) == env_indent):
         return [("workflow-pin check: NEUTRALITY_REVEAL is not in the env: of the "
                  "step that runs the scan")]
+    return []
+
+
+# ---------------------------------------------------------------------------
+# Dependency allowlist (--deps)
+# ---------------------------------------------------------------------------
+#
+# The content scan above keeps reserved words out of this repository. The
+# dependency check keeps its dependencies on other action-state-group
+# repositories to the ones .github/neutrality-dependencies.json lists. It needs
+# no secret and prints what it finds: package names in public manifests are
+# not reserved content.
+#
+# Trust boundary. On a pull request the workflow runs the BASE commit's copy of
+# this script, passes the base allowlist as --base and the head's as --head,
+# and reads the head's manifests as data. Permission (is the repository
+# allowed?) needs both lists (--permit both): the base list, so a pull request
+# cannot add a dependency by editing a manifest and the allowlist together (the
+# allowlist change merges first, in its own pull request), and the head list,
+# so an allowlist change cannot drop a repository the manifests still use.
+# Ownership (is this an action-state-group package at all?) uses the union of
+# both maps, so dropping a map entry never turns a used package into a
+# third-party one, and the mapping guard refuses dropping or re-pointing an
+# entry the manifests still use. scripts/check.sh runs the head's own copy on a
+# working tree with --permit head, its merge base's allowlist as --base.
+#
+# Scope: the declarations in go.mod, Cargo.toml, pyproject.toml and
+# package.json. Lockfiles (package-lock.json, Cargo.lock, go.sum) and vendored
+# archives are not read: they record how the declared dependencies resolve,
+# which review checks.
+
+ORG = "action-state-group"
+DEPS_FILE = Path(".github") / "neutrality-dependencies.json"
+REGISTRIES = ("npm", "pypi", "crates")
+MANIFEST_NAMES = ("go.mod", "Cargo.toml", "pyproject.toml", "package.json")
+_REPO_NAME_RE = re.compile(r"[A-Za-z0-9._-]+")
+_ALLOWLIST_KEYS = {"_comment", "allowed_repositories", "packages"}
+
+# A source that names a repository of the organisation: a GitHub URL in any
+# form npm, pip, cargo or go accept (https, git+https, ssh, git@host:path), or
+# npm's `github:org/repo` and bare `org/repo` shorthands.
+_ORG_URL_RE = re.compile(
+    r"github\.com[/:]" + ORG + r"/([A-Za-z0-9._-]+?)(?:\.git)?(?:[/#?@]|$)",
+    re.IGNORECASE,
+)
+_ORG_SHORTHAND_RE = re.compile(
+    r"^(?:github:)?" + ORG + r"/([A-Za-z0-9._-]+?)(?:\.git)?(?:[/#]|$)", re.IGNORECASE
+)
+_PEP508_RE = re.compile(
+    r"^\s*([A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?)\s*(?:\[[^\]]*\])?\s*"
+    r"(?:@\s*([^\s;]+))?"
+)
+
+
+class DepsError(Exception):
+    """A configuration error: the check cannot run (exit 2)."""
+
+
+def _normalize(registry: str, name: str) -> str:
+    """The registry's own comparison form of a package name."""
+    name = name.strip().lower()
+    if registry == "pypi":
+        return re.sub(r"[-_.]+", "-", name)  # PEP 503
+    if registry == "crates":
+        return name.replace("_", "-")  # crates.io treats - and _ alike
+    return name
+
+
+def load_allowlist(path: Path) -> dict:
+    """Read and validate an allowlist file; raise DepsError when it is unusable.
+
+    Returns ``{"allowed": set of repository names, "packages": {registry:
+    {normalized package name: repository}}}``, repository names lowercased
+    (GitHub compares them without case).
+    """
+    path = Path(path)
+    if path.is_symlink():
+        raise DepsError(f"the allowlist {path} is a symbolic link, not a regular file")
+    try:
+        raw = path.read_text(encoding="utf-8")
+    except OSError as exc:
+        raise DepsError(f"cannot read the allowlist {path}: {exc.strerror or exc}") from exc
+    try:
+        cfg = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise DepsError(f"the allowlist {path} is not valid JSON: {exc}") from exc
+    if not isinstance(cfg, dict):
+        raise DepsError(f"the allowlist {path} must be a JSON object")
+    unknown = set(cfg) - _ALLOWLIST_KEYS
+    if unknown:
+        raise DepsError(f"the allowlist {path} has unknown keys: {sorted(unknown)}")
+
+    def repo(value: object, where: str) -> str:
+        if not isinstance(value, str) or not _REPO_NAME_RE.fullmatch(value):
+            raise DepsError(f"the allowlist {path}: {where} is not a repository name: {value!r}")
+        return value.lower()
+
+    allowed_raw = cfg.get("allowed_repositories")
+    if not isinstance(allowed_raw, list):
+        raise DepsError(f"the allowlist {path} needs an allowed_repositories list")
+    allowed = [repo(v, "allowed_repositories entry") for v in allowed_raw]
+    if len(set(allowed)) != len(allowed):
+        raise DepsError(f"the allowlist {path} repeats a repository in allowed_repositories")
+
+    packages_raw = cfg.get("packages")
+    if not isinstance(packages_raw, dict) or set(packages_raw) != set(REGISTRIES):
+        raise DepsError(
+            f"the allowlist {path} needs a packages object with exactly the keys "
+            f"{list(REGISTRIES)}"
+        )
+    packages: dict[str, dict[str, str]] = {}
+    for registry in REGISTRIES:
+        table = packages_raw[registry]
+        if not isinstance(table, dict):
+            raise DepsError(f"the allowlist {path}: packages.{registry} must be an object")
+        packages[registry] = {}
+        for name, target in table.items():
+            key = _normalize(registry, name)
+            if not key or key in packages[registry]:
+                raise DepsError(
+                    f"the allowlist {path}: packages.{registry} has an empty or "
+                    f"repeated name: {name!r}"
+                )
+            packages[registry][key] = repo(target, f"packages.{registry}[{name!r}]")
+    return {"allowed": set(allowed), "packages": packages}
+
+
+class _Dep:
+    """One dependency declaration: where it is, its registry and resolved name,
+    and its source when the declaration gives one."""
+
+    __slots__ = ("where", "registry", "name", "source")
+
+    def __init__(self, where: str, registry: str, name: str, source: str = "") -> None:
+        self.where, self.registry, self.name, self.source = where, registry, name, source
+
+
+def _toml_loads(text: str, where: str) -> dict:
+    try:
+        import tomllib
+    except ImportError as exc:  # Python < 3.11
+        raise DepsError(
+            "the dependency check needs Python 3.11 or later (tomllib); CI and "
+            "scripts/check.sh run it on 3.12"
+        ) from exc
+    try:
+        return tomllib.loads(text)
+    except tomllib.TOMLDecodeError as exc:
+        raise DepsError(f"{where} is not valid TOML: {exc}") from exc
+
+
+def _go_deps(text: str, where: str) -> list[_Dep]:
+    """``require`` and both sides of ``replace``; the ``module`` line is the
+    project's own name and is not a dependency."""
+    deps: list[_Dep] = []
+    block = None
+    for lineno, raw in enumerate(text.splitlines(), 1):
+        line = raw.split("//", 1)[0].strip()
+        if not line:
+            continue
+        if block:
+            if line == ")":
+                block = None
+                continue
+            directive, rest = block, line
+        else:
+            directive, _, rest = line.partition(" ")
+            rest = rest.strip()
+            if rest == "(":
+                block = directive
+                continue
+        loc = f"{where}:{lineno}"
+        if directive == "require":
+            deps.append(_Dep(loc, "go", rest.split()[0].strip('"`')))
+        elif directive == "replace":
+            left, _, right = rest.partition("=>")
+            for side in (left, right):
+                parts = side.split()
+                if parts:
+                    deps.append(_Dep(loc, "go", parts[0].strip('"`')))
+    return deps
+
+
+_CARGO_DEP_TABLES = ("dependencies", "dev-dependencies", "build-dependencies",
+                     "dev_dependencies", "build_dependencies")
+
+
+def _cargo_table_deps(table: object, where: str, section: str) -> list[_Dep]:
+    deps: list[_Dep] = []
+    if not isinstance(table, dict):
+        return deps
+    for key, spec in table.items():
+        name, source = key, ""
+        if isinstance(spec, dict):
+            name = spec.get("package", key)
+            source = str(spec.get("git", "") or spec.get("registry-index", ""))
+        deps.append(_Dep(f"{where} [{section}] {key}", "crates", str(name), source))
+    return deps
+
+
+def _cargo_deps(text: str, where: str) -> list[_Dep]:
+    """Every dependency table, its target-specific forms, workspace
+    dependencies, ``[patch.<source>]`` and ``[replace]``; key, ``package``
+    rename and ``git`` source. ``[package]`` metadata is not a dependency."""
+    doc = _toml_loads(text, where)
+    deps: list[_Dep] = []
+    for section in _CARGO_DEP_TABLES:
+        deps += _cargo_table_deps(doc.get(section), where, section)
+        for target, tdoc in (doc.get("target") or {}).items():
+            if isinstance(tdoc, dict):
+                deps += _cargo_table_deps(tdoc.get(section), where, f"target.{target}.{section}")
+    deps += _cargo_table_deps((doc.get("workspace") or {}).get("dependencies"), where,
+                              "workspace.dependencies")
+    for source, table in (doc.get("patch") or {}).items():
+        patched = _cargo_table_deps(table, where, f"patch.{source}")
+        for dep in patched:
+            dep.source = dep.source or source
+        deps += patched
+    for pkgid, spec in (doc.get("replace") or {}).items():
+        # A [replace] key is a package id, "name:version" or "name@version".
+        name = re.split(r"[:@]", pkgid, maxsplit=1)[0]
+        deps += _cargo_table_deps({name: spec}, where, "replace")
+    return deps
+
+
+def _pep508(req: object, where: str) -> _Dep:
+    if not isinstance(req, str):
+        raise DepsError(f"{where}: a requirement is not a string: {req!r}")
+    m = _PEP508_RE.match(req)
+    if not m:
+        raise DepsError(f"{where}: cannot read the requirement {req!r}")
+    return _Dep(f"{where} {m.group(1)}", "pypi", m.group(1), m.group(2) or "")
+
+
+def _pyproject_deps(text: str, where: str) -> list[_Dep]:
+    """``[build-system].requires``, ``[project].dependencies`` and
+    ``optional-dependencies``, ``[dependency-groups]``, ``[tool.uv.sources]``
+    and Poetry's dependency tables. ``[project].name`` and ``urls`` are
+    metadata, not dependencies."""
+    doc = _toml_loads(text, where)
+    deps: list[_Dep] = []
+    for req in (doc.get("build-system") or {}).get("requires") or []:
+        deps.append(_pep508(req, f"{where} [build-system]"))
+    project = doc.get("project") or {}
+    for req in project.get("dependencies") or []:
+        deps.append(_pep508(req, f"{where} [project]"))
+    for extra, reqs in (project.get("optional-dependencies") or {}).items():
+        for req in reqs or []:
+            deps.append(_pep508(req, f"{where} [project.optional-dependencies.{extra}]"))
+    for group, reqs in (doc.get("dependency-groups") or {}).items():
+        for req in reqs or []:
+            if isinstance(req, dict):  # {include-group = "..."} names a group, not a package
+                continue
+            deps.append(_pep508(req, f"{where} [dependency-groups.{group}]"))
+    tool = doc.get("tool") or {}
+    for name, spec in ((tool.get("uv") or {}).get("sources") or {}).items():
+        specs = spec if isinstance(spec, list) else [spec]
+        for s in specs:
+            source = str(s.get("git", "") or s.get("url", "")) if isinstance(s, dict) else ""
+            deps.append(_Dep(f"{where} [tool.uv.sources] {name}", "pypi", name, source))
+    poetry = tool.get("poetry") or {}
+    tables = [("dependencies", poetry.get("dependencies")),
+              ("dev-dependencies", poetry.get("dev-dependencies"))]
+    tables += [(f"group.{g}.dependencies", (gdoc or {}).get("dependencies"))
+               for g, gdoc in (poetry.get("group") or {}).items() if isinstance(gdoc, dict)]
+    for section, table in tables:
+        for name, spec in (table or {}).items():
+            if name.lower() == "python":
+                continue
+            source = str(spec.get("git", "") or spec.get("url", "")) if isinstance(spec, dict) else ""
+            deps.append(_Dep(f"{where} [tool.poetry.{section}] {name}", "pypi", name, source))
+    return deps
+
+
+_NPM_DEP_SECTIONS = ("dependencies", "devDependencies", "peerDependencies",
+                     "optionalDependencies", "resolutions")
+_NPM_KEY_RE = re.compile(r"^(@[^/@]+/[^@]+|[^@]+)")
+
+
+def _npm_dep(key: str, spec: object, where: str) -> _Dep:
+    """One package.json entry. An ``npm:`` spec is an alias: the package is
+    the alias target, whatever the key says. Any other spec is the source."""
+    m = _NPM_KEY_RE.match(key.split(">")[-1].strip())  # overrides keys may carry @version
+    name = m.group(1) if m else key
+    source = spec if isinstance(spec, str) else ""
+    if source.startswith("npm:"):
+        target = source[4:]
+        tm = _NPM_KEY_RE.match(target)
+        name, source = (tm.group(1) if tm else target), ""
+    return _Dep(f"{where} {key}", "npm", name, source)
+
+
+def _npm_overrides(table: object, where: str) -> list[_Dep]:
+    deps: list[_Dep] = []
+    if not isinstance(table, dict):
+        return deps
+    for key, spec in table.items():
+        if key == ".":
+            continue
+        if isinstance(spec, dict):
+            deps.append(_npm_dep(key, spec.get(".", ""), where))
+            deps += _npm_overrides(spec, where)
+        else:
+            deps.append(_npm_dep(key, spec, where))
+    return deps
+
+
+def _npm_deps(text: str, where: str) -> list[_Dep]:
+    """Every dependency section, ``bundleDependencies``, ``overrides`` (nested)
+    and ``pnpm.overrides``. ``name`` and ``repository`` are metadata."""
+    try:
+        doc = json.loads(text)
+    except json.JSONDecodeError as exc:
+        raise DepsError(f"{where} is not valid JSON: {exc}") from exc
+    if not isinstance(doc, dict):
+        raise DepsError(f"{where} is not a JSON object")
+    deps: list[_Dep] = []
+    for section in _NPM_DEP_SECTIONS:
+        for key, spec in (doc.get(section) or {}).items():
+            deps.append(_npm_dep(key, spec, f"{where} [{section}]"))
+    for section in ("bundleDependencies", "bundledDependencies"):
+        names = doc.get(section)
+        if isinstance(names, list):
+            deps += [_npm_dep(n, "", f"{where} [{section}]") for n in names if isinstance(n, str)]
+    deps += _npm_overrides(doc.get("overrides"), f"{where} [overrides]")
+    deps += _npm_overrides((doc.get("pnpm") or {}).get("overrides"), f"{where} [pnpm.overrides]")
+    return deps
+
+
+_PARSERS = {"go.mod": _go_deps, "Cargo.toml": _cargo_deps,
+            "pyproject.toml": _pyproject_deps, "package.json": _npm_deps}
+
+
+def collect_dependencies(root: Path) -> list[_Dep]:
+    """Every dependency declared by a tracked manifest under *root*, read with
+    the same no-links rule as the content scan."""
+    root = Path(root)
+    tracked = _git_tracked_files(root)
+    candidates = tracked if tracked is not None else sorted(root.rglob("*"))
+    deps: list[_Dep] = []
+    for path in candidates:
+        path = Path(path)
+        if path.name not in _PARSERS or ".git" in path.relative_to(root).parts:
+            continue
+        rel = str(path.relative_to(root))
+        text = _read_regular_file(root, path)
+        if text is None:
+            # The content scan skips such a file; here a skipped manifest would
+            # hide its dependencies, so it stops the check instead.
+            raise DepsError(f"{rel}: cannot read this manifest (a symbolic link, "
+                            f"not a regular file, or unreadable)")
+        deps += _PARSERS[path.name](text, rel)
+    return deps
+
+
+def _org_repos(dep: _Dep, maps: list[dict]) -> set[str]:
+    """The organisation's repositories *dep* belongs to; empty for a
+    third-party package. ``"?"`` marks an organisation package whose repository
+    no map names."""
+    repos: set[str] = set()
+    m = _ORG_URL_RE.search(dep.source) or _ORG_SHORTHAND_RE.match(dep.source)
+    if m:
+        repos.add(m.group(1).lower())
+    if dep.registry == "go":
+        m = _ORG_URL_RE.match(dep.name)
+        if m:
+            repos.add(m.group(1).lower())
+        return repos
+    name = _normalize(dep.registry, dep.name)
+    for mapping in maps:
+        if name in mapping["packages"][dep.registry]:
+            repos.add(mapping["packages"][dep.registry][name])
+    if not repos and dep.registry == "npm" and name.startswith(f"@{ORG}/"):
+        repos.add("?")
+    return repos
+
+
+def check_dependencies(root: Path, base: dict, head: dict, permit: str) -> list[str]:
+    """Problems with *root*'s dependencies; empty when every action-state-group
+    dependency is allowed.
+
+    *base* and *head* are loaded allowlists. Ownership uses both maps.
+    Permission uses the list *permit* names: ``"base"``, ``"head"``, or
+    ``"both"``, which allows only a repository both lists allow (a pull
+    request: the trusted list must allow it, and so must the list it merges).
+    A name the manifests use that *base* maps must keep that mapping in *head*.
+    """
+    if permit == "both":
+        allowed = base["allowed"] & head["allowed"]
+    else:
+        allowed = (base if permit == "base" else head)["allowed"]
+    problems: list[str] = []
+    guarded: set[tuple[str, str]] = set()
+    for dep in collect_dependencies(root):
+        for repo in sorted(_org_repos(dep, [base, head])):
+            if repo == "?":
+                problems.append(
+                    f"{dep.where}: {dep.name} is an {ORG} package that "
+                    f"{DEPS_FILE} does not map to a repository"
+                )
+            elif repo not in allowed:
+                problems.append(
+                    f"{dep.where}: {dep.name} belongs to {ORG}/{repo}, which "
+                    f"{DEPS_FILE} does not allow (allowed_repositories, "
+                    f"{'base and head lists' if permit == 'both' else permit + ' list'})"
+                )
+        if dep.registry == "go":
+            continue
+        name = _normalize(dep.registry, dep.name)
+        was = base["packages"][dep.registry].get(name)
+        if was is not None and (dep.registry, name) not in guarded:
+            guarded.add((dep.registry, name))
+            now = head["packages"][dep.registry].get(name)
+            if now != was:
+                change = "removes" if now is None else f"re-points to {now}"
+                problems.append(
+                    f"{dep.where}: the allowlist change {change} the mapping of "
+                    f"{dep.name} ({dep.registry} -> {was}), which the manifests still use"
+                )
+    return problems
+
+
+def _deps_main(argv: list[str]) -> int:
+    import argparse
+
+    parser = argparse.ArgumentParser(prog="neutrality_scan.py --deps")
+    parser.add_argument("--deps", required=True, metavar="ROOT", type=Path)
+    parser.add_argument("--base", required=True, type=Path,
+                        help="the trusted base allowlist")
+    parser.add_argument("--head", required=True, type=Path,
+                        help="the allowlist of the tree being checked")
+    parser.add_argument("--permit", required=True, choices=("base", "head", "both"),
+                        help="whose allowed_repositories decides permission")
+    args = parser.parse_args(argv)
+    try:
+        base = load_allowlist(args.base)
+        head = load_allowlist(args.head)
+        problems = check_dependencies(args.deps, base, head, args.permit)
+    except DepsError as exc:
+        print(f"dependency check: error: {exc}", file=sys.stderr)
+        return 2
+    if problems:
+        print(f"DEPENDENCY CHECK FAILED ({len(problems)}):")
+        for p in problems:
+            print(f"  {p}")
+        print(f"\nAdding a dependency on another {ORG} repository takes a separate "
+              f"pull request that adds it to {DEPS_FILE} first.")
+        return 1
+    lists = "base and head lists" if args.permit == "both" else f"{args.permit} list"
+    print(f"OK: every {ORG} dependency is allowed by {DEPS_FILE} ({lists}).")
+    return 0
+
+
+def _deps_self_tests(errors: list[str]) -> None:
+    """The dependency check on synthetic manifests and allowlists."""
+    try:
+        import tomllib  # noqa: F401
+    except ImportError:
+        errors.append("dependency self-test: needs Python 3.11 or later (tomllib)")
+        return
+
+    allow = {
+        "allowed_repositories": ["agent-action-capsule", "checkpointed-local-log"],
+        "packages": {
+            "npm": {"@action-state-group/agent-action-capsule": "agent-action-capsule",
+                    "@action-state-group/cll": "checkpointed-local-log",
+                    "@action-state-group/capsule-viewer": "capsule-viewer",
+                    "@action-state-group/capsule-emit": "capsule-emit"},
+            "pypi": {"checkpointed-local-log": "checkpointed-local-log",
+                     "capsule-emit": "capsule-emit", "capsule-engine": "capsule-engine"},
+            "crates": {"checkpointed-local-log": "checkpointed-local-log",
+                       "capsule-emit": "capsule-emit"},
+        },
+    }
+    # Manifests using only allowed organisation packages, third-party packages,
+    # and metadata that names the organisation (which is not a dependency).
+    clean = {
+        "go.mod": ("module github.com/action-state-group/not-a-dependency\n\ngo 1.21\n\n"
+                   "require (\n\tgithub.com/action-state-group/checkpointed-local-log/go v0.4.0\n"
+                   "\tgithub.com/stretchr/testify v1.9.0 // indirect\n)\n"),
+        "Cargo.toml": ('[package]\nname = "demo"\nrepository = "https://github.com/action-state-group/x"\n\n'
+                       '[dependencies]\nserde = "1"\ncll = "0.1"\n'
+                       'clog = { package = "checkpointed-local-log", version = "0.6" }\n'),
+        "pyproject.toml": ('[project]\nname = "demo"\ndependencies = ["pycose>=1.1", '
+                           '"checkpointed_local_log>=0.9"]\n'
+                           '[project.urls]\nSource = "https://github.com/action-state-group/x"\n'),
+        "package.json": json.dumps({
+            "name": "@action-state-group/not-a-dependency",
+            "repository": "github:action-state-group/x",
+            "dependencies": {"cborg": "6.1.2", "cll": "1.0.0",
+                             "@action-state-group/cll": "file:vendor/cll.tgz"},
+            "overrides": {"@action-state-group/cll": "$@action-state-group/cll"},
+        }),
+    }
+
+    same = object()
+
+    def run(manifests: dict, base: object = allow, head: object = same,
+            permit: str = "head", raw: dict | None = None) -> tuple[int, str]:
+        """Exit status and output of the CLI on a tree of *manifests*."""
+        with tempfile.TemporaryDirectory() as td:
+            troot = Path(td) / "tree"
+            troot.mkdir()
+            for name, text in manifests.items():
+                (troot / name).parent.mkdir(parents=True, exist_ok=True)
+                (troot / name).write_text(text, encoding="utf-8")
+            files = {}
+            for label, value in (("base", base), ("head", allow if head is same else head)):
+                path = Path(td) / f"{label}.json"
+                if value is not None:
+                    text = value if isinstance(value, str) else json.dumps(value)
+                    path.write_text(text, encoding="utf-8")
+                files[label] = path
+            env = {"PATH": os.environ.get("PATH", os.defpath)}
+            r = subprocess.run(
+                [sys.executable, "-I", str(Path(__file__).resolve()), "--deps", str(troot),
+                 "--base", str(files["base"]), "--head", str(files["head"]),
+                 "--permit", permit],
+                env=env, capture_output=True, text=True, check=False,
+            )
+            return r.returncode, r.stdout + r.stderr
+
+    def expect(label: str, result: tuple[int, str], code: int, needle: str = "") -> None:
+        status, out = result
+        if status != code or needle not in out:
+            errors.append(f"dependency test {label}: expected exit {code}"
+                          f"{' with ' + repr(needle) if needle else ''}, got {status}: {out!r}")
+
+    def edit(allowed: list | None = None, drop: tuple = (), point: tuple = ()) -> dict:
+        """A copy of *allow* with *allowed* as its list, the (registry, name)
+        pairs in *drop* unmapped and the (registry, name, repo) in *point* set."""
+        new = json.loads(json.dumps(allow))
+        if allowed is not None:
+            new["allowed_repositories"] = allowed
+        for registry, name in drop:
+            del new["packages"][registry][name]
+        for registry, name, repo in point:
+            new["packages"][registry][name] = repo
+        return new
+
+    expect("clean manifests", run(clean), 0, "OK")
+
+    # This repository's own manifests pass with its own allowlist.
+    repo_root = Path(__file__).resolve().parent.parent
+    own = repo_root / DEPS_FILE
+    try:
+        own_list = load_allowlist(own)
+        own_problems = check_dependencies(repo_root, own_list, own_list, "head")
+    except DepsError as exc:
+        own_problems = [str(exc)]
+    if own_problems:
+        errors.append(f"dependency test this repository: {own_problems!r}")
+
+    # An unlisted organisation dependency fails in each manifest kind.
+    unlisted = {
+        "go.mod": "module demo\n\nrequire github.com/action-state-group/capsule-cli v0.1.0\n",
+        "Cargo.toml": '[dependencies]\ncapsule-emit = "0.1"\n',
+        "pyproject.toml": '[project]\nname = "demo"\ndependencies = ["capsule-engine>=0.1"]\n',
+        "package.json": json.dumps({"dependencies": {"@action-state-group/capsule-viewer": "1"}}),
+    }
+    unlisted_repo = {"go.mod": "capsule-cli", "Cargo.toml": "capsule-emit",
+                     "pyproject.toml": "capsule-engine", "package.json": "capsule-viewer"}
+    for name, text in unlisted.items():
+        expect(f"unlisted in {name}", run({name: text}), 1,
+               f"belongs to {ORG}/{unlisted_repo[name]}, which")
+    # A replace directive and a target-specific table are dependencies too.
+    expect("go replace", run({"go.mod": "module demo\n\nreplace example.com/x => "
+                                        "github.com/action-state-group/capsule-cli v0.1.0\n"}),
+           1, "capsule-cli")
+    expect("cargo target table", run({"Cargo.toml": "[target.'cfg(unix)'.dev-dependencies]\n"
+                                                    'capsule-emit = "0.1"\n'}), 1, "capsule-emit")
+    # A renamed alias is judged by the package it resolves to.
+    emit_allowed = edit(allowed=["agent-action-capsule", "checkpointed-local-log", "capsule-emit"])
+    rename = {"Cargo.toml": '[dependencies]\nx = { package = "capsule-emit", version = "0.1" }\n'}
+    alias = {"package.json": json.dumps(
+        {"dependencies": {"x": "npm:@action-state-group/capsule-emit@1"}})}
+    for label, tree in (("cargo rename", rename), ("npm alias", alias)):
+        expect(label, run(tree), 1, f"belongs to {ORG}/capsule-emit, which")
+        expect(f"{label} when allowed", run(tree, base=emit_allowed, head=emit_allowed), 0, "OK")
+    expect("npm override alias", run({"package.json": json.dumps(
+        {"overrides": {"cborg": {"x": "npm:@action-state-group/capsule-emit@1"}}})}),
+        1, "capsule-emit")
+    # A source URL names the repository whatever the package is called.
+    expect("pep508 url", run({"pyproject.toml": '[project]\nname = "d"\ndependencies = '
+                              '["thing @ git+https://github.com/action-state-group/capsule-cli@abc"]\n'}),
+           1, "capsule-cli")
+    expect("npm github shorthand", run({"package.json": json.dumps(
+        {"devDependencies": {"thing": "github:action-state-group/capsule-cli#abc"}})}),
+        1, "capsule-cli")
+    expect("cargo git", run({"Cargo.toml": '[dependencies]\nthing = { git = '
+                                           '"https://github.com/action-state-group/capsule-cli" }\n'}),
+           1, "capsule-cli")
+    # A known organisation bare name that is not allowed fails; third-party
+    # bare names, including one the organisation uses elsewhere, pass.
+    expect("known bare name", run({"pyproject.toml": '[project]\nname = "d"\n'
+                                   'dependencies = ["Capsule_Emit>=0.1"]\n'}), 1, "capsule-emit")
+    expect("third-party bare names", run({
+        "pyproject.toml": '[project]\nname = "d"\ndependencies = ["pycose>=1.1"]\n',
+        "Cargo.toml": '[dependencies]\nserde = "1"\ncll = "0.1"\n'}), 0, "OK")
+    # Less common declaration forms: Cargo [replace], uv sources, an override
+    # key with a version selector and a nested "." entry, a quoted Go path; a
+    # dependency group's include-group entry is not a package.
+    expect("cargo replace", run({"Cargo.toml": '[replace]\n"capsule-emit:0.1.0" = '
+                                               '{ git = "https://example.com/x" }\n'}),
+           1, "capsule-emit")
+    expect("uv source", run({"pyproject.toml": '[project]\nname = "d"\ndependencies = ["thing"]\n'
+                                               '[tool.uv.sources]\nthing = { git = '
+                                               '"https://github.com/action-state-group/capsule-cli" }\n'}),
+           1, "capsule-cli")
+    expect("override selector", run({"package.json": json.dumps(
+        {"overrides": {"@action-state-group/capsule-emit@1.0.0": "2"}})}), 1, "capsule-emit")
+    expect("override nested dot", run({"package.json": json.dumps(
+        {"overrides": {"cborg": {".": "6", "@action-state-group/capsule-emit": "2"}}})}),
+        1, "capsule-emit")
+    expect("go quoted path", run({"go.mod": 'module demo\n\nrequire (\n\t"github.com/action-state-group/'
+                                            'capsule-cli" v0.1.0\n)\n'}), 1, "capsule-cli")
+    expect("include-group", run({"pyproject.toml": '[dependency-groups]\ntest = ["pycose"]\n'
+                                                   'all = [{include-group = "test"}, "serde-json"]\n'}),
+           0, "OK")
+    # A scoped name no map lists has no known repository, and fails.
+    expect("unmapped scope", run({"package.json": json.dumps(
+        {"dependencies": {"@action-state-group/new-thing": "1"}})}), 1, "does not map")
+    # Missing, invalid and misshapen allowlists stop the check (exit 2).
+    expect("missing base", run(clean, base=None), 2, "cannot read")
+    expect("missing head", run(clean, head=None), 2, "cannot read")
+    expect("empty head", run(clean, head=""), 2, "not valid JSON")
+    expect("invalid JSON", run(clean, base="{not json"), 2, "not valid JSON")
+    expect("wrong schema", run(clean, head={"allowed_repositories": "x", "packages": {}}),
+           2, "allowed_repositories")
+    expect("missing registry", run(clean, head={"allowed_repositories": [],
+                                                "packages": {"npm": {}, "pypi": {}}}),
+           2, "packages")
+    # One allowlist change that drops both a used name's mapping and its
+    # permission, manifests unchanged: the base map still marks it as ours,
+    # and the guard refuses the dropped mapping.
+    both = edit(allowed=["agent-action-capsule"],
+                drop=(("crates", "checkpointed-local-log"), ("pypi", "checkpointed-local-log")))
+    # Only the bare-name manifests, so no URL or scope marks the package as
+    # ours and the base map alone must.
+    bare = {k: clean[k] for k in ("Cargo.toml", "pyproject.toml")}
+    status, out = run(bare, head=both)
+    expect("drop mapping and permission", (status, out), 1, "does not allow")
+    expect("drop mapping and permission (guard)", (status, out), 1, "removes the mapping")
+    # Dropping only the mapping, or re-pointing it, fails even when the
+    # permission stays.
+    expect("drop mapping only", run(clean, head=edit(drop=(("crates", "checkpointed-local-log"),))),
+           1, "removes the mapping")
+    expect("re-point mapping", run(clean, head=edit(
+        point=(("crates", "checkpointed-local-log", "capsule-emit"),))),
+           1, "re-points")
+    # Dropping only the permission of a repository still in use fails on the
+    # final head and on the pull request (both lists), though not on the base
+    # list alone.
+    narrowed = edit(allowed=["agent-action-capsule"])
+    expect("drop permission only (head)", run(clean, head=narrowed), 1, "does not allow")
+    expect("drop permission only (both)", run(clean, head=narrowed, permit="both"),
+           1, "does not allow")
+    expect("drop permission only (base)", run(clean, head=narrowed, permit="base"), 0, "OK")
+    # On a pull request the base list must allow it: adding a dependency and
+    # its permission in the same change fails. Two pull requests, the
+    # allowlist first, pass.
+    added = {"Cargo.toml": '[dependencies]\ncapsule-emit = "0.1"\n'}
+    expect("PR adds dependency and permission", run(added, head=emit_allowed, permit="both"),
+           1, "base and head lists")
+    expect("allowlist PR first", run(clean, head=emit_allowed, permit="both"), 0, "OK")
+    expect("dependency PR second", run(added, base=emit_allowed, head=emit_allowed,
+                                       permit="both"), 0, "OK")
+    # A manifest or allowlist that is a symbolic link stops the check.
+    if hasattr(os, "symlink"):
+        with tempfile.TemporaryDirectory() as td:
+            troot = Path(td) / "tree"
+            troot.mkdir()
+            (Path(td) / "real.toml").write_text(added["Cargo.toml"], encoding="utf-8")
+            os.symlink(Path(td) / "real.toml", troot / "Cargo.toml")
+            listfile = Path(td) / "allow.json"
+            listfile.write_text(json.dumps(allow), encoding="utf-8")
+            linked = Path(td) / "linked.json"
+            os.symlink(listfile, linked)
+            for label, argv in (
+                ("linked manifest", ["--base", str(listfile), "--head", str(listfile)]),
+                ("linked allowlist", ["--base", str(listfile), "--head", str(linked)]),
+            ):
+                r = subprocess.run(
+                    [sys.executable, "-I", str(Path(__file__).resolve()), "--deps", str(troot),
+                     *argv, "--permit", "head"],
+                    env={"PATH": os.environ.get("PATH", os.defpath)},
+                    capture_output=True, text=True, check=False)
+                expect(label, (r.returncode, r.stdout + r.stderr), 2, "symbolic link")
+
+
+def _check_workflow_deps_step(workflow: Path) -> list[str]:
+    """Problems with the dependency check's step in *workflow*; empty when it
+    is correct: exactly one ``run:`` line matching _DEPS_RUN_RE, exactly one
+    PERMIT line, and that line is _DEPS_PERMIT_LINE, so a pull request is
+    judged with the base list as well as its own."""
+    try:
+        lines = workflow.read_text(encoding="utf-8").splitlines()
+    except OSError as exc:
+        return [f"workflow deps check: cannot read {workflow}: {exc}"]
+    runs = [line for line in lines if _significant(line) and _DEPS_RUN_RE.match(line)]
+    permits = [line.strip() for line in lines
+               if _significant(line) and re.match(r"\s*PERMIT\s*:", line)]
+    if len(runs) != 1:
+        return [f"workflow deps check: expected one --deps run line, found {len(runs)}"]
+    if permits != [_DEPS_PERMIT_LINE]:
+        return [f"workflow deps check: expected exactly {_DEPS_PERMIT_LINE!r}, found {permits!r}"]
     return []
 
 
@@ -614,6 +1330,31 @@ def _run_self_tests() -> None:
     # refusal in _reveal_matches(): the scan step must pin the opt-in to the
     # literal "false" on every event, never compute it.
     errors.extend(_check_workflow_reveal_pin(WORKFLOW_PATH))
+    errors.extend(_check_workflow_deps_step(WORKFLOW_PATH))
+    deps_good = (
+        "      - name: Dependency allowlist check (no secret)\n"
+        "        env:\n"
+        "          " + _DEPS_PERMIT_LINE + "\n"
+        '        run: python base/.github/neutrality_scan.py --deps "$DEPS_ROOT" --base '
+        'base/.github/neutrality-dependencies.json --head '
+        '"$DEPS_ROOT/.github/neutrality-dependencies.json" --permit "$PERMIT"\n'
+    )
+    for name, text, should_pass in (
+        ("the real deps step", deps_good, True),
+        ("a pull request judged by its own list only",
+         deps_good.replace("&& 'both' ||", "&& 'head' ||"), False),
+        ("the head allowlist as --base",
+         deps_good.replace("--base base/", '--base "$DEPS_ROOT"/'), False),
+        ("the pull request's scanner", deps_good.replace("python base/", "python pr/"), False),
+        ("no deps step", "", False),
+        ("two deps steps", deps_good + deps_good, False),
+    ):
+        with tempfile.TemporaryDirectory() as td:
+            wf = Path(td) / "neutrality.yml"
+            wf.write_text(text, encoding="utf-8")
+            problems = _check_workflow_deps_step(wf)
+        if bool(problems) == should_pass:
+            errors.append(f"workflow deps checker test failed for {name}: got {problems!r}")
     good = (
         "jobs:\n  neutrality:\n    steps:\n"
         "      - name: Neutrality scanner self-test\n"
@@ -667,6 +1408,16 @@ def _run_self_tests() -> None:
             errors.append(
                 f"workflow-pin checker test failed for {name}: got {problems!r}"
             )
+
+    # The deps line is the one extra invocation the reveal-pin check accepts.
+    with tempfile.TemporaryDirectory() as td:
+        wf = Path(td) / "neutrality.yml"
+        wf.write_text(good + deps_good, encoding="utf-8")
+        if _check_workflow_reveal_pin(wf):
+            errors.append("workflow-pin checker test failed: the deps step was refused")
+        wf.write_text(good + deps_good.replace("--permit", "--self-test --permit"), encoding="utf-8")
+        if not _check_workflow_reveal_pin(wf):
+            errors.append("workflow-pin checker test failed: an altered deps line was accepted")
 
     # Links are never followed: a link to a file outside the root, a linked
     # directory, and a real directory reached through a linked parent are all
@@ -737,13 +1488,15 @@ def _run_self_tests() -> None:
             if missing:
                 errors.append(f"tracked-name test failed: files with these names were not scanned: {missing!r}")
 
+    _deps_self_tests(errors)
+
     if errors:
         print("NEUTRALITY SELF-TEST FAILURES:")
         for e in errors:
             print(f"  {e}")
         raise SystemExit(1)
 
-    print("neutrality self-test: OK (span-based allow-phrase exemption; no links followed; every tracked name scanned; redacted by default; CI output constant with NEUTRALITY_REVEAL unset or \"false\", and with any value under GITHUB_ACTIONS; local opt-in reveals; workflow pins NEUTRALITY_REVEAL to \"false\" on the scan step)")
+    print("neutrality self-test: OK (span-based allow-phrase exemption; no links followed; every tracked name scanned; redacted by default; CI output constant with NEUTRALITY_REVEAL unset or \"false\", and with any value under GITHUB_ACTIONS; local opt-in reveals; workflow pins NEUTRALITY_REVEAL to \"false\" on the scan step; dependency allowlist check)")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -752,6 +1505,8 @@ def main(argv: list[str] | None = None) -> int:
     if argv and argv[0] == "--self-test":
         _run_self_tests()
         return 0
+    if argv and argv[0].split("=", 1)[0] == "--deps":
+        return _deps_main(argv)
 
     root = Path(argv[0]) if argv else Path(".")
     pattern, allow = _load_config()
