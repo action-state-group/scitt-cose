@@ -1,0 +1,38 @@
+{
+  "_comment": [
+    "The action-state-group repositories this repository may depend on, read by the dependency check in .github/neutrality_scan.py (--deps).",
+    "allowed_repositories: the repositories this repository may depend on. A pull request is checked against its base commit's list, so adding a dependency on another action-state-group repository takes a separate pull request that adds the repository here first.",
+    "packages: per registry, every package name the organisation publishes, mapped to its repository, as each registry's own metadata shows (npm repository, PyPI project URLs, crates.io repository). Third-party packages are never listed. Names are per registry because one bare name can belong to the organisation in one registry and to someone else in another.",
+    "A dependency counts as action-state-group when its source URL or namespace names the organisation (a github.com/action-state-group/ URL or module path, an @action-state-group/ npm scope) or its resolved name (after an npm: alias or a Cargo package rename) is listed under packages. Every other bare name is treated as third-party and passes: a package the organisation publishes but this file does not list is not caught, so list each new published name here.",
+    "Go needs no entries: a module path under github.com/action-state-group/<repository> names its repository."
+  ],
+  "allowed_repositories": [
+    "agent-action-capsule",
+    "checkpointed-local-log"
+  ],
+  "packages": {
+    "npm": {
+      "@action-state-group/agent-action-capsule": "agent-action-capsule",
+      "@action-state-group/capsule-emit": "capsule-emit",
+      "@action-state-group/capsule-viewer": "capsule-viewer",
+      "@action-state-group/cll": "checkpointed-local-log",
+      "agent-action-capsule": "capsule-emit-js"
+    },
+    "pypi": {
+      "agent-action-capsule": "agent-action-capsule",
+      "capsule-emit": "capsule-emit",
+      "capsule-engine": "capsule-engine",
+      "checkpointed-local-log": "checkpointed-local-log",
+      "scitt-cose": "scitt-cose"
+    },
+    "crates": {
+      "agent-action-capsule": "agent-action-capsule",
+      "capsule-emit": "capsule-emit",
+      "capsule-emit-artifact": "capsule-emit",
+      "checkpointed-local-log": "checkpointed-local-log",
+      "evidence-request": "agent-action-capsule",
+      "evidencebook": "evidencebook",
+      "scitt-cose-receipt": "scitt-cose"
+    }
+  }
+}

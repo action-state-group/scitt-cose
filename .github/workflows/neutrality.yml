@@ -177,3 +177,59 @@ jobs:
         # checkout directory works unmodified. Only base's copy of the script is
         # ever invoked.
         run: python base/.github/neutrality_scan.py "$SCAN_ROOT"
+
+  # Dependency allowlist: this repository's dependencies on other
+  # action-state-group repositories must be ones
+  # .github/neutrality-dependencies.json allows. No secret is involved, so this
+  # job also runs on fork pull requests, and it prints its findings.
+  #
+  # As in the scan above, the BASE commit supplies the scanner and the trusted
+  # allowlist, and the pull request head is checked out into ./pr as data. On a
+  # pull request the repository must be allowed by both the base and the head
+  # list (--permit both), so adding a dependency takes an allowlist pull
+  # request first, and an allowlist change cannot drop a repository still in
+  # use. On push and dispatch the commit checks itself.
+  dependencies:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout base (trusted, provides the scanner and the allowlist)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.sha }}
+          path: base
+          persist-credentials: false
+
+      - name: Checkout pull request head into ./pr (inert data, never executed)
+        if: github.event_name == 'pull_request'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ github.event.pull_request.head.repo.full_name }}
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: pr
+          persist-credentials: false
+
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.12"
+
+      # Only a pull request whose base predates the dependency check (the one
+      # that adds it) skips it: such a base names the allowlist nowhere. A base
+      # that names it but lacks the file runs the check, which then fails, and
+      # a push or dispatch run never skips.
+      - name: Does the base carry the dependency check?
+        id: base
+        if: github.event_name == 'pull_request'
+        run: |
+          if [ -f base/.github/neutrality-dependencies.json ] || grep -rqF neutrality-dependencies.json base/.github; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::The base commit predates the dependency allowlist, so there is no trusted list to check against."
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Dependency allowlist check (no secret)
+        if: github.event_name != 'pull_request' || steps.base.outputs.run == 'true'
+        env:
+          DEPS_ROOT: ${{ github.event_name == 'pull_request' && 'pr' || 'base' }}
+          PERMIT: ${{ github.event_name == 'pull_request' && 'both' || 'head' }}
+        run: python base/.github/neutrality_scan.py --deps "$DEPS_ROOT" --base base/.github/neutrality-dependencies.json --head "$DEPS_ROOT/.github/neutrality-dependencies.json" --permit "$PERMIT"
