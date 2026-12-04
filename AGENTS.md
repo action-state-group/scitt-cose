@@ -54,8 +54,8 @@ SCITT_REQUIRE_GO=1 SCITT_REQUIRE_RUST=1 .venv/bin/python -m pytest -q
 The Go and Rust cross-language tests skip when `go` or `cargo` is missing;
 `SCITT_REQUIRE_GO=1` and `SCITT_REQUIRE_RUST=1` turn those skips into
 failures, as CI does. A few skips are expected on a plain checkout: the
-pycose oracle (below), the end-to-end tests that need a sibling
-`capsule-ledger` checkout, and the live tests that need `AAC_LIVE_CAPSULE_ID`
+pycose oracle (below), the end-to-end tests that need a sibling checkout of
+the archived `capsule-ledger` repository, and the live tests that need `AAC_LIVE_CAPSULE_ID`
 or the `requests` package. The third-party COSE oracle (pycose) needs `cbor2<6`, so
 run it in its own environment:
 
@@ -86,8 +86,8 @@ crates share `rust/Cargo.lock`. Today it holds one crate, `rust/scitt-cose/`
 
 ### Viewer (`viewer/`)
 
-The browser bundles in `viewer/dist/` are committed and served by the hosted
-verifier. After changing `viewer/src/` or `viewer/vendor/`, rebuild them and
+The browser bundles in `viewer/dist/` are committed and served by a hosted
+verifier (`hosted_profiles/`). After changing `viewer/src/` or `viewer/vendor/`, rebuild them and
 check they carry no Node built-ins:
 
 ```bash
