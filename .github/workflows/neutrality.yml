@@ -30,7 +30,9 @@
 #     later step loads the term list, so a maintainer's push to a Dependabot
 #     branch is refused too. The gate fails closed with one sentence saying it
 #     cannot run without the term list; it never passes silently. A maintainer
-#     re-homes the change to a branch of this repository so it can be checked.
+#     re-homes the change to a new branch of this repository and opens a new
+#     pull request from it under their own account, so it can be checked (an
+#     update to the Dependabot pull request is still refused by its author).
 #   - The scanner and its self-test come from the BASE commit (checked out into
 #     ./base), and the PR head is checked out separately into ./pr and only read
 #     as text by that scanner. Nothing from ./pr is ever executed, built or
