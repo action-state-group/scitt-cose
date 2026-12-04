@@ -212,11 +212,23 @@ jobs:
         with:
           python-version: "3.12"
 
-      # A pull request whose base predates the allowlist (only the pull request
-      # that adds it) has no trusted list to check against, so it skips. A push
-      # or dispatch run never skips: on main a missing allowlist fails.
+      # Only a pull request whose base predates the dependency check (the one
+      # that adds it) skips it: such a base names the allowlist nowhere. A base
+      # that names it but lacks the file runs the check, which then fails, and
+      # a push or dispatch run never skips.
+      - name: Does the base carry the dependency check?
+        id: base
+        if: github.event_name == 'pull_request'
+        run: |
+          if [ -f base/.github/neutrality-dependencies.json ] || grep -rqF neutrality-dependencies.json base/.github; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::The base commit predates the dependency allowlist, so there is no trusted list to check against."
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Dependency allowlist check (no secret)
-        if: github.event_name != 'pull_request' || hashFiles('base/.github/neutrality-dependencies.json') != ''
+        if: github.event_name != 'pull_request' || steps.base.outputs.run == 'true'
         env:
           DEPS_ROOT: ${{ github.event_name == 'pull_request' && 'pr' || 'base' }}
           PERMIT: ${{ github.event_name == 'pull_request' && 'both' || 'head' }}

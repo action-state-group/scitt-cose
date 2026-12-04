@@ -426,16 +426,46 @@ MANIFEST_NAMES = ("go.mod", "Cargo.toml", "pyproject.toml", "package.json")
 _REPO_NAME_RE = re.compile(r"[A-Za-z0-9._-]+")
 _ALLOWLIST_KEYS = {"_comment", "allowed_repositories", "packages"}
 
-# A source that names a repository of the organisation: a GitHub URL in any
-# form npm, pip, cargo or go accept (https, git+https, ssh, git@host:path), or
-# npm's `github:org/repo` and bare `org/repo` shorthands.
-_ORG_URL_RE = re.compile(
-    r"github\.com[/:]" + ORG + r"/([A-Za-z0-9._-]+?)(?:\.git)?(?:[/#?@]|$)",
-    re.IGNORECASE,
-)
+# npm's `github:org/repo` and bare `org/repo` shorthands, and git's
+# scp-like `git@github.com:org/repo`.
 _ORG_SHORTHAND_RE = re.compile(
     r"^(?:github:)?" + ORG + r"/([A-Za-z0-9._-]+?)(?:\.git)?(?:[/#]|$)", re.IGNORECASE
 )
+_SCP_RE = re.compile(r"^(?:[^@/:]+@)?github\.com:([^/]+)/([^/#?]+)", re.IGNORECASE)
+_GO_ORG_PREFIX = f"github.com/{ORG}/"
+
+
+def _strip_git(name: str) -> str:
+    return name[:-4] if name.lower().endswith(".git") else name
+
+
+def _source_repo(source: str) -> str | None:
+    """The organisation repository a source names, or None. A URL counts only
+    when its host is github.com (any scheme, user or port) and its first path
+    segment is the organisation; a mirror that merely contains that text in its
+    path does not."""
+    from urllib.parse import urlsplit
+
+    source = source.strip()
+    m = _ORG_SHORTHAND_RE.match(source)
+    if m:
+        return m.group(1).lower()
+    m = _SCP_RE.match(source)
+    if m and "://" not in source:
+        return _strip_git(m.group(2)).lower() if m.group(1).lower() == ORG else None
+    if "://" not in source:
+        return None
+    url = source.split("+", 1)[1] if re.match(r"^[a-z]+\+[a-z]+://", source, re.I) else source
+    try:
+        parts = urlsplit(url)
+        host = (parts.hostname or "").lower()
+    except ValueError:
+        return None
+    segments = [seg for seg in parts.path.split("/") if seg]
+    if host in ("github.com", "www.github.com") and len(segments) >= 2 \
+            and segments[0].lower() == ORG.lower():
+        return _strip_git(segments[1]).lower()
+    return None
 _PEP508_RE = re.compile(
     r"^\s*([A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?)\s*(?:\[[^\]]*\])?\s*"
     r"(?:@\s*([^\s;]+))?"
@@ -554,7 +584,8 @@ def _go_deps(text: str, where: str) -> list[_Dep]:
                 continue
             directive, rest = block, line
         else:
-            directive, _, rest = line.partition(" ")
+            # Go separates tokens with any whitespace, a tab included.
+            directive, rest = (line.split(None, 1) + [""])[:2]
             rest = rest.strip()
             if rest == "(":
                 block = directive
@@ -581,6 +612,10 @@ def _cargo_table_deps(table: object, where: str, section: str) -> list[_Dep]:
         return deps
     for key, spec in table.items():
         name, source = key, ""
+        if isinstance(spec, dict) and spec.get("workspace") is True:
+            # Inherited from [workspace.dependencies], which is read from the
+            # workspace's own Cargo.toml; the key here may be its alias.
+            continue
         if isinstance(spec, dict):
             name = spec.get("package", key)
             source = str(spec.get("git", "") or spec.get("registry-index", ""))
@@ -607,8 +642,18 @@ def _cargo_deps(text: str, where: str) -> list[_Dep]:
             dep.source = dep.source or source
         deps += patched
     for pkgid, spec in (doc.get("replace") or {}).items():
-        # A [replace] key is a package id, "name:version" or "name@version".
-        name = re.split(r"[:@]", pkgid, maxsplit=1)[0]
+        # A [replace] key is a package id spec: "name@version", the older
+        # "name:version", or "[kind+]url#name@version" (or "url#version", the
+        # name then being the URL's last path segment). Both the replaced
+        # package, with its source, and the replacement are dependencies.
+        url, sep, frag = pkgid.rpartition("#")
+        if sep:
+            name = re.split(r"[@:]", frag, maxsplit=1)[0]
+            if not name or name[0].isdigit():
+                name = _strip_git(url.rstrip("/").rsplit("/", 1)[-1])
+        else:
+            url, name = "", re.split(r"[:@]", pkgid, maxsplit=1)[0]
+        deps.append(_Dep(f"{where} [replace] {pkgid}", "crates", name, url))
         deps += _cargo_table_deps({name: spec}, where, "replace")
     return deps
 
@@ -644,10 +689,7 @@ def _pyproject_deps(text: str, where: str) -> list[_Dep]:
             deps.append(_pep508(req, f"{where} [dependency-groups.{group}]"))
     tool = doc.get("tool") or {}
     for name, spec in ((tool.get("uv") or {}).get("sources") or {}).items():
-        specs = spec if isinstance(spec, list) else [spec]
-        for s in specs:
-            source = str(s.get("git", "") or s.get("url", "")) if isinstance(s, dict) else ""
-            deps.append(_Dep(f"{where} [tool.uv.sources] {name}", "pypi", name, source))
+        deps += _sourced(name, spec, f"{where} [tool.uv.sources] {name}")
     poetry = tool.get("poetry") or {}
     tables = [("dependencies", poetry.get("dependencies")),
               ("dev-dependencies", poetry.get("dev-dependencies"))]
@@ -657,21 +699,41 @@ def _pyproject_deps(text: str, where: str) -> list[_Dep]:
         for name, spec in (table or {}).items():
             if name.lower() == "python":
                 continue
-            source = str(spec.get("git", "") or spec.get("url", "")) if isinstance(spec, dict) else ""
-            deps.append(_Dep(f"{where} [tool.poetry.{section}] {name}", "pypi", name, source))
+            deps += _sourced(name, spec, f"{where} [tool.poetry.{section}] {name}")
     return deps
+
+
+def _sourced(name: str, spec: object, where: str) -> list[_Dep]:
+    """One PyPI name whose spec is a table or a list of tables (uv sources and
+    Poetry constraints both allow a list), each with an optional git or url."""
+    specs = spec if isinstance(spec, list) else [spec]
+    return [_Dep(where, "pypi", name,
+                 str(s.get("git", "") or s.get("url", "")) if isinstance(s, dict) else "")
+            for s in specs]
 
 
 _NPM_DEP_SECTIONS = ("dependencies", "devDependencies", "peerDependencies",
                      "optionalDependencies", "resolutions")
-_NPM_KEY_RE = re.compile(r"^(@[^/@]+/[^@]+|[^@]+)")
+_NPM_KEY_RE = re.compile(r"^(@[^/@]+/[^@/]+|[^@/]+)")
+
+
+def _selector_target(key: str) -> str:
+    """The package a selector key names: the last package of a pnpm
+    ``a>b`` chain or a Yarn ``a/**/@scope/b`` path, without its ``@version``."""
+    last = key.split(">")[-1].strip()
+    segments = [seg for seg in last.split("/") if seg and seg != "**"]
+    if len(segments) >= 2 and segments[-2].startswith("@"):
+        last = f"{segments[-2]}/{segments[-1]}"
+    elif segments:
+        last = segments[-1]
+    m = _NPM_KEY_RE.match(last)
+    return m.group(1) if m else last
 
 
 def _npm_dep(key: str, spec: object, where: str) -> _Dep:
     """One package.json entry. An ``npm:`` spec is an alias: the package is
     the alias target, whatever the key says. Any other spec is the source."""
-    m = _NPM_KEY_RE.match(key.split(">")[-1].strip())  # overrides keys may carry @version
-    name = m.group(1) if m else key
+    name = _selector_target(key)
     source = spec if isinstance(spec, str) else ""
     if source.startswith("npm:"):
         target = source[4:]
@@ -748,19 +810,19 @@ def _org_repos(dep: _Dep, maps: list[dict]) -> set[str]:
     third-party package. ``"?"`` marks an organisation package whose repository
     no map names."""
     repos: set[str] = set()
-    m = _ORG_URL_RE.search(dep.source) or _ORG_SHORTHAND_RE.match(dep.source)
-    if m:
-        repos.add(m.group(1).lower())
+    from_source = _source_repo(dep.source)
+    if from_source:
+        repos.add(from_source)
     if dep.registry == "go":
-        m = _ORG_URL_RE.match(dep.name)
-        if m:
-            repos.add(m.group(1).lower())
+        if dep.name.lower().startswith(_GO_ORG_PREFIX.lower()):
+            repos.add(dep.name[len(_GO_ORG_PREFIX):].split("/", 1)[0].lower())
         return repos
     name = _normalize(dep.registry, dep.name)
-    for mapping in maps:
-        if name in mapping["packages"][dep.registry]:
-            repos.add(mapping["packages"][dep.registry][name])
-    if not repos and dep.registry == "npm" and name.startswith(f"@{ORG}/"):
+    mapped = {m["packages"][dep.registry][name] for m in maps
+              if name in m["packages"][dep.registry]}
+    repos |= mapped
+    # An organisation-scoped npm name must be mapped, whatever its source says.
+    if not mapped and dep.registry == "npm" and name.startswith(f"@{ORG}/"):
         repos.add("?")
     return repos
 
@@ -810,6 +872,13 @@ def check_dependencies(root: Path, base: dict, head: dict, permit: str) -> list[
     return problems
 
 
+def _printable(text: str) -> str:
+    """*text* with control characters escaped. Paths and keys come from the
+    pull request; a newline in one could otherwise start a line that the
+    Actions runner reads as a workflow command."""
+    return re.sub(r"[\x00-\x1f\x7f]", lambda m: f"\\x{ord(m.group()):02x}", text)
+
+
 def _deps_main(argv: list[str]) -> int:
     import argparse
 
@@ -827,12 +896,12 @@ def _deps_main(argv: list[str]) -> int:
         head = load_allowlist(args.head)
         problems = check_dependencies(args.deps, base, head, args.permit)
     except DepsError as exc:
-        print(f"dependency check: error: {exc}", file=sys.stderr)
+        print(f"dependency check: error: {_printable(str(exc))}", file=sys.stderr)
         return 2
     if problems:
         print(f"DEPENDENCY CHECK FAILED ({len(problems)}):")
         for p in problems:
-            print(f"  {p}")
+            print(f"  {_printable(p)}")
         print(f"\nAdding a dependency on another {ORG} repository takes a separate "
               f"pull request that adds it to {DEPS_FILE} first.")
         return 1
@@ -1007,6 +1076,49 @@ def _deps_self_tests(errors: list[str]) -> None:
     expect("include-group", run({"pyproject.toml": '[dependency-groups]\ntest = ["pycose"]\n'
                                                    'all = [{include-group = "test"}, "serde-json"]\n'}),
            0, "OK")
+    # Round-one review cases: a tab after a Go directive; a GitHub URL with a
+    # port and an scp-like one count, a mirror that only contains the text
+    # does not; a scoped name needs a mapping even with an allowed source; an
+    # inherited workspace dependency is judged at the workspace; a
+    # URL-qualified [replace] id; a Poetry list of constraint tables; a Yarn
+    # resolution path; a control character in a key is escaped in the output.
+    expect("go tab", run({"go.mod": "module demo\n\nrequire\tgithub.com/action-state-group/"
+                                    "capsule-cli v0.1.0\n"}), 1, "capsule-cli")
+    expect("url with port", run({"pyproject.toml": '[project]\nname = "d"\ndependencies = '
+                                 '["t @ git+https://github.com:443/action-state-group/capsule-cli"]\n'}),
+           1, f"belongs to {ORG}/capsule-cli")
+    expect("scp url", run({"Cargo.toml": '[dependencies]\nt = { git = '
+                                         '"git@github.com:action-state-group/capsule-cli.git" }\n'}),
+           1, f"belongs to {ORG}/capsule-cli")
+    expect("mirror url", run({"pyproject.toml": '[project]\nname = "d"\ndependencies = '
+                              '["pycose @ https://example.com/github.com/action-state-group/x.tgz"]\n'}),
+           0, "OK")
+    expect("scoped name with allowed source", run({"package.json": json.dumps(
+        {"dependencies": {"@action-state-group/new-thing":
+                          "github:action-state-group/checkpointed-local-log"}})}),
+        1, "does not map")
+    expect("workspace inheritance", run({
+        "Cargo.toml": '[workspace]\nmembers = ["m"]\n[workspace.dependencies]\n'
+                      'capsule-emit = { package = "serde", version = "1" }\n',
+        "m/Cargo.toml": '[package]\nname = "m"\n[dependencies]\ncapsule-emit = { workspace = true }\n',
+    }), 0, "OK")
+    expect("replace url pkgid", run({"Cargo.toml": '[replace]\n"https://github.com/rust-lang/'
+                                                   'crates.io-index#capsule-emit@0.1.0" = '
+                                                   '{ path = "x" }\n'}), 1, "capsule-emit")
+    expect("replace git pkgid", run({"Cargo.toml": '[replace]\n"https://github.com/action-state-group/'
+                                                   'capsule-cli#0.1.0" = { path = "x" }\n'}),
+           1, f"belongs to {ORG}/capsule-cli")
+    expect("poetry constraint list", run({"pyproject.toml": '[tool.poetry.dependencies]\nthing = ['
+                                          '{ git = "https://github.com/action-state-group/capsule-cli", '
+                                          'python = "<3.11" }, { version = "1" }]\n'}),
+           1, "capsule-cli")
+    expect("yarn resolution path", run({"package.json": json.dumps(
+        {"resolutions": {"parent/**/@action-state-group/capsule-viewer": "1"}})}),
+        1, f"belongs to {ORG}/capsule-viewer")
+    status, out = run({"package.json": json.dumps(
+        {"dependencies": {"@action-state-group/x\n::warning::injected": "1"}})})
+    if status != 1 or "\n::warning::" in out or "\\x0a::warning::" not in out:
+        errors.append(f"dependency test control characters: expected an escaped key, got {out!r}")
     # A scoped name no map lists has no known repository, and fails.
     expect("unmapped scope", run({"package.json": json.dumps(
         {"dependencies": {"@action-state-group/new-thing": "1"}})}), 1, "does not map")
@@ -1078,22 +1190,43 @@ def _deps_self_tests(errors: list[str]) -> None:
                 expect(label, (r.returncode, r.stdout + r.stderr), 2, "symbolic link")
 
 
+#: The dependency check's step, line for line (significant lines, stripped):
+#: the base scanner, the base allowlist as --base, the pull request head as the
+#: root on a pull request, and both lists deciding there.
+_DEPS_STEP = (
+    "- name: Dependency allowlist check (no secret)",
+    "if: github.event_name != 'pull_request' || steps.base.outputs.run == 'true'",
+    "env:",
+    "DEPS_ROOT: ${{ github.event_name == 'pull_request' && 'pr' || 'base' }}",
+    _DEPS_PERMIT_LINE,
+)
+
+
 def _check_workflow_deps_step(workflow: Path) -> list[str]:
     """Problems with the dependency check's step in *workflow*; empty when it
-    is correct: exactly one ``run:`` line matching _DEPS_RUN_RE, exactly one
-    PERMIT line, and that line is _DEPS_PERMIT_LINE, so a pull request is
-    judged with the base list as well as its own."""
+    is correct: exactly one ``run:`` line matching _DEPS_RUN_RE, and the step
+    that holds it is _DEPS_STEP line for line, so the step runs, reads the pull
+    request head, and judges it with the base list as well as its own."""
     try:
         lines = workflow.read_text(encoding="utf-8").splitlines()
     except OSError as exc:
         return [f"workflow deps check: cannot read {workflow}: {exc}"]
-    runs = [line for line in lines if _significant(line) and _DEPS_RUN_RE.match(line)]
-    permits = [line.strip() for line in lines
-               if _significant(line) and re.match(r"\s*PERMIT\s*:", line)]
+    runs = [j for j, line in enumerate(lines) if _significant(line) and _DEPS_RUN_RE.match(line)]
     if len(runs) != 1:
         return [f"workflow deps check: expected one --deps run line, found {len(runs)}"]
-    if permits != [_DEPS_PERMIT_LINE]:
-        return [f"workflow deps check: expected exactly {_DEPS_PERMIT_LINE!r}, found {permits!r}"]
+    run_idx = runs[0]
+    start = next((j for j in range(run_idx - 1, -1, -1)
+                  if lines[j].lstrip().startswith("- ")), None)
+    end = next((j for j in range(run_idx + 1, len(lines)) if _significant(lines[j])
+                and (_indent(lines[j]) < _indent(lines[run_idx])
+                     or lines[j].lstrip().startswith("- "))), len(lines))
+    if start is None:
+        return ["workflow deps check: the --deps run line is not in a step"]
+    step = tuple(lines[j].strip() for j in range(start, run_idx) if _significant(lines[j]))
+    extra = [lines[j].strip() for j in range(run_idx + 1, end) if _significant(lines[j])]
+    if step != _DEPS_STEP or extra:
+        return [f"workflow deps check: the --deps step must be exactly {_DEPS_STEP!r} "
+                f"before its run: line and nothing after it, found {step!r} and {extra!r}"]
     return []
 
 
@@ -1331,14 +1464,13 @@ def _run_self_tests() -> None:
     # literal "false" on every event, never compute it.
     errors.extend(_check_workflow_reveal_pin(WORKFLOW_PATH))
     errors.extend(_check_workflow_deps_step(WORKFLOW_PATH))
-    deps_good = (
-        "      - name: Dependency allowlist check (no secret)\n"
-        "        env:\n"
-        "          " + _DEPS_PERMIT_LINE + "\n"
-        '        run: python base/.github/neutrality_scan.py --deps "$DEPS_ROOT" --base '
-        'base/.github/neutrality-dependencies.json --head '
-        '"$DEPS_ROOT/.github/neutrality-dependencies.json" --permit "$PERMIT"\n'
-    )
+    deps_good = "".join(
+        ("      " if line.startswith("- ") else "        "
+         + ("  " if line.startswith(("DEPS_ROOT", "PERMIT")) else "")) + line + "\n"
+        for line in _DEPS_STEP
+    ) + ('        run: python base/.github/neutrality_scan.py --deps "$DEPS_ROOT" --base '
+         'base/.github/neutrality-dependencies.json --head '
+         '"$DEPS_ROOT/.github/neutrality-dependencies.json" --permit "$PERMIT"\n')
     for name, text, should_pass in (
         ("the real deps step", deps_good, True),
         ("a pull request judged by its own list only",
@@ -1346,6 +1478,12 @@ def _run_self_tests() -> None:
         ("the head allowlist as --base",
          deps_good.replace("--base base/", '--base "$DEPS_ROOT"/'), False),
         ("the pull request's scanner", deps_good.replace("python base/", "python pr/"), False),
+        ("the base checked instead of the head",
+         deps_good.replace("&& 'pr' ||", "&& 'base' ||"), False),
+        ("a step that never runs", deps_good.replace(
+            "if: github.event_name != 'pull_request' || steps.base.outputs.run == 'true'",
+            "if: false"), False),
+        ("an extra key after run:", deps_good + "        continue-on-error: true\n", False),
         ("no deps step", "", False),
         ("two deps steps", deps_good + deps_good, False),
     ):

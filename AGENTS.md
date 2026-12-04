@@ -120,20 +120,23 @@ says what a verified receipt does and does not establish.
 
 - **Neutrality.** CI scans every tracked file for reserved terms from a
   repository secret, so that scan does not run locally. Its self-test and the
-  dependency check do, and `scripts/check.sh` runs both:
+  dependency check do, and `scripts/check.sh` runs both. The dependency check
+  fails on a dependency on another action-state-group repository that
+  [.github/neutrality-dependencies.json](.github/neutrality-dependencies.json)
+  does not allow, and on an allowlist change that drops or re-points a
+  mapping the manifests still use; it compares the allowlist with the one at
+  your merge base. To run both alone:
 
   ```bash
   python3 .github/neutrality_scan.py --self-test
-  python3 .github/neutrality_scan.py --deps . --base .github/neutrality-dependencies.json --head .github/neutrality-dependencies.json --permit head
+  git show "$(git merge-base HEAD origin/main)":.github/neutrality-dependencies.json > ../base-deps.json
+  python3 .github/neutrality_scan.py --deps . --base ../base-deps.json --head .github/neutrality-dependencies.json --permit head
   ```
 
-  The dependency check fails on a dependency on another action-state-group
-  repository that
-  [.github/neutrality-dependencies.json](.github/neutrality-dependencies.json)
-  does not allow. A pull request is checked against its base commit's list, so
-  adding such a dependency takes a separate pull request that adds the
-  repository to that file first. `scripts/neutrality_gate.sh .` is a separate
-  CI check for downstream code references.
+  A pull request is checked against its base commit's list as well as its
+  own, so adding such a dependency takes a separate pull request that adds
+  the repository to that file first. `scripts/neutrality_gate.sh .` is a
+  separate CI check for downstream code references.
 - **Leak and hostname lints.** `python3 .github/leak_lint.py .` and
   `python3 .github/hostname_lint.py .`; their own tests are
   `.github/test_leak_lint.py` and `.github/test_hostname_lint.py`.
