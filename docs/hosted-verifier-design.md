@@ -1,15 +1,90 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Hosted SCITT/COSE verifier — design
 
-> **Status.**
-> - **Private ride-along: enabled.** The verifier can be mounted into an existing
->   ASGI service (the host application) via an opt-in env flag, so it shares
->   that service's deployment. This has been run and tested privately (bound to
->   localhost; not exposed). See *Private ride-along deployment* below.
-> - **Public community endpoint: still held.** A neutral, public, anonymous
->   verification URL is a coordinated recognition move (launched with the
->   standards push), not shipped reflexively. The OSS package publish is likewise
->   held. Those two are the deliberate calls; the private instance is not.
+> **Status.** A public instance runs at <https://verify.agentactioncapsule.org>,
+> and the package is on PyPI (`pip install scitt-cose`). The verifier can also
+> be mounted into an existing ASGI service; see *Private ride-along deployment*
+> below.
+
+## Running it (moved from the README)
+
+`hosted_profiles.hosted` is a **stateless, read-only** wrapper over the *same*
+verify functions, so you can offer verification without anyone installing
+anything — and without the submitter having to trust the operator with their
+data (nothing stored, nothing logged, payload-opaque; the receipt path needs
+only the leaf *digest*, never the payload). `tests/test_hosted_parity.py`
+asserts the hosted verdict equals the local verdict on a fixture set,
+including the ASGI path.
+
+**Not part of the published `scitt-cose` package.** `hosted_profiles/` (the
+hosted HTTP wrapper plus its application-profile renderers) is excluded from
+the built wheel — the neutral, `pip install`-able package is verifier APIs
+only. `hosted_profiles.hosted` only runs from a full repo checkout (see the
+Dockerfile, or clone + run below).
+
+**This is a SCITT-*only* verifier, and it is NOT a Transparency Service.** It
+verifies statements and receipts; it never registers, issues receipts, or
+witnesses. Running a Transparency Service is a separate concern with its own
+operational trust obligations — deliberately out of scope here.
+
+Run it standalone from a repo checkout (no other service involved):
+
+```bash
+# Under a production ASGI server (pip install ".[serve]" from the checkout):
+uvicorn hosted_profiles.hosted:make_asgi_app --factory --host 0.0.0.0 --port 8080
+
+# Or containerized (Dockerfile ships in the repo):
+docker build -t scitt-verifier . && docker run -p 8080:8080 scitt-verifier
+```
+
+```
+GET  /         -> capabilities (what it does / does not do)
+POST /verify   -> {valid, statement, receipt, reasons}   # JSON body, see below
+```
+
+`GET /` is content-negotiated: browsers (`Accept: text/html`) get a static
+landing **page that renders the verifier-vs-Transparency-Service boundary table
+on the page itself** — not buried in docs — while API clients get the same data
+as JSON (including a `boundary` field). Both are generated from the same
+constants (`hosted_profiles.hosted.BOUNDARY_TABLE`), so page and API can't
+drift; `tests/test_hosted_page.py` pins the table's presence on both.
+
+It can also **ride along** inside an existing ASGI app via
+`app.mount("/scitt-verify", hosted_profiles.hosted.make_asgi_app())` — same
+logic, shared deployment, still standalone code. The full design, submitter-safety
+constraints, and proposed deployment shape are in
+this document. A hosted
+instance is live at <https://verify.agentactioncapsule.org> — this package unchanged
+(the parity-tested wrappers, deployed); its landing page renders the
+verifier-vs-Transparency-Service boundary table and states the privacy posture.
+You don't need it: the verifier runs anywhere.
+
+### Bundle & capsule permalinks — offline, not just hosted
+
+`GET /v/<capsule_id>` and `GET /bundle` are the recipient-side viewers behind
+`capsule bundle`'s permalinks. **The record never leaves the browser in
+either mode** — it rides in the URL fragment (the part after `#`), which
+HTTP never transmits, so the server serving the viewer's HTML/JS never sees
+the bytes being verified. Integrity, Sequence and (bundle-only) Range membership/
+Cross-check are checkable with **zero network**: download the self-contained
+copy from `GET /bundle/offline-shell` and it still verifies opened straight
+from `file://`. Authenticity (the COSE signature) isn't evaluated by this
+browser page yet — that stage renders an honest `skip`, never a fabricated
+pass — but is checkable with zero network too, via the CLI's
+`permalink --check` or `scitt-cose` installed locally. **Witness needs a
+network by definition** — it's a claim about a log someone else keeps — and
+when the witness is unreachable the viewer renders that stage *skipped, not
+failed*. Full trust model, including exactly what a server does learn (a
+viewed `capsule_id`, and — until you've downloaded and diffed it — trust in
+served JS): [`docs/verification-trust-model.md`](verification-trust-model.md).
+
+**Drop a file instead of opening a link.** `GET /` and `GET /bundle` both
+accept a dropped (or chosen) file: an Evidence Bundle (`.json`), or a
+self-contained report page (`.html`) whose embedded bundle
+(`window.__BUNDLE__ = …;</script>`) is read out of it. The file is read with
+the browser's FileReader and checked on the page; it is never uploaded. A
+file dropped on `/` is handed to `/bundle` in `sessionStorage` (same origin,
+that tab only), never sent to the server. Files over 16 MiB are refused.
 
 ## What it is
 
