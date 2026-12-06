@@ -22,6 +22,7 @@ import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec, ed25519, mldsa
 
+from scitt_cose import cose_sign1 as cs
 from scitt_cose.cose_sign1 import CoseError, local_signer, sign_sign1, verify_sign1
 
 ROOT = Path(__file__).resolve().parent
@@ -176,6 +177,25 @@ def test_akp_private_key_requires_pub_matching_seed_and_alg():
     with pytest.raises(CoseError, match="key_ops"):
         sign_sign1(b"x", alg="ML-DSA-65", signer=local_signer({**good, 4: [2]}))
     sign_sign1(b"x", alg="ML-DSA-65", signer=local_signer({**good, 4: [1]}))
+
+
+def test_local_signer_reads_the_key_once_even_if_key_ops_list_changes_meanwhile(monkeypatch):
+    """The caller mutates its own key_ops list in place while the key is being
+    imported (a verify-only key turned into a sign-capable one): the signer must
+    still carry the constraints of the one snapshot it validated."""
+    key = mldsa.MLDSA65PrivateKey.generate()
+    ops = [2]
+    cose_key = {**_akp_priv(-49, key), 4: ops}
+    real = cs._private_from_cose_key
+
+    def mutate_then_import(k):
+        ops[0] = 1  # in-place change between the first and any later read
+        return real(k)
+
+    monkeypatch.setattr(cs, "_private_from_cose_key", mutate_then_import)
+    signer = local_signer(cose_key)
+    with pytest.raises(CoseError, match="key_ops"):
+        sign_sign1(b"x", alg="ML-DSA-65", signer=signer)
 
 
 # --- verify_sign1 generic contract: alg / key-type mismatch ------------------

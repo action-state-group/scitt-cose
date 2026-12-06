@@ -156,6 +156,18 @@ def _sig_structure(protected_bstr: bytes, payload: bytes) -> bytes:
     return cbor2.dumps(["Signature1", protected_bstr, b"", payload])
 
 
+def _snapshot_key(key) -> dict:
+    """Copy a caller-supplied COSE_Key map once, freezing its mutable values
+    (arrays to tuples, byte arrays to bytes), so every later read sees one
+    consistent key even if the caller changes its own map meanwhile."""
+    if not isinstance(key, dict):
+        raise CoseError("a COSE_Key must be a map")
+    return {
+        k: tuple(v) if isinstance(v, (list, tuple)) else bytes(v) if isinstance(v, bytearray) else v
+        for k, v in key.items()
+    }
+
+
 def _key_constraints(key: dict, what: str):
     """Validate a COSE_Key's ``alg`` (label 3) and ``key_ops`` (label 4) and
     return ``(alg, key_ops)`` with ``None`` for an absent label. A label that is
@@ -222,7 +234,7 @@ def local_signer(key: PemLike | dict) -> Signer:
     # map after the signer exists cannot change what the key may sign.
     frozen = None
     if isinstance(key, dict):
-        key = dict(key)  # one snapshot serves the import and the constraints
+        key = _snapshot_key(key)  # one snapshot serves the import and the constraints
         private = _private_from_cose_key(key)
         frozen = _key_constraints(key, "private")
     else:
@@ -466,6 +478,7 @@ def _public_from_cose_key(key: dict, alg: int):
     refusing a key whose type, ``alg`` label, ``key_ops`` or length does not fit."""
     if not isinstance(key, dict):
         raise CoseError("cose_key must be a COSE_Key map")
+    key = _snapshot_key(key)
     kty = key.get(KEY_KTY)
     if kty not in (KTY_OKP, KTY_AKP):
         raise CoseError(f"unsupported COSE_Key kty {kty!r}; expected OKP (1) or AKP (7)")
