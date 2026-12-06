@@ -1169,6 +1169,9 @@ function _cborHead(b,off){
   len=1<<(ai-24);
   if(off+len>b.length)throw new Error("truncated");
   for(var i=0;i<len;i++)n=n*256+b[off+i];
+  /* A length or integer written longer than needed is not the shortest form
+   * the verify path accepts (floats, major 7, carry no such rule). */
+  if(major!==7&&((ai===24&&n<24)||(ai===25&&n<256)||(ai===26&&n<65536)||(ai===27&&n<4294967296)))throw new Error("non-minimal");
   return{major:major,arg:n,next:off+len,ai:ai};
 }
 /* The offset after the CBOR item at off, whatever it holds (floats of every
@@ -1213,7 +1216,7 @@ function _peekProtectedAlg(bytes){
     for(var i=0;i<m.arg;i++){
       var k=_cborHead(p,at);
       /* a repeated label makes the header ambiguous: not a header to name an alg from */
-      var raw=Array.prototype.join.call(p.subarray(at,_cborSkip(p,at,0)),",");
+      var raw=(k.major<2)?(k.major+":"+k.arg):Array.prototype.join.call(p.subarray(at,_cborSkip(p,at,0)),",");
       if(seen[raw])return null;
       seen[raw]=true;
       if(k.major===0&&k.arg===1){

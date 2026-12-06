@@ -362,5 +362,14 @@ def test_browser_protected_header_must_be_one_unambiguous_map(capsule_js_path, n
     dup_header = b"\xa2\x01\x27\x01\x38\x30"
     dup = cbor2.dumps(cbor2.CBORTag(18, [dup_header] + arr[1:]), canonical=True)
     int_payload = _stmt_variant(n, lambda a: a.__setitem__(2, 5))
-    for what, msg in {"trailing value": trailing, "repeated alg": dup, "integer payload": int_payload}.items():
+    # alg -8 written as label 01, then -49 as label 18 01: the same label in two encodings.
+    dup_enc = cbor2.dumps(cbor2.CBORTag(18, [b"\xa2\x01\x27\x18\x01\x38\x30"] + arr[1:]), canonical=True)
+    nonminimal = cbor2.dumps(cbor2.CBORTag(18, [b"\xa1\x18\x01\x38\x30"] + arr[1:]), canonical=True)
+    for what, msg in {
+        "trailing value": trailing,
+        "repeated alg": dup,
+        "integer payload": int_payload,
+        "same label, two encodings": dup_enc,
+        "non-minimal label": nonminimal,
+    }.items():
         assert _js(capsule_js_path, [_capsule(msg, _pem(n))])["status"] == "fail", what
