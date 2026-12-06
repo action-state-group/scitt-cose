@@ -30,7 +30,7 @@ from ._status import (
     RFC_SCITT_ARCHITECTURE,
     SUBSTRATE_RFCS,
 )
-from .cose_sign1 import CoseError, Sign1, sign_sign1, verify_sign1
+from .cose_sign1 import CoseError, Sign1, Signer, local_signer, sign_sign1, verify_sign1
 from .merkle import (
     consistency_proof,
     inclusion_proof,
@@ -71,6 +71,8 @@ __all__ = [
     "verify_sign1",
     "Sign1",
     "CoseError",
+    "Signer",
+    "local_signer",
     # statements
     "build_signed_statement",
     "parse_signed_statement",

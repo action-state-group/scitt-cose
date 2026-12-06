@@ -14,3 +14,5 @@ exclude tests/test_ritual_authenticity_js.py
 exclude tests/test_bundle_witness.py
 exclude tests/test_alg_ed25519_rfc9864.py
 prune tests/fixtures/witness
+graft tests/fixtures/mldsa
+graft tests/mldsa_go_crosscheck
