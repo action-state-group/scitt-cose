@@ -236,3 +236,50 @@ def test_wrong_key_grade_not_printed_by_rust_or_python(rust_verifier, tmp_path):
     assert rust_report["grade"] is None
     assert "mmr-verified" not in proc.stdout
     assert any("claims withheld" in e for e in rust_report["errors"]), rust_report
+
+
+@pytest.mark.parametrize("alg", ["ML-DSA-65", "ML-DSA-87"])
+def test_ml_dsa_receipt_verifies_under_rust(alg, rust_verifier, tmp_path):
+    """A fresh Python ML-DSA receipt verifies in Rust under its SPKI PEM and
+    under its AKP COSE_Key; a tampered one and the other parameter set's key do not."""
+    import cbor2
+    from cryptography.hazmat.primitives.asymmetric import mldsa
+
+    cls = mldsa.MLDSA65PrivateKey if alg == "ML-DSA-65" else mldsa.MLDSA87PrivateKey
+    sk = cls.generate()
+    priv = sk.private_bytes(
+        serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()
+    )
+    pk = sk.public_key()
+    pem = pk.public_bytes(serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo)
+    code = -49 if alg == "ML-DSA-65" else -50
+    akp = cbor2.dumps({1: 7, 3: code, -1: pk.public_bytes_raw()})
+    other = (mldsa.MLDSA87PrivateKey if alg == "ML-DSA-65" else mldsa.MLDSA65PrivateKey).generate().public_key()
+    other_pem = other.public_bytes(serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo)
+
+    entries = [bytes([i]).hex() for i in range(5)]
+    receipt = build_receipt(
+        leaf_entry_hex=entries[2], leaf_index=2, tree_entries_hex=entries,
+        alg=alg, log_private_key_pem=priv,
+    )
+    r = _write(tmp_path, "r.cose", receipt)
+    bad = _write(tmp_path, "bad.cose", receipt[:-100] + bytes([receipt[-100] ^ 1]) + receipt[-99:])
+    k, a = _write(tmp_path, "log.pem", pem), _write(tmp_path, "akp.cbor", akp)
+    o = _write(tmp_path, "other.pem", other_pem)
+
+    def run(receipt_path, flag, key_path):
+        proc = subprocess.run(
+            [rust_verifier, "--receipt", receipt_path, flag, key_path, "--leaf-entry-hex", entries[2]],
+            capture_output=True, text=True, timeout=60,
+        )
+        return proc, json.loads(proc.stdout)
+
+    for flag, key in (("--log-pubkey", k), ("--log-akp-key", a)):
+        proc, report = run(r, flag, key)
+        assert proc.returncode == 0 and report["ok"] is True, report
+        assert report["root"] == merkle_root(entries)
+        proc, report = run(bad, flag, key)
+        assert proc.returncode != 0 and report["ok"] is False, report
+        assert report["failed_at"] == "signature", report
+    proc, report = run(r, "--log-pubkey", o)
+    assert proc.returncode != 0 and report["ok"] is False and report["failed_at"] == "signature", report

@@ -144,16 +144,18 @@ func fail(format string, args ...any) {
 func main() {
 	statementPath := flag.String("statement", "", "path to COSE_Sign1 SCITT Signed Statement (CBOR bytes)")
 	pubkeyPath := flag.String("pubkey", "", "path to PEM SubjectPublicKeyInfo public key for the statement")
-	algName := flag.String("alg", "EdDSA", "signature algorithm: EdDSA | ES256 | ES384")
+	akpPath := flag.String("akp-key", "", "path to an AKP public COSE_Key (CBOR) for the statement, instead of --pubkey (ML-DSA only)")
+	algName := flag.String("alg", "EdDSA", "signature algorithm: EdDSA | ES256 | ES384 | ML-DSA-65 | ML-DSA-87")
 	receiptPath := flag.String("receipt", "", "path to a COSE Receipt (CBOR bytes); optional")
 	logPubkeyPath := flag.String("log-pubkey", "", "path to PEM public key of the transparency log (with --receipt)")
+	logAkpPath := flag.String("log-akp-key", "", "path to an AKP public COSE_Key (CBOR) of the log, instead of --log-pubkey (ML-DSA only)")
 	leafEntryHex := flag.String("leaf-entry-hex", "", "hex of the leaf entry the receipt proves (with --receipt)")
 	headRoot := flag.String("tree-head-root", "", "hex of a trusted RFC 9162 tree head root (with --tree-head-size)")
 	headSize := flag.Int64("tree-head-size", 0, "tree size of the trusted tree head (with --tree-head-root)")
 	flag.Parse()
 
 	if *statementPath == "" && *receiptPath == "" {
-		fail("usage: scitt-cose-go-verify --statement <file> --pubkey <pem> [--alg EdDSA|ES256|ES384] " +
+		fail("usage: scitt-cose-go-verify --statement <file> --pubkey <pem> [--alg EdDSA|ES256|ES384|ML-DSA-65|ML-DSA-87] " +
 			"[--receipt <file> --log-pubkey <pem> --leaf-entry-hex <hex>]")
 	}
 
@@ -161,16 +163,16 @@ func main() {
 
 	// --- Statement verification (optional). ---
 	if *statementPath != "" {
-		if *pubkeyPath == "" {
-			fail("--statement requires --pubkey")
+		if (*pubkeyPath == "") == (*akpPath == "") {
+			fail("--statement requires exactly one of --pubkey and --akp-key")
 		}
-		verifyStatement(&out, *statementPath, *pubkeyPath, *algName)
+		verifyStatement(&out, *statementPath, readKeyFile(*pubkeyPath, *akpPath), *algName)
 	}
 
 	// --- Receipt verification (optional). ---
 	if *receiptPath != "" {
-		if *logPubkeyPath == "" || *leafEntryHex == "" {
-			fail("--receipt requires --log-pubkey and --leaf-entry-hex")
+		if (*logPubkeyPath == "") == (*logAkpPath == "") || *leafEntryHex == "" {
+			fail("--receipt requires exactly one of --log-pubkey and --log-akp-key, and --leaf-entry-hex")
 		}
 		var head *treeHead
 		if *headRoot != "" || *headSize != 0 {
@@ -180,7 +182,7 @@ func main() {
 			}
 			head = &treeHead{rootBytes, *headSize}
 		}
-		out.Receipt = verifyReceiptWithHead(*receiptPath, *logPubkeyPath, *leafEntryHex, head)
+		out.Receipt = verifyReceiptWithKey(*receiptPath, readKeyFile(*logPubkeyPath, *logAkpPath), *leafEntryHex, head)
 		if !out.Receipt.Ok {
 			out.Valid = false
 		}
@@ -202,19 +204,18 @@ const claimsWithheld = "protected header claims withheld " +
 // verifyStatement verifies a COSE_Sign1 Signed Statement signature and, ONLY
 // when it verifies, extracts the generic (profile-opaque) header + CWT claim
 // fields. On a failed signature ContentType/Kid/Iss/Sub/StringClaims stay empty.
-func verifyStatement(out *result, statementPath, pubkeyPath, algName string) {
+func verifyStatement(out *result, statementPath string, key keyFile, algName string) {
 	data, err := os.ReadFile(statementPath)
 	if err != nil {
 		fail("read statement: %v", err)
 	}
-	pub := loadPublicKey(pubkeyPath)
 
 	var msg cose.Sign1Message
 	if err := msg.UnmarshalCBOR(data); err != nil {
 		fail("decode COSE_Sign1: %v", err)
 	}
 
-	verifier, err := newVerifier(algName, pub)
+	verifier, err := newKeyVerifier(algName, key)
 	if err != nil {
 		fail("%v", err)
 	}
@@ -255,6 +256,12 @@ func verifyReceipt(receiptPath, logPubkeyPath, leafEntryHex string) *receiptOut 
 // the receipt fails at failedAtTreeHead. A head for a later, larger tree does
 // not authenticate an earlier receipt (that needs a consistency proof).
 func verifyReceiptWithHead(receiptPath, logPubkeyPath, leafEntryHex string, head *treeHead) *receiptOut {
+	return verifyReceiptWithKey(receiptPath, readKeyFile(logPubkeyPath, ""), leafEntryHex, head)
+}
+
+// verifyReceiptWithKey is verifyReceiptWithHead with the log key already read
+// (a PEM key, or an AKP COSE_Key for ML-DSA).
+func verifyReceiptWithKey(receiptPath string, logKey keyFile, leafEntryHex string, head *treeHead) *receiptOut {
 	r := &receiptOut{}
 	// Failures in the signature step set failedAtSignature where they occur;
 	// every other failure stopped earlier.
@@ -272,8 +279,6 @@ func verifyReceiptWithHead(receiptPath, logPubkeyPath, leafEntryHex string, head
 		r.Error = fmt.Sprintf("receipt size is not 1 to %d octets", maxReceiptOctets)
 		return r
 	}
-	logPub := loadPublicKey(logPubkeyPath)
-
 	// The receipt is read item by item rather than through go-cose's
 	// Sign1Message, which refuses header labels this verifier does not read
 	// (an integer kid, a content type of "abc"); those are ignored whatever
@@ -422,7 +427,7 @@ func verifyReceiptWithHead(receiptPath, logPubkeyPath, leafEntryHex string, head
 		var verifier cose.Verifier
 		verifierErr := algErr
 		if verifierErr == nil {
-			verifier, verifierErr = newVerifier(algName, logPub)
+			verifier, verifierErr = newKeyVerifier(algName, logKey)
 		}
 		headMismatch := false
 		for _, proof := range candidates {
@@ -496,7 +501,7 @@ func verifyReceiptWithHead(receiptPath, logPubkeyPath, leafEntryHex string, head
 	}
 
 	// Verify the log's COSE_Sign1 over the reconstructed (detached) root.
-	verifier, err := newVerifier(algName, logPub)
+	verifier, err := newKeyVerifier(algName, logKey)
 	if err != nil {
 		r.Error = err.Error()
 		return r
@@ -809,6 +814,11 @@ func loadPublicKey(path string) any {
 	if err != nil {
 		fail("read pubkey %s: %v", path, err)
 	}
+	return parsePublicKey(path, pemBytes)
+}
+
+// parsePublicKey parses a PEM SubjectPublicKeyInfo read from path.
+func parsePublicKey(path string, pemBytes []byte) any {
 	block, _ := pem.Decode(pemBytes)
 	if block == nil {
 		fail("pubkey %s: no PEM block found", path)
@@ -864,8 +874,12 @@ func algNameFromCode(code int64) (string, error) {
 		return "ES256", nil
 	case algES384:
 		return "ES384", nil
+	case algMLDSA65:
+		return "ML-DSA-65", nil
+	case algMLDSA87:
+		return "ML-DSA-87", nil
 	default:
-		return "", fmt.Errorf("unsupported alg code point %d (want -8 EdDSA, -7 ES256, or -35 ES384)", code)
+		return "", fmt.Errorf("unsupported alg code point %d (want -8 EdDSA, -7 ES256, -35 ES384, -49 ML-DSA-65, or -50 ML-DSA-87)", code)
 	}
 }
 

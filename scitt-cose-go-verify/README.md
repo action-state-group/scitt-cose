@@ -38,7 +38,7 @@ go build -o scitt-cose-go-verify .
 ./scitt-cose-go-verify \
   --statement statement.cose \   # COSE_Sign1 (CBOR tag 18) bytes
   --pubkey    issuer.pem \        # PEM SubjectPublicKeyInfo public key
-  --alg       EdDSA              # EdDSA | ES256 | ES384
+  --alg       EdDSA              # EdDSA | ES256 | ES384 | ML-DSA-65 | ML-DSA-87 (Go 1.27+; else "not checked")
 
 # Verify a Receipt (inclusion proof + log signature over the reconstructed root):
 ./scitt-cose-go-verify \

@@ -28,7 +28,7 @@ VIRTUAL_ENV="$tmp/oracle" uv pip install -q -e ".[dev]" "cbor2<6"
 SCITT_REQUIRE_PYCOSE=1 "$tmp/oracle/bin/python" -m pytest tests/test_thirdparty_cose.py -q -rs
 
 # ci.yml go-verifier.
-(cd scitt-cose-go-verify && go vet ./... && go build -o "$tmp/gv-build" ./...)
+(cd scitt-cose-go-verify && go vet ./... && go build -o "$tmp/gv-build" ./... && go test ./...)
 
 # ci.yml rust-verifier.
 (cd rust && cargo build --locked && cargo test --locked && cargo clippy --locked --all-targets -- -D warnings)

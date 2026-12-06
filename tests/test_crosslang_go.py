@@ -326,3 +326,65 @@ def test_ccf_unsupported_alg_keeps_the_root_like_python(go_verifier, tmp_path):
     assert report["receipt"]["ok"] is False
     assert report["receipt"]["root"] == py_res.root
     assert "unsupported alg code point" in report["receipt"]["error"]
+
+
+# --- ML-DSA (-49 / -50): verified on Go 1.27+, "not checked" below ----------
+
+
+def _mldsa_keys(alg: str) -> tuple[bytes, bytes, bytes]:
+    """A fresh ML-DSA key as (private PEM, public SPKI PEM, AKP public COSE_Key)."""
+    import cbor2
+    from cryptography.hazmat.primitives.asymmetric import mldsa
+
+    sk = (mldsa.MLDSA65PrivateKey if alg == "ML-DSA-65" else mldsa.MLDSA87PrivateKey).generate()
+    priv = sk.private_bytes(
+        serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()
+    )
+    pk = sk.public_key()
+    pub = pk.public_bytes(serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo)
+    akp = cbor2.dumps({1: 7, 3: -49 if alg == "ML-DSA-65" else -50, -1: pk.public_bytes_raw()})
+    return priv, pub, akp
+
+
+@pytest.mark.parametrize("alg", ["ML-DSA-65", "ML-DSA-87"])
+def test_ml_dsa_statement_and_receipt_under_go(alg, go_verifier, tmp_path):
+    """A fresh Python ML-DSA signature is verified by the Go tool when it was
+    built with Go 1.27+ (crypto/mldsa) and reported as "ML-DSA not checked",
+    never a pass, when it was not; a tampered signature never verifies."""
+    priv, pub, akp = _mldsa_keys(alg)
+    entries = [bytes([i]).hex() for i in range(5)]
+    stmt = build_signed_statement(
+        b"payload", alg=alg, private_key_pem=priv, issuer="https://issuer.example",
+        subject="s", content_type="text/plain",
+    )
+    receipt = build_receipt(
+        leaf_entry_hex=entries[2], leaf_index=2, tree_entries_hex=entries,
+        alg=alg, log_private_key_pem=priv,
+    )
+    s, r = _write(tmp_path, "stmt.cose", stmt), _write(tmp_path, "r.cose", receipt)
+    bad_r = _write(tmp_path, "bad.cose", receipt[:-100] + bytes([receipt[-100] ^ 1]) + receipt[-99:])
+    pem, akp_file = _write(tmp_path, "pub.pem", pub), _write(tmp_path, "akp.cbor", akp)
+    leaf = entries[2]
+
+    runs = {
+        "statement pem": ["--statement", s, "--pubkey", pem, "--alg", alg],
+        "statement akp": ["--statement", s, "--akp-key", akp_file, "--alg", alg],
+        "receipt pem": ["--receipt", r, "--log-pubkey", pem, "--leaf-entry-hex", leaf],
+        "receipt akp": ["--receipt", r, "--log-akp-key", akp_file, "--leaf-entry-hex", leaf],
+    }
+    tampered = ["--receipt", bad_r, "--log-pubkey", pem, "--leaf-entry-hex", leaf]
+
+    proc, report = _run_go(go_verifier, runs["statement pem"])
+    verified = proc.returncode == 0
+    for what, args in runs.items():
+        proc, report = _run_go(go_verifier, args)
+        err = report.get("error") or (report.get("receipt") or {}).get("error") or ""
+        if verified:
+            assert proc.returncode == 0 and report["valid"] is True, (what, report)
+        else:
+            assert proc.returncode != 0 and report["valid"] is False, (what, report)
+            assert "ML-DSA not checked" in err, (what, report)
+    proc, report = _run_go(go_verifier, tampered)
+    assert proc.returncode != 0 and report["valid"] is False, report
+    if verified:
+        assert "ML-DSA not checked" not in report["receipt"]["error"], report

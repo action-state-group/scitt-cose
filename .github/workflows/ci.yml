@@ -75,11 +75,12 @@ jobs:
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version: stable
-      - name: Build + vet the independent Go verifier
+      - name: Build, vet and test the independent Go verifier
         working-directory: scitt-cose-go-verify
         run: |
           go vet ./...
           go build ./...
+          go test ./...
 
   rust-verifier:
     runs-on: ubuntu-latest

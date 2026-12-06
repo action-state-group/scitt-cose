@@ -47,6 +47,8 @@ from scitt_cose.cose_sign1 import CoseError
 from scitt_cose.receipt import TreeHead, verify_receipt
 from scitt_cose.statement import parse_signed_statement
 
+from .mldsa_backend import ml_dsa_not_checked
+
 # machine_mandate.py is this module's sibling in hosted_profiles/; the
 # try/except keeps this file degrading gracefully (stub renderer) if that
 # sibling is ever absent, rather than failing the whole hosted surface.
@@ -1154,6 +1156,27 @@ function _pemToDer(pem){
   return _b64StdToBytes(b64);
 }
 var COSE_ALG_EDDSA=-8,COSE_ALG_ED25519=-19,COSE_SIGN1_TAG=18;
+var COSE_ALG_ML_DSA_65=-49,COSE_ALG_ML_DSA_87=-50;
+var ML_DSA_NOT_CHECKED_DETAIL="not checked — this statement is signed with ML-DSA (-49/-50), which the browser check does not verify";
+/* The alg (protected-header label 1) of a tag-18 COSE_Sign1, read from its
+ * first two heads and the protected bstr only, so it names the algorithm of a
+ * message whose other parts this decoder cannot read. null when it cannot be
+ * read; the full verify path then decides. */
+function _peekProtectedAlg(bytes){
+  try{
+    if(bytes.length<4||bytes[0]!==0xd2||bytes[1]!==0x84)return null;
+    var head=bytes[2],major=head>>5,ai=head&31,off=3,len;
+    if(major!==2)return null;
+    if(ai<24)len=ai;
+    else if(ai===24){len=bytes[off];off+=1;}
+    else if(ai===25){len=(bytes[off]<<8)|bytes[off+1];off+=2;}
+    else return null;
+    if(off+len>bytes.length)return null;
+    var ph=_cborDecode(bytes.subarray(off,off+len),0).value;
+    if(ph instanceof Map){var a=ph.get(1);return typeof a==="number"?a:null;}
+    return null;
+  }catch(ex){return null;}
+}
 /* Verify a COSE_Sign1 statement for real, in-browser -- returns true/false,
  * throws on anything structurally wrong (unsupported alg, malformed CBOR,
  * detached payload) so the caller can fold "couldn't verify" and "verified
@@ -1190,21 +1213,33 @@ async function verifyStatementEd25519(statementBytes,pubkeyPem){
  * certificate chain, witness statement) -- that binding mechanism doesn't
  * exist yet (separate, later task), so a verified signature can only ever
  * land in the skip tier below, never pass. Mirrors
- * hosted_profiles/aac.py::_check_authenticity -- keep both in sync. */
+ * hosted_profiles/aac.py::_check_authenticity -- keep both in sync, except
+ * for ML-DSA (-49/-50): the Python path verifies it (and says "not checked"
+ * only when its backend lacks ML-DSA); this browser check never verifies it
+ * and always says so. */
 async function checkAuthenticity(capsules){
   var sidecars=capsules.map(function(c){return c.signed_statement;}).filter(Boolean);
   if(!sidecars.length)return{status:"skip",detail:"not checked — no signed statement provided for this bundle"};
+  var mlDsaNotChecked=false;
   for(var i=0;i<sidecars.length;i++){
     var sc=sidecars[i]||{};
     try{
-      if(!sc.pubkey_pem)throw new Error("no pubkey_pem supplied");
       var stmtBytes=_b64StdToBytes(sc.statement_b64||"");
+      /* ML-DSA (-49/-50) is not verified in the browser: WebCrypto has no
+       * ML-DSA and the page carries no vetted implementation. Say so, before
+       * anything that could fail generically (a key check, a full CBOR decode
+       * of the unprotected header), and go on: a real failure on another
+       * record still fails the stage. */
+      var peeked=_peekProtectedAlg(stmtBytes);
+      if(peeked===COSE_ALG_ML_DSA_65||peeked===COSE_ALG_ML_DSA_87){mlDsaNotChecked=true;continue;}
+      if(!sc.pubkey_pem)throw new Error("no pubkey_pem supplied");
       var ok=await verifyStatementEd25519(stmtBytes,sc.pubkey_pem);
       if(!ok)throw new Error("signature did not verify");
     }catch(ex){
       return{status:"fail",detail:"at least one signature did not verify"};
     }
   }
+  if(mlDsaNotChecked)return{status:"skip",detail:ML_DSA_NOT_CHECKED_DETAIL};
   return{status:"skip",
     detail:"signature verifies against a key supplied with the record — this shows the bytes are unaltered since signing, not who signed them"};
 }
@@ -3997,6 +4032,10 @@ def _tree_head_from_request(request: dict[str, Any]):
     )
 
 
+class _NotChecked(Exception):
+    """An ML-DSA signature this server's backend cannot verify (never a pass)."""
+
+
 def verify_payload(request: dict[str, Any]) -> dict[str, Any]:
     """Verify a statement and/or receipt described by ``request`` (pure, stateless).
 
@@ -4037,6 +4076,11 @@ def verify_payload(request: dict[str, Any]) -> dict[str, Any]:
             stmt = _b64(request["statement_b64"])
             pub = request.get("statement_pubkey_pem")
             pub_bytes = pub.encode() if isinstance(pub, str) else pub
+            # An ML-DSA statement this server's backend cannot verify is
+            # "not checked", not a bad signature; overall `valid` stays false.
+            not_checked = ml_dsa_not_checked(stmt)
+            if not_checked:
+                raise _NotChecked(not_checked)
             parsed = parse_signed_statement(stmt, public_key_pem=pub_bytes)
             # Strip the payload bytes from the response — payload-opaque, and we
             # do not echo the submitter's data back.
@@ -4053,6 +4097,9 @@ def verify_payload(request: dict[str, Any]) -> dict[str, Any]:
                 reasons.append("statement signature did not verify")
             elif parsed.get("signature_verified") is None:
                 reasons.append("statement signature not checked (no statement_pubkey_pem)")
+        except _NotChecked as exc:
+            statement_report = {"signature_verified": None}
+            reasons.append(f"statement: {exc}")
         except CoseError as exc:
             statement_report = {"signature_verified": False}
             reasons.append(f"statement: {exc}")
@@ -4074,6 +4121,11 @@ def verify_payload(request: dict[str, Any]) -> dict[str, Any]:
             try:
                 receipt = _b64(request["receipt_b64"])
                 log_bytes = log_pub.encode() if isinstance(log_pub, str) else log_pub
+                not_checked = ml_dsa_not_checked(receipt)
+                if not_checked:
+                    receipt_report = {"ok": False}
+                    reasons.append(f"receipt: {not_checked}")
+                    raise _NotChecked(not_checked)
                 res = verify_receipt(
                     receipt,
                     leaf_entry_hex=leaf,
@@ -4091,6 +4143,8 @@ def verify_payload(request: dict[str, Any]) -> dict[str, Any]:
                 }
                 if not res.ok:
                     reasons.extend(res.errors)
+            except _NotChecked:
+                pass  # reported above; `ok` stays false, so `valid` is false
             except Exception as exc:  # noqa: BLE001
                 receipt_report = {"ok": False}
                 reasons.append(f"receipt: malformed input ({type(exc).__name__})")

@@ -8,7 +8,8 @@ reads a Signed Statement.
 Verifies, offline, with no network code and no receipt issuance:
 
 1. COSE_Sign1 signature over the receipt's (detached) payload, under a
-   caller-supplied pinned public key (EdDSA or ES256).
+   caller-supplied pinned public key (EdDSA, ES256, ML-DSA-65 or ML-DSA-87; ML-DSA
+   takes a PEM SPKI or an AKP COSE_Key, through `verify_receipt_with_key`).
 2. RFC 9162 SHA-256 inclusion proof reconstruction (leaf =
    `SHA-256(0x00 || entry-hash)`), clean-room — the log operator is not
    trusted.
@@ -111,6 +112,7 @@ above) and `../../test-vectors/receipt-v1/` (the `iat`/`grade` set).
 
 - [`ciborium`](https://crates.io/crates/ciborium) — CBOR decoding of the COSE_Sign1 items, after the crate's own receipt encoding rule check (`src/encoding.rs`)
 - [`ed25519-dalek`](https://crates.io/crates/ed25519-dalek) — EdDSA signature verification
+- [`ml-dsa`](https://crates.io/crates/ml-dsa) 0.1.2 — ML-DSA-65/-87 (FIPS 204) signature verification; upstream states it has had no independent audit
 - [`p256`](https://crates.io/crates/p256) / [`ecdsa`](https://crates.io/crates/ecdsa) — ES256 (P-256 ECDSA) signature verification
 - [`sha2`](https://crates.io/crates/sha2) — the Merkle fold's SHA-256
 

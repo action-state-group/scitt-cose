@@ -1,0 +1,61 @@
+# SPDX-License-Identifier: Apache-2.0
+"""ML-DSA (COSE -49 / -50) availability for the hosted verifier's Python paths.
+
+``scitt_cose.verify_sign1`` verifies ML-DSA-65 and ML-DSA-87 when the
+``cryptography`` backend supports them. A backend without ML-DSA makes the
+signature step fail inside ``verify_sign1``, and the callers here
+(``parse_signed_statement``, ``verify_receipt``) fold every failure into "the
+signature did not verify". For a record that carries an ML-DSA algorithm that
+would report a verifier gap as a bad signature, so each hosted entry asks
+this module first and says "not checked" instead. It adds no cryptography.
+"""
+from __future__ import annotations
+
+import functools
+
+import cbor2
+
+#: COSE algorithm code points this module names (RFC 9964).
+ML_DSA_ALGS = {-49: "ML-DSA-65", -50: "ML-DSA-87"}
+
+
+def message_alg(msg: bytes) -> int | None:
+    """The ``alg`` of a COSE_Sign1's protected header, or ``None`` when the
+    message does not parse that far. Reads only the protected header, so
+    it names the algorithm of a message whose other parts are not valid."""
+    try:
+        top = cbor2.loads(msg)
+        items = top.value if isinstance(top, cbor2.CBORTag) else top
+        protected = cbor2.loads(items[0])
+        alg = protected.get(1) if isinstance(protected, dict) else None
+        return alg if type(alg) is int else None
+    except Exception:  # noqa: BLE001 - a peek never raises
+        return None
+
+
+@functools.lru_cache(maxsize=1)
+def backend_supports_ml_dsa() -> bool:
+    """Whether the installed ``cryptography`` backend can run ML-DSA."""
+    try:
+        from cryptography.exceptions import UnsupportedAlgorithm
+        from cryptography.hazmat.primitives.asymmetric import mldsa
+
+        try:
+            mldsa.MLDSA65PrivateKey.generate()
+        except UnsupportedAlgorithm:
+            return False
+    except ImportError:
+        return False
+    return True
+
+
+def ml_dsa_not_checked(msg: bytes) -> str | None:
+    """A "not checked" reason when ``msg`` is signed with ML-DSA and this
+    backend cannot verify it, else ``None`` (the normal verify path decides)."""
+    alg = message_alg(msg)
+    if alg in ML_DSA_ALGS and not backend_supports_ml_dsa():
+        return (
+            f"{ML_DSA_ALGS[alg]} ({alg}) signature not checked: "
+            "this server's cryptography backend does not support ML-DSA"
+        )
+    return None
