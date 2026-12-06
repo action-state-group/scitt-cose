@@ -256,6 +256,10 @@ def test_malformed_cose_key_constraints_are_refused_not_ignored():
     for bad_ops in (None, 1, "sign", [True], [2.0], [None]):
         with pytest.raises(CoseError, match="key_ops"):
             verify_sign1(msg, cose_key={**pub, 4: bad_ops})
+    # RFC 9052 allows text entries beside the integers; the integer still decides
+    verify_sign1(msg, cose_key={**pub, 4: ["verify", 2]})
+    with pytest.raises(CoseError, match="does not allow"):
+        verify_sign1(msg, cose_key={**pub, 4: ["verify"]})
     for bad_alg in ([], None, True, -49.0, "x"):
         with pytest.raises(CoseError, match="alg label"):
             verify_sign1(msg, cose_key={**pub, 3: bad_alg})
@@ -361,13 +365,14 @@ _PROFILE_ONLY = {
 
 
 # The source distribution ships tests/test*.py but not these fixtures (MANIFEST.in
-# is not part of this change), so an unpacked sdist skips the vector and Go tests
-# instead of failing at collection.
-_FIXTURES = VECTORS.exists()
+# is not part of this change), so an unpacked sdist (it carries PKG-INFO) skips the
+# vector and Go tests instead of failing at collection. In a repository checkout a
+# missing asset is an error, never a skip.
+_IN_SDIST = (ROOT.parent / "PKG-INFO").exists()
 
 
 def _vector_cases():
-    return json.loads(VECTORS.read_text())["cases"] if _FIXTURES else []
+    return [] if _IN_SDIST else json.loads(VECTORS.read_text())["cases"]
 
 
 def _vector_key(key: dict) -> dict:
@@ -377,7 +382,7 @@ def _vector_key(key: dict) -> dict:
     return {1: key["kty"], -1: key["crv"], -2: raw}
 
 
-@pytest.mark.skipif(not _FIXTURES, reason="fixtures are not in the source distribution")
+@pytest.mark.skipif(_IN_SDIST, reason="fixtures are not in the source distribution")
 def test_vectors_file_is_pinned():
     line = (ROOT / "fixtures" / "mldsa" / "SHA256SUMS").read_text().split()
     assert hashlib.sha256(VECTORS.read_bytes()).hexdigest() == line[0]
@@ -417,8 +422,9 @@ def _go_has_mldsa() -> bool:
 
 
 def test_go_crypto_mldsa_verifies_python_output(tmp_path):
-    if not GO_CHECK.exists():
+    if _IN_SDIST:
         pytest.skip("Go check is not in the source distribution")
+    assert GO_CHECK.is_dir(), "tests/mldsa_go_crosscheck is missing"
     if not _go_has_mldsa():
         if os.environ.get("SCITT_REQUIRE_GO") == "1":
             pytest.fail("SCITT_REQUIRE_GO=1 but Go 1.27 or later (crypto/mldsa) is not on PATH")

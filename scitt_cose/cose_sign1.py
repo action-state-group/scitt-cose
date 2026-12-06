@@ -160,7 +160,7 @@ def _key_constraints(key: dict, what: str):
     """Validate a COSE_Key's ``alg`` (label 3) and ``key_ops`` (label 4) and
     return ``(alg, key_ops)`` with ``None`` for an absent label. A label that is
     present must be well typed (an integer ``alg``; ``key_ops`` an array of
-    integers), so a malformed key is refused with :class:`CoseError` rather than
+    integers and text strings, RFC 9052 §7.1), so a malformed key is refused with :class:`CoseError` rather than
     slipping past a comparison or raising another exception type."""
     alg = key.get(KEY_ALG) if KEY_ALG in key else None
     if KEY_ALG in key and type(alg) is not int:
@@ -168,8 +168,8 @@ def _key_constraints(key: dict, what: str):
     ops = None
     if KEY_OPS in key:
         raw = key[KEY_OPS]
-        if not isinstance(raw, (list, tuple)) or any(type(o) is not int for o in raw):
-            raise CoseError(f"{what} key key_ops (label 4) must be an array of integers")
+        if not isinstance(raw, (list, tuple)) or any(type(o) not in (int, str) for o in raw):
+            raise CoseError(f"{what} key key_ops (label 4) must be an array of integers or text strings")
         ops = tuple(raw)
     return alg, ops
 
@@ -222,6 +222,7 @@ def local_signer(key: PemLike | dict) -> Signer:
     # map after the signer exists cannot change what the key may sign.
     frozen = None
     if isinstance(key, dict):
+        key = dict(key)  # one snapshot serves the import and the constraints
         private = _private_from_cose_key(key)
         frozen = _key_constraints(key, "private")
     else:

@@ -7,7 +7,7 @@ All notable changes to this project will be documented in this file.
 ### Added
 
 - **ML-DSA-65 (-49) and ML-DSA-87 (-50) sign and verify** (RFC 9964, #137).
-  `sign_sign1(..., alg="ML-DSA-65" or "ML-DSA-87")` signs with an AKP key
+  `sign_sign1(..., alg="ML-DSA-65")` and `alg="ML-DSA-87"` sign with an AKP key
   (`kty` 7) as PKCS#8 PEM or, through `signer=local_signer(...)`, as a COSE_Key
   map holding its seed; `verify_sign1` reads the algorithm from the protected
   header and takes the key as SPKI PEM (`public_key_pem=`) or a COSE_Key map
