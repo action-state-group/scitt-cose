@@ -11,11 +11,13 @@ All notable changes to this project will be documented in this file.
   (`kty` 7) as PKCS#8 PEM or, through `signer=local_signer(...)`, as a COSE_Key
   map holding its seed; `verify_sign1` reads the algorithm from the protected
   header and takes the key as SPKI PEM (`public_key_pem=`) or a COSE_Key map
-  (`cose_key=`). Only pure ML-DSA
-  with the empty context verifies; HashML-DSA, a non-empty context, a key of
-  the other parameter set, an AKP key whose `alg` label differs from the
-  message's, and a signature of the wrong length are refused. ML-DSA-44 (-48)
-  is not supported. The Go and Rust cross-verifiers do not yet check ML-DSA.
+  (`cose_key=`). Only pure ML-DSA with the empty context verifies: a
+  HashML-DSA signature or one made under a non-empty context fails
+  verification, and a key of the other parameter set, an AKP key whose `alg`
+  label differs from the message's, and a signature of the wrong length are
+  refused. ML-DSA-44 (-48) is not supported. The repository's Go and Rust
+  verifiers (the Go command and the Rust crate) do not yet check ML-DSA; a Go
+  test cross-checks the Python output.
 - **Pluggable signer seam.** `sign_sign1(..., signer=...)` takes a callable
   `signer(sig_structure, alg)` that receives the RFC 9052 Section 4.4
   `Sig_structure` bytes and the algorithm name and returns the raw COSE
@@ -40,8 +42,9 @@ All notable changes to this project will be documented in this file.
 ### Changed
 
 - **`cryptography` 48.0 or later is required** (was 42.0): ML-DSA needs its
-  `mldsa` module, and 47.0 does not support ML-DSA on its OpenSSL wheels. A
-  downstream pinning an older `cryptography` must upgrade.
+  `mldsa` module, and 48.0 is the first release tested here that signs and
+  verifies ML-DSA with its standard wheel (47.0 raised `UnsupportedAlgorithm`
+  in that test). A downstream pinning an older `cryptography` must upgrade.
 - `sign_sign1` called with neither `private_key_pem` nor `signer` now raises
   `CoseError` instead of `TypeError`.
 - **`verify_receipt` reports `tree_size` and `leaf_index` as unauthenticated**

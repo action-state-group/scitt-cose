@@ -16,8 +16,8 @@ Honesty rules encoded here:
   structures + algorithms), RFC 9162 (Certificate Transparency v2 Merkle tree /
   inclusion + consistency proofs), RFC 9597 (CWT Claims in COSE headers, header
   label 15), RFC 9942 (COSE Receipts), RFC 9943 (SCITT Architecture), and
-  RFC 9964 (ML-DSA COSE code points; ML-DSA-65 and ML-DSA-87 sign and verify
-  are implemented here, ML-DSA-44 is only recognized).
+  RFC 9964 (ML-DSA COSE code points; signing and verification of ML-DSA-65
+  and ML-DSA-87 are implemented here, ML-DSA-44 is only recognized).
 """
 from __future__ import annotations
 
