@@ -97,20 +97,20 @@ _MLDSA = {
     COSE_ALG_ML_DSA_87: (mldsa.MLDSA87PrivateKey, mldsa.MLDSA87PublicKey, 2592, 4627),
 }
 
-#: Exact length of the raw COSE signature each algorithm fixes.
+#: Exact length of the raw COSE signature each algorithm fixes (ML-DSA from
+#: :data:`_MLDSA`, so signing and verifying share one number).
 _SIG_LEN = {
     COSE_ALG_EDDSA: 64,
     COSE_ALG_ED25519: 64,
     COSE_ALG_ES256: 64,
     COSE_ALG_ES384: 96,
-    COSE_ALG_ML_DSA_65: 3309,
-    COSE_ALG_ML_DSA_87: 4627,
+    **{code: spec[3] for code, spec in _MLDSA.items()},
 }
 
 #: COSE_Key (RFC 9052 §7) labels and values used here, plus RFC 9964's AKP.
 KEY_KTY, KEY_ALG, KEY_OPS = 1, 3, 4
 KTY_OKP, KTY_AKP = 1, 7
-OKP_CRV, OKP_X, OKP_D = -1, -2, -4
+OKP_CRV, OKP_X = -1, -2
 CRV_ED25519 = 6
 AKP_PUB, AKP_PRIV = -1, -2
 KEY_OP_SIGN, KEY_OP_VERIFY = 1, 2
@@ -156,17 +156,34 @@ def _sig_structure(protected_bstr: bytes, payload: bytes) -> bytes:
     return cbor2.dumps(["Signature1", protected_bstr, b"", payload])
 
 
+def _key_constraints(key: dict, what: str):
+    """Validate a COSE_Key's ``alg`` (label 3) and ``key_ops`` (label 4) and
+    return ``(alg, key_ops)`` with ``None`` for an absent label. A label that is
+    present must be well typed (an integer ``alg``; ``key_ops`` an array of
+    integers), so a malformed key is refused with :class:`CoseError` rather than
+    slipping past a comparison or raising another exception type."""
+    alg = key.get(KEY_ALG) if KEY_ALG in key else None
+    if KEY_ALG in key and type(alg) is not int:
+        raise CoseError(f"{what} key alg label (3) must be an integer")
+    ops = None
+    if KEY_OPS in key:
+        raw = key[KEY_OPS]
+        if not isinstance(raw, (list, tuple)) or any(type(o) is not int for o in raw):
+            raise CoseError(f"{what} key key_ops (label 4) must be an array of integers")
+        ops = tuple(raw)
+    return alg, ops
+
+
 def _check_key_use(key: dict, alg: int, op: int, what: str) -> None:
     """RFC 9052 §7.1 constraints on a COSE_Key: a present ``alg`` must be the
     message algorithm and a present ``key_ops`` must allow the operation."""
-    key_alg = key.get(KEY_ALG)
+    key_alg, ops = _key_constraints(key, what)
     if key_alg is not None and key_alg != alg:
         raise CoseError(
             f"{what} key alg label is {key_alg!r} but the message alg is {alg}"
         )
-    ops = key.get(KEY_OPS)
-    if ops is not None and (not isinstance(ops, (list, tuple)) or op not in ops):
-        raise CoseError(f"{what} key key_ops {list(ops)!r} does not allow operation {op}")
+    if ops is not None and op not in ops:
+        raise CoseError(f"{what} key key_ops {ops!r} does not allow operation {op}")
 
 
 def _private_from_cose_key(key: dict):
@@ -175,7 +192,7 @@ def _private_from_cose_key(key: dict):
     key, refusing a ``pub`` that the seed does not derive."""
     if key.get(KEY_KTY) != KTY_AKP:
         raise CoseError("a COSE_Key private key must be an AKP key (kty 7)")
-    key_alg = key.get(KEY_ALG)
+    key_alg, _ = _key_constraints(key, "private")
     if key_alg not in _MLDSA:
         raise CoseError(f"AKP key alg label {key_alg!r} is not ML-DSA-65 (-49) or ML-DSA-87 (-50)")
     seed, pub = key.get(AKP_PRIV), key.get(AKP_PUB)
@@ -201,9 +218,12 @@ def local_signer(key: PemLike | dict) -> Signer:
     -2: seed}``. The returned callable is a :data:`Signer`: it refuses an
     algorithm the key does not fit and returns the raw COSE signature.
     """
-    cose_key = key if isinstance(key, dict) else None
-    if cose_key is not None:
-        private = _private_from_cose_key(cose_key)
+    # A COSE_Key's alg and key_ops are read once, here, so changing the caller's
+    # map after the signer exists cannot change what the key may sign.
+    frozen = None
+    if isinstance(key, dict):
+        private = _private_from_cose_key(key)
+        frozen = _key_constraints(key, "private")
     else:
         private = serialization.load_pem_private_key(_as_bytes(key), password=None)
 
@@ -211,8 +231,12 @@ def local_signer(key: PemLike | dict) -> Signer:
         if alg not in ALG_NAME_TO_CODE:
             raise CoseError(f"unsupported alg {alg!r}; expected one of {sorted(ALG_NAME_TO_CODE)}")
         code = ALG_NAME_TO_CODE[alg]
-        if cose_key is not None:
-            _check_key_use(cose_key, code, KEY_OP_SIGN, "private")
+        if frozen is not None:
+            key_alg, ops = frozen
+            if key_alg is not None and key_alg != code:
+                raise CoseError(f"private key alg label is {key_alg!r} but the message alg is {code}")
+            if ops is not None and KEY_OP_SIGN not in ops:
+                raise CoseError(f"private key key_ops {ops!r} does not allow operation {KEY_OP_SIGN}")
         if alg in ("EdDSA", "Ed25519"):
             if not isinstance(private, ed25519.Ed25519PrivateKey):
                 raise CoseError(f"alg {alg} requires an Ed25519 private key")
@@ -448,10 +472,11 @@ def _public_from_cose_key(key: dict, alg: int):
     if kty == KTY_AKP:
         # RFC 9964 §3: an AKP key always carries its alg, and §7.4 binds it to
         # the signature's alg.
-        if KEY_ALG not in key:
+        key_alg, _ = _key_constraints(key, "public")
+        if key_alg is None:
             raise CoseError("AKP key has no alg label (3)")
-        if alg not in _MLDSA or key[KEY_ALG] != alg:
-            raise CoseError(f"alg is {name} but the AKP key alg label is {key[KEY_ALG]!r}")
+        if alg not in _MLDSA or key_alg != alg:
+            raise CoseError(f"alg is {name} but the AKP key alg label is {key_alg!r}")
         _check_key_use(key, alg, KEY_OP_VERIFY, "public")
         pub = key.get(AKP_PUB)
         if not isinstance(pub, (bytes, bytearray)) or len(pub) != _MLDSA[alg][2]:

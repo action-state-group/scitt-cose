@@ -7,8 +7,11 @@ All notable changes to this project will be documented in this file.
 ### Added
 
 - **ML-DSA-65 (-49) and ML-DSA-87 (-50) sign and verify** (RFC 9964, #137).
-  `sign_sign1` and `verify_sign1` take `alg="ML-DSA-65"` / `"ML-DSA-87"` with
-  AKP keys (`kty` 7), as SPKI/PKCS#8 PEM or as COSE_Key maps. Only pure ML-DSA
+  `sign_sign1(..., alg="ML-DSA-65" or "ML-DSA-87")` signs with an AKP key
+  (`kty` 7) as PKCS#8 PEM or, through `signer=local_signer(...)`, as a COSE_Key
+  map holding its seed; `verify_sign1` reads the algorithm from the protected
+  header and takes the key as SPKI PEM (`public_key_pem=`) or a COSE_Key map
+  (`cose_key=`). Only pure ML-DSA
   with the empty context verifies; HashML-DSA, a non-empty context, a key of
   the other parameter set, an AKP key whose `alg` label differs from the
   message's, and a signature of the wrong length are refused. ML-DSA-44 (-48)

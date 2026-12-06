@@ -23,6 +23,9 @@ type testCase struct {
 	Alg     int64  `json:"alg"`
 	PubHex  string `json:"pub_hex"`
 	CoseHex string `json:"cose_hex"`
+	// Reject marks a case that must be refused (a malformed message); the check
+	// then passes only if it is.
+	Reject bool `json:"reject"`
 }
 
 // head reads one CBOR item head at b[i:], returning its major type, argument
@@ -172,6 +175,9 @@ func check(c testCase) error {
 	if err != nil {
 		return err
 	}
+	if major, _, _, err := head(msg, i); err != nil || major != 5 {
+		return errors.New("unprotected header is not a map")
+	}
 	if i, err = skip(msg, i); err != nil { // unprotected header
 		return err
 	}
@@ -226,12 +232,19 @@ func main() {
 	}
 	failed := false
 	for _, c := range cases {
-		if err := check(c); err != nil {
+		err := check(c)
+		switch {
+		case c.Reject && err != nil:
+			fmt.Printf("OK %s (rejected: %v)\n", c.Name, err)
+		case c.Reject:
+			fmt.Printf("FAIL %s: malformed message was accepted\n", c.Name)
+			failed = true
+		case err != nil:
 			fmt.Printf("FAIL %s: %v\n", c.Name, err)
 			failed = true
-			continue
+		default:
+			fmt.Printf("OK %s\n", c.Name)
 		}
-		fmt.Printf("OK %s\n", c.Name)
 	}
 	if failed {
 		os.Exit(1)

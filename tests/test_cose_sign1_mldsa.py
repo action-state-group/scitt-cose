@@ -247,6 +247,36 @@ def test_verify_cose_key_use_constraints_with_valid_signatures():
         verify_sign1(msg8, cose_key={**okp, -1: 4})
 
 
+def test_malformed_cose_key_constraints_are_refused_not_ignored():
+    """A present but malformed alg / key_ops is a CoseError (never a TypeError,
+    and never silently ignored): None, a scalar, booleans and floats."""
+    key = mldsa.MLDSA65PrivateKey.generate()
+    msg = _msg("ML-DSA-65", key)
+    pub = _akp_pub("ML-DSA-65", -49, key)
+    for bad_ops in (None, 1, "sign", [True], [2.0], [None]):
+        with pytest.raises(CoseError, match="key_ops"):
+            verify_sign1(msg, cose_key={**pub, 4: bad_ops})
+    for bad_alg in ([], None, True, -49.0, "x"):
+        with pytest.raises(CoseError, match="alg label"):
+            verify_sign1(msg, cose_key={**pub, 3: bad_alg})
+    priv = _akp_priv(-49, key)
+    for bad_ops in (None, 1, [True]):
+        with pytest.raises(CoseError, match="key_ops"):
+            local_signer({**priv, 4: bad_ops})
+    for bad_alg in ([], None, True):
+        with pytest.raises(CoseError, match="alg label"):
+            local_signer({**priv, 3: bad_alg})
+
+
+def test_local_signer_constraints_are_frozen_at_creation():
+    key = mldsa.MLDSA65PrivateKey.generate()
+    cose_key = {**_akp_priv(-49, key), 4: [2]}  # verify only
+    signer = local_signer(cose_key)
+    del cose_key[4]  # the caller "cleans up" its map afterwards
+    with pytest.raises(CoseError, match="key_ops"):
+        sign_sign1(b"x", alg="ML-DSA-65", signer=signer)
+
+
 # --- verify_sign1 generic contract: signature length -------------------------
 
 
@@ -330,8 +360,14 @@ _PROFILE_ONLY = {
 }
 
 
+# The source distribution ships tests/test*.py but not these fixtures (MANIFEST.in
+# is not part of this change), so an unpacked sdist skips the vector and Go tests
+# instead of failing at collection.
+_FIXTURES = VECTORS.exists()
+
+
 def _vector_cases():
-    return json.loads(VECTORS.read_text())["cases"]
+    return json.loads(VECTORS.read_text())["cases"] if _FIXTURES else []
 
 
 def _vector_key(key: dict) -> dict:
@@ -341,6 +377,7 @@ def _vector_key(key: dict) -> dict:
     return {1: key["kty"], -1: key["crv"], -2: raw}
 
 
+@pytest.mark.skipif(not _FIXTURES, reason="fixtures are not in the source distribution")
 def test_vectors_file_is_pinned():
     line = (ROOT / "fixtures" / "mldsa" / "SHA256SUMS").read_text().split()
     assert hashlib.sha256(VECTORS.read_bytes()).hexdigest() == line[0]
@@ -380,6 +417,8 @@ def _go_has_mldsa() -> bool:
 
 
 def test_go_crypto_mldsa_verifies_python_output(tmp_path):
+    if not GO_CHECK.exists():
+        pytest.skip("Go check is not in the source distribution")
     if not _go_has_mldsa():
         if os.environ.get("SCITT_REQUIRE_GO") == "1":
             pytest.fail("SCITT_REQUIRE_GO=1 but Go 1.27 or later (crypto/mldsa) is not on PATH")
@@ -402,6 +441,13 @@ def test_go_crypto_mldsa_verifies_python_output(tmp_path):
                     "cose_hex": msg.hex(),
                 }
             )
+    # Non-vacuity of the outer-structure check: the unprotected slot is not
+    # signed, so replacing the map with nil keeps the signature valid, and the Go
+    # check must still reject the message as malformed.
+    good = bytes.fromhex(cases[0]["cose_hex"])
+    prot, _, payload, sig = cbor2.loads(good).value
+    nil_unprotected = cbor2.dumps(cbor2.CBORTag(18, [prot, None, payload, sig]))
+    cases.append({**cases[0], "name": "malformed-unprotected", "cose_hex": nil_unprotected.hex(), "reject": True})
     path = tmp_path / "cases.json"
     path.write_text(json.dumps(cases))
     run = subprocess.run(
@@ -409,3 +455,4 @@ def test_go_crypto_mldsa_verifies_python_output(tmp_path):
     )
     assert run.returncode == 0, run.stdout + run.stderr
     assert run.stdout.count("OK ") == len(cases)
+    assert "OK malformed-unprotected" in run.stdout
