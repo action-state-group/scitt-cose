@@ -19,7 +19,7 @@ import cbor2
 ML_DSA_ALGS = {-49: "ML-DSA-65", -50: "ML-DSA-87"}
 
 
-def message_alg(msg: bytes) -> int | None:
+def message_alg(msg: bytes, *, payload: str = "attached") -> int | None:
     """The ``alg`` of a well-formed COSE_Sign1's protected header, or ``None``
     when the message is not one (wrong tag, not four items, trailing bytes,
     a protected header that is not a map): the normal verify path then reports
@@ -27,12 +27,17 @@ def message_alg(msg: bytes) -> int | None:
     try:
         from scitt_cose.cose_sign1 import _decode_envelope
 
-        protected_bstr, unprotected, _payload, signature = _decode_envelope(msg)
+        protected_bstr, unprotected, payload_slot, signature = _decode_envelope(msg)
         if not (
             isinstance(protected_bstr, (bytes, bytearray))
             and isinstance(unprotected, dict)
             and isinstance(signature, (bytes, bytearray))
         ):
+            return None
+        if payload == "detached":
+            if payload_slot is not None:
+                return None
+        elif not isinstance(payload_slot, (bytes, bytearray)):
             return None
         protected = cbor2.loads(protected_bstr)
         alg = protected.get(1) if isinstance(protected, dict) else None
@@ -57,10 +62,10 @@ def backend_supports_ml_dsa() -> bool:
     return True
 
 
-def ml_dsa_not_checked(msg: bytes) -> str | None:
+def ml_dsa_not_checked(msg: bytes, *, payload: str = "attached") -> str | None:
     """A "not checked" reason when ``msg`` is signed with ML-DSA and this
     backend cannot verify it, else ``None`` (the normal verify path decides)."""
-    alg = message_alg(msg)
+    alg = message_alg(msg, payload=payload)
     if alg in ML_DSA_ALGS and not backend_supports_ml_dsa():
         return (
             f"{ML_DSA_ALGS[alg]} ({alg}) signature not checked: "

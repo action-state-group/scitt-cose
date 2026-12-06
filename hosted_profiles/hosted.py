@@ -1198,8 +1198,8 @@ function _peekProtectedAlg(bytes){
     var pStart=h.next,pEnd=h.next+h.arg;
     var off=_cborSkip(bytes,pEnd,0);/* unprotected */
     if(bytes[pEnd]>>5!==5)return null;
-    var ph=_cborHead(bytes,off);/* payload: bstr or nil */
-    if(!((ph.major===2&&ph.ai<=27)||bytes[off]===0xf6))return null;
+    var ph=_cborHead(bytes,off);/* payload: an attached bstr, as verifyStatementEd25519 requires */
+    if(ph.major!==2)return null;
     off=_cborSkip(bytes,off,0);
     var sh=_cborHead(bytes,off);/* signature */
     if(sh.major!==2)return null;
@@ -1209,9 +1209,13 @@ function _peekProtectedAlg(bytes){
     var p=bytes.subarray(pStart,pEnd);
     var m=_cborHead(p,0);
     if(m.major!==5)return null;
-    var at=m.next,alg=null;
+    var at=m.next,alg=null,seen={};
     for(var i=0;i<m.arg;i++){
       var k=_cborHead(p,at);
+      /* a repeated label makes the header ambiguous: not a header to name an alg from */
+      var raw=Array.prototype.join.call(p.subarray(at,_cborSkip(p,at,0)),",");
+      if(seen[raw])return null;
+      seen[raw]=true;
       if(k.major===0&&k.arg===1){
         var v=_cborHead(p,k.next);
         if(v.major===0)alg=v.arg;
@@ -1222,6 +1226,7 @@ function _peekProtectedAlg(bytes){
         at=_cborSkip(p,_cborSkip(p,at,0),0);
       }
     }
+    if(at!==p.length)return null;/* the protected bstr holds exactly one map */
     return alg;
   }catch(ex){return null;}
 }
@@ -4169,7 +4174,7 @@ def verify_payload(request: dict[str, Any]) -> dict[str, Any]:
             try:
                 receipt = _b64(request["receipt_b64"])
                 log_bytes = log_pub.encode() if isinstance(log_pub, str) else log_pub
-                not_checked = ml_dsa_not_checked(receipt)
+                not_checked = ml_dsa_not_checked(receipt, payload="detached")
                 if not_checked:
                     receipt_report = {"ok": False, "not_checked": not_checked}
                     reasons.append(f"receipt: {not_checked}")

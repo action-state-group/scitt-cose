@@ -170,6 +170,9 @@ jobs:
       - name: Published receipt-v1 vector bytes are immutable (append-only promise, enforced)
         working-directory: test-vectors/receipt-v1
         run: sha256sum -c SHA256SUMS
+      - name: ML-DSA fixtures pinned by checksum
+        working-directory: tests/fixtures/mldsa
+        run: sha256sum -c SHA256SUMS
       - name: Install (runtime deps only — the vector path needs nothing else)
         run: pip install .
       - name: Python runner — full manifest, exit nonzero on any mismatch

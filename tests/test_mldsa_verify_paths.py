@@ -326,3 +326,41 @@ def test_api_receipt_not_checked_is_marked_for_the_page(no_ml_dsa_backend):
     assert "ML-DSA" in res["receipt"]["not_checked"]
     # The verify form renders that marker as "not checked", not a red "NOT verified".
     assert 'r.ok===true?"verified":(r.not_checked?"not checked":"NOT verified")' in VERIFY_JS
+
+
+def _stmt_variant(n: str, edit) -> bytes:
+    arr = list(cbor2.loads(_stmt(n)).value)
+    edit(arr)
+    return cbor2.dumps(cbor2.CBORTag(18, arr), canonical=True)
+
+
+@pytest.mark.parametrize("n", SETS)
+def test_payload_shape_is_checked_before_not_checked(n, no_ml_dsa_backend):
+    # A statement needs an attached byte string; a receipt needs a nil payload.
+    int_payload = _stmt_variant(n, lambda a: a.__setitem__(2, 5))
+    detached_stmt = _stmt_variant(n, lambda a: a.__setitem__(2, None))
+    assert mldsa_backend.ml_dsa_not_checked(int_payload) is None
+    assert mldsa_backend.ml_dsa_not_checked(detached_stmt) is None
+    attached_receipt = cbor2.dumps(
+        cbor2.CBORTag(18, [*list(cbor2.loads(_receipt(n)).value)[:2], b"root", list(cbor2.loads(_receipt(n)).value)[3]]),
+        canonical=True,
+    )
+    assert mldsa_backend.ml_dsa_not_checked(attached_receipt, payload="detached") is None
+    assert mldsa_backend.ml_dsa_not_checked(_receipt(n), payload="detached") is not None
+    res = verify_payload(_receipt_req(n, receipt_b64=_b64(attached_receipt)))
+    assert not any("not checked" in r for r in res["reasons"]), res["reasons"]
+
+
+@needs_node
+@pytest.mark.parametrize("n", SETS)
+def test_browser_protected_header_must_be_one_unambiguous_map(capsule_js_path, n):
+    arr = list(cbor2.loads(_stmt(n)).value)
+    good = arr[0]
+    # Trailing value after the map inside the protected bstr.
+    trailing = cbor2.dumps(cbor2.CBORTag(18, [good + b"\x00"] + arr[1:]), canonical=True)
+    # alg -8 then -49: the same label twice (hand-built, since a dict cannot).
+    dup_header = b"\xa2\x01\x27\x01\x38\x30"
+    dup = cbor2.dumps(cbor2.CBORTag(18, [dup_header] + arr[1:]), canonical=True)
+    int_payload = _stmt_variant(n, lambda a: a.__setitem__(2, 5))
+    for what, msg in {"trailing value": trailing, "repeated alg": dup, "integer payload": int_payload}.items():
+        assert _js(capsule_js_path, [_capsule(msg, _pem(n))])["status"] == "fail", what
