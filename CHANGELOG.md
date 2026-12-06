@@ -6,6 +6,20 @@ All notable changes to this project will be documented in this file.
 
 ### Added
 
+- **ML-DSA-65 (-49) and ML-DSA-87 (-50) sign and verify** (RFC 9964, #137).
+  `sign_sign1` and `verify_sign1` take `alg="ML-DSA-65"` / `"ML-DSA-87"` with
+  AKP keys (`kty` 7), as SPKI/PKCS#8 PEM or as COSE_Key maps. Only pure ML-DSA
+  with the empty context verifies; HashML-DSA, a non-empty context, a key of
+  the other parameter set, an AKP key whose `alg` label differs from the
+  message's, and a signature of the wrong length are refused. ML-DSA-44 (-48)
+  is not supported. The Go and Rust cross-verifiers do not yet check ML-DSA.
+- **Pluggable signer seam.** `sign_sign1(..., signer=...)` takes a callable
+  `signer(sig_structure, alg)` that receives the RFC 9052 Section 4.4
+  `Sig_structure` bytes and the algorithm name and returns the raw COSE
+  signature, so a KMS or HSM can sign without this library holding the key.
+  `local_signer(key)` is the in-process default (PEM or an AKP COSE_Key with
+  its seed); `private_key_pem=` is unchanged and uses it. `verify_sign1` takes
+  `cose_key=` (OKP Ed25519 or AKP) beside `public_key_pem=`.
 - **Optional trusted tree head for receipt verification** (#110). Python
   `verify_receipt(..., trusted_tree_head=TreeHead(root_hex, tree_size))`, Rust
   `verify_receipt_with_tree_head`, Go `--tree-head-root` / `--tree-head-size`
@@ -22,6 +36,11 @@ All notable changes to this project will be documented in this file.
 
 ### Changed
 
+- **`cryptography` 48.0 or later is required** (was 42.0): ML-DSA needs its
+  `mldsa` module, and 47.0 does not support ML-DSA on its OpenSSL wheels. A
+  downstream pinning an older `cryptography` must upgrade.
+- `sign_sign1` called with neither `private_key_pem` nor `signer` now raises
+  `CoseError` instead of `TypeError`.
 - **`verify_receipt` reports `tree_size` and `leaf_index` as unauthenticated**
   (#110). RFC 9942 carries them outside the signed bytes, so a verified receipt
   no longer implies them: the new `position_authenticated` field (Python

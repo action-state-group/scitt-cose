@@ -19,7 +19,7 @@ classifiers = [
 ]
 dependencies = [
     "cbor2>=5.5",
-    "cryptography>=42.0",
+    "cryptography>=48.0",
 ]
 
 [project.urls]

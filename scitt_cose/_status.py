@@ -16,8 +16,8 @@ Honesty rules encoded here:
   structures + algorithms), RFC 9162 (Certificate Transparency v2 Merkle tree /
   inclusion + consistency proofs), RFC 9597 (CWT Claims in COSE headers, header
   label 15), RFC 9942 (COSE Receipts), RFC 9943 (SCITT Architecture), and
-  RFC 9964 (ML-DSA COSE code points — *recognized* here, signing not
-  implemented).
+  RFC 9964 (ML-DSA COSE code points; ML-DSA-65 and ML-DSA-87 sign and verify
+  are implemented here, ML-DSA-44 is only recognized).
 """
 from __future__ import annotations
 
@@ -46,15 +46,15 @@ SUBSTRATE_RFCS = (
     "RFC 9597",  # CBOR Web Token (CWT) Claims in COSE Headers (label 15)
     "RFC 9942",  # COSE Receipts
     "RFC 9943",  # SCITT Architecture: An Architecture for Trustworthy and Transparent Digital Supply Chains
-    "RFC 9964",  # ML-DSA for JOSE and COSE (recognized; signing not implemented)
+    "RFC 9964",  # ML-DSA for JOSE and COSE (ML-DSA-65 and -87 implemented)
 )
 
 #: Single-line notice surfaced by the CLI banner and re-exported from the API.
 DRAFT_TRACKING_NOTICE = (
     "scitt-cose implements " + RFC_SCITT_ARCHITECTURE + " (SCITT Architecture) "
     "and " + RFC_COSE_RECEIPTS + " (COSE Receipts). Substrate RFCs used: "
-    + ", ".join(SUBSTRATE_RFCS) + " (9964 recognized, ML-DSA signing not "
-    "implemented)."
+    + ", ".join(SUBSTRATE_RFCS) + " (9964: ML-DSA-65 and ML-DSA-87 "
+    "sign and verify implemented)."
 )
 
 __all__ = [
