@@ -376,6 +376,9 @@ def test_ml_dsa_statement_and_receipt_under_go(alg, go_verifier, tmp_path):
 
     proc, report = _run_go(go_verifier, runs["statement pem"])
     verified = proc.returncode == 0
+    expected = os.environ.get("SCITT_MLDSA_GO")
+    if expected:
+        assert verified == (expected == "verify"), (expected, report)
     for what, args in runs.items():
         proc, report = _run_go(go_verifier, args)
         err = report.get("error") or (report.get("receipt") or {}).get("error") or ""

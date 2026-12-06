@@ -16,7 +16,7 @@ package's own ``build_receipt`` and ``build_signed_statement``:
 Keys come from fixed seeds so the public keys are stable; ML-DSA signing is
 hedged, so the signatures differ per run. The generated files are committed
 and pinned by ``SHA256SUMS``; they are append-only like every other published
-fixture, so re-running this script is for a new fixture set, not a refresh.
+fixture, so the script refuses to overwrite them: a new fixture set takes new names.
 """
 from __future__ import annotations
 
@@ -42,6 +42,14 @@ STATEMENT_PAYLOAD = b"ml-dsa fixture statement payload"
 
 
 def main() -> None:
+    existing = sorted(p.name for p in OUT.glob("*ml_dsa_*")) + (
+        ["receipt_fixtures.json"] if (OUT / "receipt_fixtures.json").exists() else []
+    )
+    if existing:
+        raise SystemExit(
+            f"refusing to overwrite published fixtures ({', '.join(existing)}): "
+            "they are append-only; generate a new set under new names instead"
+        )
     manifest = {"entries_hex": ENTRIES, "leaf_index": LEAF_INDEX, "sets": []}
     for name, n, code, cls in SETS:
         key = cls.from_seed_bytes(hashlib.sha256(f"scitt-cose mldsa fixture {n}".encode()).digest())

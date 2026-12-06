@@ -139,6 +139,13 @@ fn akp_public_bytes(cbor: &[u8], alg: i64) -> Result<Vec<u8>, String> {
         let CborValue::Array(ops) = ops else {
             return Err("AKP key key_ops (label 4) must be an array".into());
         };
+        // RFC 9052 section 7.1: every operation is an integer or a text string.
+        if ops
+            .iter()
+            .any(|o| !matches!(o, CborValue::Integer(_) | CborValue::Text(_)))
+        {
+            return Err("AKP key key_ops (label 4) must hold integers or text strings".into());
+        }
         if !ops.iter().any(|o| int(Some(o)) == Some(KEY_OP_VERIFY)) {
             return Err("AKP key key_ops does not allow verify (2)".into());
         }

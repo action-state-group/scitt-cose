@@ -81,6 +81,21 @@ jobs:
           go vet ./...
           go build ./...
           go test ./...
+        env:
+          # The stable toolchain has crypto/mldsa: the ML-DSA tests must take
+          # the verify branch, not fall into "not checked".
+          SCITT_MLDSA_GO: verify
+      # The module's floor is Go 1.21, which has no crypto/mldsa: the same
+      # tests must take the "ML-DSA not checked" branch there.
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: "1.21"
+      - name: Test the Go verifier on its Go 1.21 floor
+        working-directory: scitt-cose-go-verify
+        run: go test ./...
+        env:
+          SCITT_MLDSA_GO: not-checked
+          GOTOOLCHAIN: local
 
   rust-verifier:
     runs-on: ubuntu-latest

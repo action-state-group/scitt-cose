@@ -23,7 +23,7 @@ import cbor2
 import pytest
 
 from hosted_profiles import aac, mldsa_backend
-from hosted_profiles.hosted import CAPSULE_JS, verify_payload
+from hosted_profiles.hosted import CAPSULE_JS, VERIFY_JS, verify_payload
 
 FIX = Path(__file__).parent / "fixtures" / "mldsa"
 HARNESS = Path(__file__).parent / "js_harness_capsule_ritual.mjs"
@@ -261,3 +261,68 @@ def test_browser_a_real_failure_elsewhere_still_fails_in_either_order(capsule_js
     good = _ed25519_capsule()
     r = _js(capsule_js_path, [good, ml])
     assert r["status"] == "skip" and r["detail"].startswith("not checked"), r
+
+
+# --- malformed messages are never "not checked" ----------------------------
+
+
+def _malformed_variants(n: str) -> dict[str, bytes]:
+    good = _stmt(n)
+    top = cbor2.loads(good)
+    arr = list(top.value)
+    return {
+        "wrong tag": cbor2.dumps(cbor2.CBORTag(997, arr), canonical=True),
+        "three items": cbor2.dumps(cbor2.CBORTag(18, arr[:3]), canonical=True),
+        "trailing bytes": good + b"\x00",
+        "protected header not a map": cbor2.dumps(cbor2.CBORTag(18, [cbor2.dumps(1)] + arr[1:]), canonical=True),
+    }
+
+
+@pytest.mark.parametrize("n", SETS)
+def test_python_backend_missing_does_not_hide_a_malformed_message(n, no_ml_dsa_backend):
+    for what, msg in _malformed_variants(n).items():
+        assert mldsa_backend.ml_dsa_not_checked(msg) is None, what
+        res = verify_payload({"statement_b64": _b64(msg), "statement_pubkey_pem": _pem(n)})
+        assert res["valid"] is False and not any("not checked" in r for r in res["reasons"]), (what, res)
+
+
+@needs_node
+@pytest.mark.parametrize("n", SETS)
+def test_browser_does_not_hide_a_malformed_message_as_not_checked(capsule_js_path, n):
+    for what, msg in _malformed_variants(n).items():
+        r = _js(capsule_js_path, [_capsule(msg, _pem(n))])
+        assert r["status"] == "fail", (what, r)
+    truncated = _stmt(n)[:200]
+    assert _js(capsule_js_path, [_capsule(truncated, _pem(n))])["status"] == "fail"
+
+
+def _resigned_header(n: str, extra: dict) -> bytes:
+    """A message whose protected header carries `extra` beside its alg; the
+    signature is not valid for it, which the browser never checks for ML-DSA."""
+    top = cbor2.loads(_stmt(n))
+    arr = list(top.value)
+    protected = cbor2.loads(arr[0])
+    protected.update(extra)
+    arr[0] = cbor2.dumps(protected, canonical=True)
+    return cbor2.dumps(cbor2.CBORTag(18, arr), canonical=True)
+
+
+@needs_node
+@pytest.mark.parametrize("n", SETS)
+def test_browser_reads_the_alg_past_unusual_protected_headers(capsule_js_path, n):
+    for what, extra in {
+        "half float": {-70000: 1.5},
+        "large header (70 KB)": {-70001: b"\x00" * 70000},
+        "nested array and tag": {-70002: [1, [2, cbor2.CBORTag(55, "x")], {3: 4.5}]},
+    }.items():
+        msg = _resigned_header(n, extra)
+        r = _js(capsule_js_path, [_capsule(msg, _pem(n))])
+        assert r["status"] == "skip" and r["detail"].startswith("not checked"), (what, r)
+
+
+def test_api_receipt_not_checked_is_marked_for_the_page(no_ml_dsa_backend):
+    res = verify_payload(_receipt_req("65"))
+    assert res["valid"] is False and res["receipt"]["ok"] is False
+    assert "ML-DSA" in res["receipt"]["not_checked"]
+    # The verify form renders that marker as "not checked", not a red "NOT verified".
+    assert 'r.ok===true?"verified":(r.not_checked?"not checked":"NOT verified")' in VERIFY_JS

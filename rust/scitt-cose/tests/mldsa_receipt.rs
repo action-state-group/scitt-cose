@@ -169,6 +169,15 @@ fn an_akp_key_whose_labels_do_not_fit_is_refused() {
                 akp_edited(&s, |m| m.push((4.into(), CborValue::Array(vec![1.into()])))),
             ),
             (
+                "key_ops with verify beside a value of no legal type",
+                akp_edited(&s, |m| {
+                    m.push((
+                        4.into(),
+                        CborValue::Array(vec![2.into(), CborValue::Bool(false)]),
+                    ))
+                }),
+            ),
+            (
                 "private member present",
                 akp_edited(&s, |m| m.push(((-2).into(), CborValue::Bytes(vec![0; 32])))),
             ),

@@ -382,7 +382,7 @@ VERIFY_JS = """\
     if(v.receipt){
       var r=v.receipt;
       html+="<div class='vcard'><h4>Receipt \\u00b7 inclusion proof</h4><dl class='kv'>"
-        +row("inclusion",r.ok===true?"verified":"NOT verified",r.ok===true?"t":"f")
+        +row("inclusion",r.ok===true?"verified":(r.not_checked?"not checked":"NOT verified"),r.ok===true?"t":(r.not_checked?"":"f"))
         +row("root",r.root)
         +row(r.position_authenticated===true?"tree_size":"tree_size (unauthenticated)",r.tree_size)
         +row(r.position_authenticated===true?"leaf_index":"leaf_index (unauthenticated)",r.leaf_index)
@@ -1158,23 +1158,71 @@ function _pemToDer(pem){
 var COSE_ALG_EDDSA=-8,COSE_ALG_ED25519=-19,COSE_SIGN1_TAG=18;
 var COSE_ALG_ML_DSA_65=-49,COSE_ALG_ML_DSA_87=-50;
 var ML_DSA_NOT_CHECKED_DETAIL="not checked — this statement is signed with ML-DSA (-49/-50), which the browser check does not verify";
-/* The alg (protected-header label 1) of a tag-18 COSE_Sign1, read from its
- * first two heads and the protected bstr only, so it names the algorithm of a
- * message whose other parts this decoder cannot read. null when it cannot be
- * read; the full verify path then decides. */
+/* CBOR item head at off: {major, arg, next} for a definite length (additional
+ * info 0-27); throws on an indefinite or reserved encoding. */
+function _cborHead(b,off){
+  if(off>=b.length)throw new Error("truncated");
+  var major=b[off]>>5,ai=b[off]&31,n=0,len=0;
+  off++;
+  if(ai<24)return{major:major,arg:ai,next:off,ai:ai};
+  if(ai>27)throw new Error("indefinite or reserved");
+  len=1<<(ai-24);
+  if(off+len>b.length)throw new Error("truncated");
+  for(var i=0;i<len;i++)n=n*256+b[off+i];
+  return{major:major,arg:n,next:off+len,ai:ai};
+}
+/* The offset after the CBOR item at off, whatever it holds (floats of every
+ * width, tags, nested items): lengths only, no values are interpreted. */
+function _cborSkip(b,off,depth){
+  if(depth>64)throw new Error("too deep");
+  var h=_cborHead(b,off);
+  if(h.major===0||h.major===1)return h.next;
+  if(h.major===2||h.major===3){if(h.next+h.arg>b.length)throw new Error("truncated");return h.next+h.arg;}
+  var next=h.next,i;
+  if(h.major===4){for(i=0;i<h.arg;i++)next=_cborSkip(b,next,depth+1);return next;}
+  if(h.major===5){for(i=0;i<h.arg*2;i++)next=_cborSkip(b,next,depth+1);return next;}
+  if(h.major===6)return _cborSkip(b,next,depth+1);
+  return h.next;/* simple values and floats: the head spans their payload bytes */
+}
+/* The alg (protected-header label 1) of a COSE_Sign1 that is well formed at
+ * the outer level (tag 18, four items, nothing after), read by lengths only so
+ * a header this decoder cannot interpret (a half float in the protected or
+ * unprotected map, a protected header of any size) still yields it. null when
+ * the message is not that shape or the alg is not an integer: the full verify
+ * path then decides, so a malformed message is never "not checked". */
 function _peekProtectedAlg(bytes){
   try{
     if(bytes.length<4||bytes[0]!==0xd2||bytes[1]!==0x84)return null;
-    var head=bytes[2],major=head>>5,ai=head&31,off=3,len;
-    if(major!==2)return null;
-    if(ai<24)len=ai;
-    else if(ai===24){len=bytes[off];off+=1;}
-    else if(ai===25){len=(bytes[off]<<8)|bytes[off+1];off+=2;}
-    else return null;
-    if(off+len>bytes.length)return null;
-    var ph=_cborDecode(bytes.subarray(off,off+len),0).value;
-    if(ph instanceof Map){var a=ph.get(1);return typeof a==="number"?a:null;}
-    return null;
+    var h=_cborHead(bytes,2);
+    if(h.major!==2||h.next+h.arg>bytes.length)return null;
+    var pStart=h.next,pEnd=h.next+h.arg;
+    var off=_cborSkip(bytes,pEnd,0);/* unprotected */
+    if(bytes[pEnd]>>5!==5)return null;
+    var ph=_cborHead(bytes,off);/* payload: bstr or nil */
+    if(!((ph.major===2&&ph.ai<=27)||bytes[off]===0xf6))return null;
+    off=_cborSkip(bytes,off,0);
+    var sh=_cborHead(bytes,off);/* signature */
+    if(sh.major!==2)return null;
+    off=_cborSkip(bytes,off,0);
+    if(off!==bytes.length)return null;
+    /* protected map: find label 1 */
+    var p=bytes.subarray(pStart,pEnd);
+    var m=_cborHead(p,0);
+    if(m.major!==5)return null;
+    var at=m.next,alg=null;
+    for(var i=0;i<m.arg;i++){
+      var k=_cborHead(p,at);
+      if(k.major===0&&k.arg===1){
+        var v=_cborHead(p,k.next);
+        if(v.major===0)alg=v.arg;
+        else if(v.major===1)alg=-1-v.arg;
+        else return null;
+        at=v.next;
+      }else{
+        at=_cborSkip(p,_cborSkip(p,at,0),0);
+      }
+    }
+    return alg;
   }catch(ex){return null;}
 }
 /* Verify a COSE_Sign1 statement for real, in-browser -- returns true/false,
@@ -4123,7 +4171,7 @@ def verify_payload(request: dict[str, Any]) -> dict[str, Any]:
                 log_bytes = log_pub.encode() if isinstance(log_pub, str) else log_pub
                 not_checked = ml_dsa_not_checked(receipt)
                 if not_checked:
-                    receipt_report = {"ok": False}
+                    receipt_report = {"ok": False, "not_checked": not_checked}
                     reasons.append(f"receipt: {not_checked}")
                     raise _NotChecked(not_checked)
                 res = verify_receipt(

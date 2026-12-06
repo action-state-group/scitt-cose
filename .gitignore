@@ -10,6 +10,7 @@ dist/
 # never commit keys or demo artifacts
 *.pem
 *.cose
+!tests/fixtures/mldsa/*.pem
 
 # test vectors are FROZEN committed bytes — exempt from the key/artifact ignore
 # (negate every ignored extension; vector keys are PEM-encoded TEST-ONLY files)

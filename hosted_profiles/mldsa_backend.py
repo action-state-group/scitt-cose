@@ -20,13 +20,21 @@ ML_DSA_ALGS = {-49: "ML-DSA-65", -50: "ML-DSA-87"}
 
 
 def message_alg(msg: bytes) -> int | None:
-    """The ``alg`` of a COSE_Sign1's protected header, or ``None`` when the
-    message does not parse that far. Reads only the protected header, so
-    it names the algorithm of a message whose other parts are not valid."""
+    """The ``alg`` of a well-formed COSE_Sign1's protected header, or ``None``
+    when the message is not one (wrong tag, not four items, trailing bytes,
+    a protected header that is not a map): the normal verify path then reports
+    the structural fault, so a malformed message is never "not checked"."""
     try:
-        top = cbor2.loads(msg)
-        items = top.value if isinstance(top, cbor2.CBORTag) else top
-        protected = cbor2.loads(items[0])
+        from scitt_cose.cose_sign1 import _decode_envelope
+
+        protected_bstr, unprotected, _payload, signature = _decode_envelope(msg)
+        if not (
+            isinstance(protected_bstr, (bytes, bytearray))
+            and isinstance(unprotected, dict)
+            and isinstance(signature, (bytes, bytearray))
+        ):
+            return None
+        protected = cbor2.loads(protected_bstr)
         alg = protected.get(1) if isinstance(protected, dict) else None
         return alg if type(alg) is int else None
     except Exception:  # noqa: BLE001 - a peek never raises

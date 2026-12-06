@@ -11,8 +11,10 @@
 package main
 
 import (
+	"encoding/asn1"
 	"encoding/hex"
 	"encoding/json"
+	"encoding/pem"
 	"os"
 	"path/filepath"
 	"strings"
@@ -323,5 +325,103 @@ func TestMLDSANotCheckedBeforeKeyIsRead(t *testing.T) {
 	r := receiptRun(t, s, nil, "--log-pubkey", junk)
 	if r.Receipt == nil || r.Receipt.Ok || !notChecked(r.Receipt.Error) {
 		t.Errorf("want \"ML-DSA not checked\" before the key is read, got %+v", r.Receipt)
+	}
+}
+
+// TestMLDSABuildBranchIsTheExpectedOne pins which branch a build takes, so a
+// build that can never verify cannot pass the positive tests by falling into
+// "not checked": CI sets SCITT_MLDSA_GO to "verify" (Go 1.27+) or "not-checked"
+// (Go 1.21).
+func TestMLDSABuildBranchIsTheExpectedOne(t *testing.T) {
+	switch want := os.Getenv("SCITT_MLDSA_GO"); want {
+	case "":
+		t.Skip("SCITT_MLDSA_GO not set")
+	case "verify":
+		if !mldsaChecked() {
+			t.Fatalf("expected a build that verifies ML-DSA: %v", mldsaUnavailable("ML-DSA-65"))
+		}
+	case "not-checked":
+		if mldsaChecked() {
+			t.Fatal("expected a build that reports ML-DSA not checked")
+		}
+	default:
+		t.Fatalf("SCITT_MLDSA_GO=%q: want verify or not-checked", want)
+	}
+}
+
+// A missing key file is answered "not checked" on a build that cannot check
+// ML-DSA, and is a read error on one that can; neither opens it first.
+func TestMLDSAMissingKeyFile(t *testing.T) {
+	s := loadMLDSASet(t, "65")
+	missing := filepath.Join(t.TempDir(), "absent.pem")
+	r := receiptRun(t, s, nil, "--log-pubkey", missing)
+	if r.Receipt == nil || r.Receipt.Ok {
+		t.Fatalf("receipt must not verify: %+v", r)
+	}
+	st := runBinary(t, "--statement", s.stmt, "--pubkey", missing, "--alg", "ML-DSA-65")
+	if st.Valid {
+		t.Fatalf("statement must not verify: %+v", st)
+	}
+	if !mldsaChecked() && (!notChecked(r.Receipt.Error) || !notChecked(st.Error)) {
+		t.Errorf("want \"ML-DSA not checked\" without opening the key: %q / %q", r.Receipt.Error, st.Error)
+	}
+}
+
+func TestAKPKeyOpsAndLabelsAreStrict(t *testing.T) {
+	s := loadMLDSASet(t, "65")
+	pub := akpPubOf(t, s)
+	// {1: 7, 3: -49, 4: [1], 4: [2], -1: pub}: key_ops twice.
+	dup := append([]byte{0xa5, 0x01, 0x07, 0x03, 0x38, 0x30, 0x04, 0x81, 0x01, 0x04, 0x81, 0x02, 0x20}, cborBstr(pub)...)
+	// key_ops [2, false]: a verify entry beside a value of no legal type.
+	mixed, _ := cbor.Marshal(map[int64]any{1: 7, 3: -49, 4: []any{2, false}, -1: pub})
+	for what, data := range map[string][]byte{"repeated key_ops": dup, "key_ops [2, false]": mixed} {
+		if _, err := akpPublicBytes(data, "ML-DSA-65"); err == nil {
+			t.Errorf("%s: want a refusal", what)
+		}
+	}
+	ok, _ := cbor.Marshal(map[int64]any{1: 7, 3: -49, 4: []any{"sign", 2}, -1: pub})
+	if _, err := akpPublicBytes(ok, "ML-DSA-65"); err != nil {
+		t.Errorf("integers and text in key_ops are legal: %v", err)
+	}
+}
+
+func akpPubOf(t *testing.T, s mldsaSet) []byte {
+	t.Helper()
+	m := map[int64]any{}
+	if err := cbor.Unmarshal(s.akpBytes, &m); err != nil {
+		t.Fatal(err)
+	}
+	return m[-1].([]byte)
+}
+
+func cborBstr(b []byte) []byte {
+	out, _ := cbor.Marshal(b)
+	return out
+}
+
+func TestSPKIWithExtraContentIsRefused(t *testing.T) {
+	s := loadMLDSASet(t, "65")
+	raw, err := os.ReadFile(s.pem)
+	if err != nil {
+		t.Fatal(err)
+	}
+	block, _ := pem.Decode(raw)
+	if _, _, err := parseSPKI(block.Bytes); err != nil {
+		t.Fatalf("the fixture SPKI must parse: %v", err)
+	}
+	// An extra INTEGER inside the outer SEQUENCE, after the BIT STRING.
+	var spki asn1.RawValue
+	if _, err := asn1.Unmarshal(block.Bytes, &spki); err != nil {
+		t.Fatal(err)
+	}
+	extended, err := asn1.Marshal(asn1.RawValue{
+		Class: asn1.ClassUniversal, Tag: asn1.TagSequence, IsCompound: true,
+		Bytes: append(append([]byte{}, spki.Bytes...), 0x02, 0x01, 0x05),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := parseSPKI(extended); err == nil {
+		t.Error("an SPKI with an extra element must be refused")
 	}
 }
