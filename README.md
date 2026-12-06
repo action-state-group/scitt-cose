@@ -250,9 +250,11 @@ finding-by-finding resolutions, and the consciously-accepted items.
 `sign_sign1` / statements support `"EdDSA"` (code point −8), `"Ed25519"`
 (−19, RFC 9864's fully-specified Ed25519; verified identically to −8) and
 `"ES256"` (−7). For ES256, COSE carries the signature as **raw `r || s`** (64 bytes), not
-DER; the conversion happens at the `cryptography` boundary. ML-DSA code points
-(RFC 9964) are *recognized* in the status notice but signing is **not**
-implemented here.
+DER; the conversion happens at the `cryptography` boundary. `sign_sign1` and
+`verify_sign1` also sign and verify `"ML-DSA-65"` (−49) and `"ML-DSA-87"` (−50)
+(RFC 9964: pure ML-DSA with the empty context, AKP keys); ML-DSA-44 (−48) is not
+supported. Signing can go through a caller-supplied `signer=` callable, so a KMS
+or HSM can sign without this library holding the key.
 
 ES256 signatures are accepted in their canonical form as verified by
 `cryptography`; **`s`-value malleability (high-`s`) is not rejected** — see the
@@ -347,8 +349,8 @@ verified against the RFC Editor / IANA registries):
   header parameter at **label 15** (IANA COSE Header Parameters registry). Label
   **13** is `kcwt` and **14** is `kccs`, both from **RFC 9528** (EDHOC) — *not* the
   CWT Claims map; using 13 for claims is the python-cwt bug this library avoids.
-- **RFC 9964** — *ML-DSA for JOSE and COSE* (code points recognized; ML-DSA
-  signing not implemented here).
+- **RFC 9964** — *ML-DSA for JOSE and COSE* (ML-DSA-65 and ML-DSA-87 sign and
+  verify in `sign_sign1` and `verify_sign1`; ML-DSA-44 is not supported).
 
 ## Independence
 
