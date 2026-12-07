@@ -23,7 +23,13 @@ from pathlib import Path
 import cbor2
 import pytest
 from cryptography.hazmat.primitives import serialization
-from cryptography.hazmat.primitives.asymmetric.mldsa import MLDSA65PrivateKey, MLDSA87PrivateKey
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+from cryptography.hazmat.primitives.asymmetric.mldsa import (
+    MLDSA65PrivateKey,
+    MLDSA65PublicKey,
+    MLDSA87PrivateKey,
+    MLDSA87PublicKey,
+)
 
 from hosted_profiles import aac, mldsa_backend
 from hosted_profiles.hosted import CAPSULE_JS, VERIFY_JS, verify_payload
@@ -398,3 +404,73 @@ def test_browser_distinct_64_bit_labels_are_not_a_repeat(capsule_js_path, n):
     assert verify_sign1(msg, public_key_pem=_pem(n))
     r = _js(capsule_js_path, [_capsule(msg, _pem(n))])
     assert r["status"] == "skip" and r["detail"].startswith("not checked"), r
+
+
+# --- CLL -03 generic vectors through the hosted entry points -------------------
+# tests/fixtures/mldsa/cll03_signature_vectors.json (pinned by #138): every
+# -49/-50 COSE_Sign1 case goes through the hosted API and the browser check.
+
+
+def _cll03_ml_dsa_cases() -> list[dict]:
+    cases = json.loads((FIX / "cll03_signature_vectors.json").read_text())["cases"]
+    return [c for c in cases if c["alg"] in (-49, -50)]
+
+
+def _spki_pem(case: dict) -> str:
+    pub = bytes.fromhex(case["key"]["pub"])
+    if case["key"]["kty"] == 1:  # an OKP Ed25519 key offered for an ML-DSA message
+        return Ed25519PublicKey.from_public_bytes(pub).public_bytes(
+            serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo
+        ).decode()
+    cls = {-49: MLDSA65PublicKey, -50: MLDSA87PublicKey}[case["key"]["alg"]]
+    return cls.from_public_bytes(pub).public_bytes(
+        serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo
+    ).decode()
+
+
+def _api_cases() -> list[dict]:
+    # An ML-DSA key whose alg matches the message: the cases whose outcome is the
+    # signature itself (valid, or a wrong, tampered, mis-contexted or wrong-length one).
+    return [
+        c for c in _cll03_ml_dsa_cases()
+        if c["expect"] in ("valid", "signature-invalid", "signature-length")
+        or c["id"] in ("fail-ml-dsa-65-with-okp-key", "fail-ml-dsa-level-mismatch")
+    ]
+
+
+def test_cll03_cases_cover_valid_and_each_signature_failure():
+    expects = {c["expect"] for c in _api_cases()}
+    ids = {c["id"] for c in _api_cases()}
+    assert expects == {"valid", "signature-invalid", "signature-length", "alg-key-mismatch"}
+    # Left out on purpose: fail-akp-key-alg-label (an AKP label a PEM key cannot
+    # carry; covered by the Rust and Go AKP tests), and the CLL profile cases
+    # (kid, algorithm set), which tests/test_cose_sign1_mldsa.py covers.
+    assert {"fail-ml-dsa-65-tampered-signature", "fail-ml-dsa-65-nonempty-context",
+            "fail-ml-dsa-65-truncated-signature", "fail-ml-dsa-87-truncated-signature",
+            "fail-ml-dsa-65-extended-signature"} <= ids
+
+
+@pytest.mark.parametrize("case", _api_cases(), ids=lambda c: c["id"])
+def test_api_cll03_vectors(case):
+    res = verify_payload({"statement_b64": _b64(bytes.fromhex(case["cose_hex"])),
+                          "statement_pubkey_pem": _spki_pem(case)})
+    if case["expect"] == "valid":
+        assert res["valid"] is True, res
+        assert res["statement"]["signature_verified"] is True
+    else:
+        # A bad signature is a failure that names the signature, never "not
+        # checked", never a pass and never a generic malformed-input error.
+        assert res["valid"] is False, res
+        assert res["statement"]["signature_verified"] is False, res
+        assert "statement signature did not verify" in res["reasons"], res["reasons"]
+        assert not any("not checked" in r for r in res["reasons"]), res["reasons"]
+
+
+@needs_node
+@pytest.mark.parametrize("case", _cll03_ml_dsa_cases(), ids=lambda c: c["id"])
+def test_browser_cll03_vectors_are_all_not_checked(capsule_js_path, case):
+    # The page never reads the key for ML-DSA, so any key (here a fixture's) will do,
+    # including for the cases whose own key is not an ML-DSA key.
+    r = _js(capsule_js_path, [_capsule(bytes.fromhex(case["cose_hex"]), _pem("65"))])
+    assert r["status"] == "skip" and r["detail"].startswith("not checked"), (case["id"], r)
+    assert "ML-DSA" in r["detail"], (case["id"], r)  # the ML-DSA branch, not "no statement"
