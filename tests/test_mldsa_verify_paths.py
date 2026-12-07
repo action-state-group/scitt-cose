@@ -13,6 +13,7 @@ never verifies ML-DSA and says so, whatever else is in the record.
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 import shutil
 import subprocess
@@ -21,9 +22,12 @@ from pathlib import Path
 
 import cbor2
 import pytest
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric.mldsa import MLDSA65PrivateKey, MLDSA87PrivateKey
 
 from hosted_profiles import aac, mldsa_backend
 from hosted_profiles.hosted import CAPSULE_JS, VERIFY_JS, verify_payload
+from scitt_cose import sign_sign1, verify_sign1
 
 FIX = Path(__file__).parent / "fixtures" / "mldsa"
 HARNESS = Path(__file__).parent / "js_harness_capsule_ritual.mjs"
@@ -377,13 +381,20 @@ def test_browser_distinct_64_bit_labels_are_not_a_repeat(capsule_js_path, n):
     # Number's precision: a valid ML-DSA statement carrying both reads "not
     # checked", not a generic failure (the peek is lenient by design, see
     # _peekProtectedAlg; malformed-message strictness stays on the Python paths).
-    arr = list(cbor2.loads(_stmt(n)).value)
-    alg = b"\x01\x38" + bytes([48 if n == 65 else 49])
-    header = (
-        b"\xa3" + alg
-        + b"\x1b\x00\x20\x00\x00\x00\x00\x00\x00\x00"
-        + b"\x1b\x00\x20\x00\x00\x00\x00\x00\x01\x00"
+    # Signed validly with the fixture key (fixed seed, as the generator does) so
+    # the Python verifier accepts it; the labels are extra protected members.
+    cls = {"65": MLDSA65PrivateKey, "87": MLDSA87PrivateKey}[n]
+    key = cls.from_seed_bytes(hashlib.sha256(f"scitt-cose mldsa fixture {n}".encode()).digest())
+    priv_pem = key.private_bytes(
+        serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()
+    ).decode()
+    msg = sign_sign1(
+        b"payload",
+        alg=f"ML-DSA-{n}",
+        private_key_pem=priv_pem,
+        protected={2**53: 0, 2**53 + 1: 0},
     )
-    msg = cbor2.dumps(cbor2.CBORTag(18, [header] + arr[1:]), canonical=True)
+    assert b"\x1b\x00\x20\x00\x00\x00\x00\x00\x00\x00" in msg
+    assert verify_sign1(msg, public_key_pem=_pem(n))
     r = _js(capsule_js_path, [_capsule(msg, _pem(n))])
     assert r["status"] == "skip" and r["detail"].startswith("not checked"), r

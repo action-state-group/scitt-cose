@@ -20,7 +20,8 @@ All notable changes to this project will be documented in this file.
   - *Go verifier:* verifies `--statement` and `--receipt` (`--alg ML-DSA-65|ML-DSA-87`,
     `--akp-key`, `--log-akp-key`) with the standard library's `crypto/mldsa` when
     built with Go 1.27 or later. Built with an older Go release it prints
-    "ML-DSA not checked: ..." and exits with status 1 before it reads the key
+    "ML-DSA not checked: ..." and exits with status 1 (the same code as an invalid
+    signature; read the error to tell them apart) before it reads the key
     file. The module's Go 1.21 floor is unchanged, and `go test ./...` now runs in
     CI, on a current Go and on 1.21.
   - *Hosted page, in the browser:* never verifies ML-DSA; a -49 or -50 statement

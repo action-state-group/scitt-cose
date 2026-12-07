@@ -266,7 +266,8 @@ supported. Where ML-DSA is verified and where it is not:
   signature check (a −49 or −50 statement reads "not checked", and so does a bundle
   that holds one beside statements that verify); a Go verifier built with a Go
   release before 1.27 (it prints a JSON result with `valid` false and the error
-  "ML-DSA not checked: ..." and exits with status 1, without reading the key file);
+  "ML-DSA not checked: ..." and exits with status 1, the same code as an invalid
+  signature, so read the error to tell them apart, without reading the key file);
   and the hosted Python paths when the server's backend lacks ML-DSA (the stage or
   the API reports "not checked").
 

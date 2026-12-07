@@ -121,5 +121,6 @@ when the binary is built with Go 1.27 or later, which has the standard library's
 `crypto/mldsa`. The key is a PEM SubjectPublicKeyInfo (`--pubkey`, `--log-pubkey`)
 or an AKP public COSE_Key file (`--akp-key` for a statement, `--log-akp-key` for a
 receipt's log). Built with an older Go release, the tool prints `valid: false`
-with the error "ML-DSA not checked: ..." and exits with status 1, without
+with the error "ML-DSA not checked: ..." and exits with status 1 (the same code as an invalid signature; read the error
+to tell them apart), without
 reading the key file.
