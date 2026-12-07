@@ -8,8 +8,9 @@ reads a Signed Statement.
 Verifies, offline, with no network code and no receipt issuance:
 
 1. COSE_Sign1 signature over the receipt's (detached) payload, under a
-   caller-supplied pinned public key (EdDSA, ES256, ML-DSA-65 or ML-DSA-87; ML-DSA
-   takes a PEM SPKI or an AKP COSE_Key, through `verify_receipt_with_key`).
+   caller-supplied pinned public key (EdDSA, ES256, ML-DSA-65 or ML-DSA-87). An
+   ML-DSA key is a PEM SPKI or an AKP COSE_Key, given through
+   `verify_receipt_with_key` (CLI `--log-akp-key`).
 2. RFC 9162 SHA-256 inclusion proof reconstruction (leaf =
    `SHA-256(0x00 || entry-hash)`), clean-room — the log operator is not
    trusted.

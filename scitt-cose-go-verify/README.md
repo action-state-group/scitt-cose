@@ -38,7 +38,7 @@ go build -o scitt-cose-go-verify .
 ./scitt-cose-go-verify \
   --statement statement.cose \   # COSE_Sign1 (CBOR tag 18) bytes
   --pubkey    issuer.pem \        # PEM SubjectPublicKeyInfo public key
-  --alg       EdDSA              # EdDSA | ES256 | ES384 | ML-DSA-65 | ML-DSA-87 (Go 1.27+; else "not checked")
+  --alg       EdDSA              # EdDSA | ES256 | ES384 | ML-DSA-65 | ML-DSA-87 (see ML-DSA below)
 
 # Verify a Receipt (inclusion proof + log signature over the reconstructed root):
 ./scitt-cose-go-verify \
@@ -113,3 +113,13 @@ COSE*).
 
 - `github.com/veraison/go-cose` — statement COSE_Sign1 decode + signature verification
 - `github.com/fxamacker/cbor/v2` — robust CBOR decode of the headers/proofs
+
+## ML-DSA
+
+`--alg ML-DSA-65` and `--alg ML-DSA-87` (COSE -49 and -50, RFC 9964) are verified
+when the binary is built with Go 1.27 or later, which has the standard library's
+`crypto/mldsa`. The key is a PEM SubjectPublicKeyInfo (`--pubkey`, `--log-pubkey`)
+or an AKP public COSE_Key file (`--akp-key` for a statement, `--log-akp-key` for a
+receipt's log). Built with an older Go release, the tool prints `valid: false`
+with the error "ML-DSA not checked: ..." and exits with status 1, without
+reading the key file.
