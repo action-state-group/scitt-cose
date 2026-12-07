@@ -2,7 +2,7 @@
 //! inclusion proof.
 //!
 //! [`verify_receipt`] checks a receipt's COSE_Sign1 signature under a pinned
-//! log public key (EdDSA or ES256), rebuilds the Merkle root from the
+//! log public key (EdDSA, ES256, ML-DSA-65 or ML-DSA-87), rebuilds the Merkle root from the
 //! inclusion proof for a caller-supplied leaf entry, and reports the
 //! protected `iat` and `grade` labels only when the signature covers them.
 //! It makes no network calls and never issues receipts.
@@ -18,8 +18,10 @@
 
 pub mod encoding;
 pub mod merkle;
+mod mldsa;
 pub mod receipt;
 
 pub use receipt::{
-    verify_receipt, verify_receipt_with_tree_head, FailedAt, ReceiptError, ReceiptResult, TreeHead,
+    verify_receipt, verify_receipt_with_key, verify_receipt_with_tree_head, FailedAt, LogKey,
+    ReceiptError, ReceiptResult, TreeHead,
 };

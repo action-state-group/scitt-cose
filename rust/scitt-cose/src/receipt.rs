@@ -400,6 +400,36 @@ pub fn verify_receipt_with_tree_head(
     log_public_key_pem: &str,
     tree_head: Option<&TreeHead>,
 ) -> ReceiptResult {
+    verify_receipt_with_key(
+        receipt,
+        leaf_entry,
+        LogKey::Pem(log_public_key_pem),
+        tree_head,
+    )
+}
+
+/// The log's public key, in one of the forms this crate reads.
+#[derive(Debug, Clone, Copy)]
+pub enum LogKey<'a> {
+    /// A PEM SubjectPublicKeyInfo: EdDSA, ES256, or ML-DSA-65/-87 (RFC 9881).
+    Pem(&'a str),
+    /// An AKP public COSE_Key (CBOR bytes) `{1: 7, 3: alg, -1: pub}` (RFC
+    /// 9964 section 3), ML-DSA-65 or ML-DSA-87 only. Its `alg` label must
+    /// equal the receipt's alg, and a `key_ops` that omits verify, or a
+    /// private member, is refused.
+    Akp(&'a [u8]),
+}
+
+/// [`verify_receipt_with_tree_head`] with the log key given as a [`LogKey`],
+/// so an AKP COSE_Key can be used for an ML-DSA receipt. An ML-DSA receipt
+/// (alg -49 or -50) is verified here with pure ML-DSA and the empty context;
+/// it is never skipped, and a failure is reported as a signature failure.
+pub fn verify_receipt_with_key(
+    receipt: &[u8],
+    leaf_entry: &[u8],
+    log_key: LogKey<'_>,
+    tree_head: Option<&TreeHead>,
+) -> ReceiptResult {
     let mut result = ReceiptResult::default();
 
     if receipt.is_empty() || receipt.len() > MAX_RECEIPT_OCTETS {
@@ -520,7 +550,7 @@ pub fn verify_receipt_with_tree_head(
         let reconstructed =
             root_from_inclusion_proof(leaf_entry, leaf_index, tree_size, &audit_path)
                 .expect("decoded proof has validated shape");
-        if let Err(error) = verify_signature(&sign1, alg_code, log_public_key_pem, &reconstructed) {
+        if let Err(error) = verify_signature(&sign1, alg_code, &log_key, &reconstructed) {
             last_error = Some(error);
             diagnostic.get_or_insert((tree_size, leaf_index, reconstructed));
         } else if tree_head
@@ -569,10 +599,22 @@ pub fn verify_receipt_with_tree_head(
 fn verify_signature(
     sign1: &Sign1,
     alg_code: i64,
-    public_key_pem: &str,
+    log_key: &LogKey<'_>,
     detached_payload: &[u8; 32],
 ) -> Result<(), ReceiptError> {
     let tbs = sig_structure(&sign1.protected, detached_payload);
+    if matches!(
+        alg_code,
+        crate::mldsa::ALG_ML_DSA_65 | crate::mldsa::ALG_ML_DSA_87
+    ) {
+        return crate::mldsa::verify(alg_code, log_key, &tbs, &sign1.signature)
+            .map_err(|e| malformed(format!("{} signature: {e}", crate::mldsa::name(alg_code))));
+    }
+    let LogKey::Pem(public_key_pem) = *log_key else {
+        return Err(malformed(
+            "an AKP COSE_Key is only valid for ML-DSA-65 (-49) or ML-DSA-87 (-50)",
+        ));
+    };
     match alg_code {
         ALG_EDDSA => {
             use ed25519_dalek::pkcs8::DecodePublicKey;
@@ -794,5 +836,118 @@ mod rule_tests {
             "{:?}",
             r.errors
         );
+    }
+}
+
+/// The signature layer of the ML-DSA path against checkpointed-local-log's
+/// CLL -03 generic signature vectors (`tests/fixtures/mldsa`, pinned by
+/// scitt-cose#138). A vector is a COSE_Sign1 with an attached payload, which
+/// the public entry (a detached Receipt) does not take, so the check runs on
+/// `parse_sign1`, `sig_structure` and `verify_signature` directly. The
+/// profile cases (`kid` thumbprint, CNSA 2.0 algorithm set) need that
+/// profile's own trust inputs and are not decided here.
+#[cfg(test)]
+mod cll03_mldsa_tests {
+    use super::*;
+    use serde::Deserialize;
+    use std::path::Path;
+
+    #[derive(Deserialize)]
+    struct Case {
+        id: String,
+        alg: i64,
+        expect: String,
+        cose_hex: String,
+        cose_key: Option<String>,
+        key: serde_json::Value,
+    }
+
+    #[derive(Deserialize)]
+    struct Vectors {
+        cases: Vec<Case>,
+    }
+
+    /// The vector's key as COSE_Key CBOR: its `cose_key` where given, else
+    /// the OKP key rebuilt from its fields, as the Python test does.
+    fn key_cbor(case: &Case) -> Vec<u8> {
+        if let Some(hex_key) = &case.cose_key {
+            return hex::decode(hex_key).unwrap();
+        }
+        let pub_bytes = hex::decode(case.key["pub"].as_str().unwrap()).unwrap();
+        let map = CborValue::Map(vec![
+            (1.into(), case.key["kty"].as_i64().unwrap().into()),
+            ((-1).into(), case.key["crv"].as_i64().unwrap().into()),
+            ((-2).into(), CborValue::Bytes(pub_bytes)),
+        ]);
+        let mut out = Vec::new();
+        ciborium::ser::into_writer(&map, &mut out).unwrap();
+        out
+    }
+
+    #[test]
+    fn cll03_ml_dsa_generic_cases_decide_as_pinned() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/fixtures/mldsa/cll03_signature_vectors.json");
+        let vectors: Vectors =
+            serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        let mut decided = 0;
+        for case in &vectors.cases {
+            // Generic COSE outcomes only; -19/-8 are not this path, and the
+            // kid and algorithm-set cases belong to the CLL profile.
+            let generic = matches!(case.alg, -49 | -50)
+                && matches!(
+                    case.expect.as_str(),
+                    "valid" | "alg-key-mismatch" | "signature-length" | "signature-invalid"
+                );
+            if !generic {
+                continue;
+            }
+            let sign1 = parse_sign1(&hex::decode(&case.cose_hex).unwrap()).unwrap();
+            let payload = sign1
+                .payload
+                .as_bytes()
+                .expect("vector payload is attached");
+            let tbs = sig_structure(&sign1.protected, payload);
+            let key_cbor = key_cbor(case);
+            let outcome =
+                crate::mldsa::verify(case.alg, &LogKey::Akp(&key_cbor), &tbs, &sign1.signature);
+            assert_eq!(
+                outcome.is_ok(),
+                case.expect == "valid",
+                "{}: expected {}, got {outcome:?}",
+                case.id,
+                case.expect
+            );
+            decided += 1;
+        }
+        // 4 valid (65/87 x 2 payloads) + the generic refusals.
+        assert!(decided >= 12, "only {decided} ML-DSA cases were decided");
+    }
+
+    /// The same valid vectors through the private verify entry that takes a
+    /// message `alg`, with a signature that has one bit flipped: refused.
+    #[test]
+    fn a_flipped_signature_bit_is_refused_for_each_valid_vector() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/fixtures/mldsa/cll03_signature_vectors.json");
+        let vectors: Vectors =
+            serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        for case in vectors
+            .cases
+            .iter()
+            .filter(|c| matches!(c.alg, -49 | -50) && c.expect == "valid" && c.cose_key.is_some())
+        {
+            let sign1 = parse_sign1(&hex::decode(&case.cose_hex).unwrap()).unwrap();
+            let payload = sign1.payload.as_bytes().unwrap();
+            let tbs = sig_structure(&sign1.protected, payload);
+            let key_cbor = key_cbor(case);
+            let mut sig = sign1.signature.clone();
+            sig[10] ^= 1;
+            assert!(
+                crate::mldsa::verify(case.alg, &LogKey::Akp(&key_cbor), &tbs, &sig).is_err(),
+                "{}",
+                case.id
+            );
+        }
     }
 }

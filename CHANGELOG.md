@@ -6,6 +6,31 @@ All notable changes to this project will be documented in this file.
 
 ### Added
 
+- **ML-DSA (-49, -50) on the other verify paths: verified, or an explicit "not
+  checked"** (#139). No path reports a pass for an ML-DSA signature it did not
+  verify; where it is not verified it says "not checked". Fixtures signed by the
+  Python package are under `tests/fixtures/mldsa/`, made by
+  `scripts/generate_mldsa_receipt_fixtures.py`.
+  - *Rust crate:* verifies ML-DSA-65 and ML-DSA-87 receipts with the RustCrypto
+    `ml-dsa` crate 0.1.2 (upstream says it has never been independently audited),
+    under a PEM SubjectPublicKeyInfo or an AKP public COSE_Key (`LogKey`,
+    `verify_receipt_with_key`, CLI `--log-akp-key`). The key must be of the
+    parameter set the receipt names; an AKP key is refused when its `alg` label
+    differs, its `key_ops` do not allow verify, or it carries private material.
+  - *Go verifier:* verifies `--statement` and `--receipt` (`--alg ML-DSA-65|ML-DSA-87`,
+    `--akp-key`, `--log-akp-key`) with the standard library's `crypto/mldsa` when
+    built with Go 1.27 or later. Built with an older Go release it prints
+    "ML-DSA not checked: ..." and exits with status 1 (the same code as an invalid
+    signature; read the error to tell them apart) before it reads the key
+    file. The module's Go 1.21 floor is unchanged, and `go test ./...` now runs in
+    CI, on a current Go and on 1.21.
+  - *Hosted page, in the browser:* never verifies ML-DSA; a -49 or -50 statement
+    reads "not checked" instead of a generic failure, and so does a bundle that
+    holds one beside statements that verify. A real failure on another record
+    still fails.
+  - *Hosted API and bundle authenticity stage:* verify ML-DSA through
+    `verify_sign1` when the server's `cryptography` backend supports it, and
+    report "not checked" (the API keeps `valid` false) when it does not.
 - **ML-DSA-65 (-49) and ML-DSA-87 (-50) sign and verify** (RFC 9964, #137).
   `sign_sign1(..., alg="ML-DSA-65")` and `alg="ML-DSA-87"` sign with an AKP key
   (`kty` 7) as PKCS#8 PEM or, through `signer=local_signer(...)`, as a COSE_Key
@@ -15,9 +40,8 @@ All notable changes to this project will be documented in this file.
   HashML-DSA signature or one made under a non-empty context fails
   verification, and a key of the other parameter set, an AKP key whose `alg`
   label differs from the message's, and a signature of the wrong length are
-  refused. ML-DSA-44 (-48) is not supported. The repository's Go and Rust
-  verifiers (the Go command and the Rust crate) do not yet check ML-DSA; a Go
-  test cross-checks the Python output.
+  refused. ML-DSA-44 (-48) is not supported. A Go test cross-checks the Python
+  output.
 - **Pluggable signer seam.** `sign_sign1(..., signer=...)` takes a callable
   `signer(sig_structure, alg)` that receives the RFC 9052 Section 4.4
   `Sig_structure` bytes and the algorithm name and returns the raw COSE

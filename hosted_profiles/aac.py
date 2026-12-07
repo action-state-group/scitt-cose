@@ -411,11 +411,20 @@ def _check_authenticity(capsules: list[dict]) -> RitualStage:
         )
     import base64
 
+    from hosted_profiles.mldsa_backend import ml_dsa_not_checked
     from scitt_cose.statement import parse_signed_statement
 
+    not_checked: str | None = None
     for sc in sidecars:
         try:
             stmt_bytes = base64.b64decode(sc.get("statement_b64", ""))
+            # An ML-DSA statement this backend cannot verify is "not checked",
+            # never a generic failure; the loop goes on, so a real failure on
+            # another record still fails the stage.
+            reason = ml_dsa_not_checked(stmt_bytes)
+            if reason:
+                not_checked = reason
+                continue
             pub = sc.get("pubkey_pem", "")
             pub_bytes = pub.encode() if isinstance(pub, str) else pub
             parsed = parse_signed_statement(stmt_bytes, public_key_pem=pub_bytes)
@@ -423,6 +432,8 @@ def _check_authenticity(capsules: list[dict]) -> RitualStage:
                 return RitualStage("Authenticity", "fail", "at least one signature did not verify")
         except Exception:  # noqa: BLE001 - malformed sidecar counts as a fail, not a crash
             return RitualStage("Authenticity", "fail", "at least one signature did not verify")
+    if not_checked:
+        return RitualStage("Authenticity", "skip", f"not checked — {not_checked}")
     return RitualStage("Authenticity", "skip", AUTHENTICITY_SELF_ASSERTED_DETAIL)
 
 

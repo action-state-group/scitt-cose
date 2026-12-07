@@ -253,7 +253,25 @@ finding-by-finding resolutions, and the consciously-accepted items.
 DER; the conversion happens at the `cryptography` boundary. `sign_sign1` and
 `verify_sign1` also sign and verify `"ML-DSA-65"` (−49) and `"ML-DSA-87"` (−50)
 (RFC 9964: pure ML-DSA with the empty context, AKP keys); ML-DSA-44 (−48) is not
-supported. Signing can go through a caller-supplied `signer=` callable, so a KMS
+supported. Where ML-DSA is verified and where it is not:
+
+- **Verified:** the Python package; the Rust crate (RustCrypto `ml-dsa` 0.1.2; its
+  [README](https://docs.rs/ml-dsa/0.1.2/ml_dsa/) says the crate "has never been
+  independently audited"); the Go verifier when built with Go 1.27 or later, the
+  first release with the standard library's `crypto/mldsa` ([Go 1.27 release
+  notes](https://go.dev/doc/go1.27#new-cryptomldsa-package)); and the hosted
+  verifier's Python paths (the hosted API and the bundle authenticity stage), when
+  the server's `cryptography` backend supports ML-DSA.
+- **Not checked, and never reported as a pass:** the hosted page's in-browser
+  signature check (a −49 or −50 statement reads "not checked", and so does a bundle
+  that holds one beside statements that verify); a Go verifier built with a Go
+  release before 1.27 (it prints a JSON result with `valid` false and the error
+  "ML-DSA not checked: ..." and exits with status 1, the same code as an invalid
+  signature, so read the error to tell them apart, without reading the key file);
+  and the hosted Python paths when the server's backend lacks ML-DSA (the stage or
+  the API reports "not checked").
+
+Signing can go through a caller-supplied `signer=` callable, so a KMS
 or HSM can sign without this library holding the key.
 
 ES256 signatures are accepted in their canonical form as verified by
@@ -350,7 +368,11 @@ verified against the RFC Editor / IANA registries):
   **13** is `kcwt` and **14** is `kccs`, both from **RFC 9528** (EDHOC) — *not* the
   CWT Claims map; using 13 for claims is the python-cwt bug this library avoids.
 - **RFC 9964** — *ML-DSA for JOSE and COSE* (ML-DSA-65 and ML-DSA-87 sign and
-  verify in `sign_sign1` and `verify_sign1`; ML-DSA-44 is not supported).
+  verify in `sign_sign1` and `verify_sign1` and verify in the Rust crate, in the
+  Go verifier built with Go 1.27 or later, and in the hosted verifier's Python
+  paths when the server's backend supports ML-DSA; the hosted page's in-browser
+  check and a Go verifier built with an older Go report "not checked"; ML-DSA-44
+  is not supported).
 
 ## Independence
 

@@ -1,0 +1,21 @@
+{
+  "entries_hex": [
+    "10a4545af924787fd1409f9baf2e3c45276d6b8b7909f46fcb1767bf1b4da990",
+    "66ffeff009cb8adeade6812b1bcae3f0ddbd3f86af355d744a1f1be13ad4c281",
+    "ca449071257d6b8b8179669e00d2aa904ea882832ee0ba744ec79ff3fca2c575",
+    "d3452fd313ce5597d02b4a50707d628910051527417cfff794db775c7c02b624"
+  ],
+  "leaf_index": 2,
+  "sets": [
+    {
+      "alg": "ML-DSA-65",
+      "code": -49,
+      "n": 65
+    },
+    {
+      "alg": "ML-DSA-87",
+      "code": -50,
+      "n": 87
+    }
+  ]
+}

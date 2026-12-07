@@ -28,7 +28,10 @@ VIRTUAL_ENV="$tmp/oracle" uv pip install -q -e ".[dev]" "cbor2<6"
 SCITT_REQUIRE_PYCOSE=1 "$tmp/oracle/bin/python" -m pytest tests/test_thirdparty_cose.py -q -rs
 
 # ci.yml go-verifier.
-(cd scitt-cose-go-verify && go vet ./... && go build -o "$tmp/gv-build" ./...)
+# The ML-DSA tests must take the branch this toolchain can: verify on Go 1.27
+# or later, "not checked" before it. CI also runs the Go 1.21 floor.
+if go version | grep -Eq 'go1\.(2[7-9]|[3-9][0-9])'; then mldsa_go=verify; else mldsa_go=not-checked; fi
+(cd scitt-cose-go-verify && go vet ./... && go build -o "$tmp/gv-build" ./... && SCITT_MLDSA_GO=$mldsa_go go test ./...)
 
 # ci.yml rust-verifier.
 (cd rust && cargo build --locked && cargo test --locked && cargo clippy --locked --all-targets -- -D warnings)
@@ -45,6 +48,7 @@ VIRTUAL_ENV="$tmp/runtime" uv pip install -q --reinstall-package scitt-cose .
 # ci.yml vectors.
 (cd test-vectors && shasum -a 256 -c SHA256SUMS)
 (cd test-vectors/receipt-v1 && shasum -a 256 -c SHA256SUMS)
+(cd tests/fixtures/mldsa && shasum -a 256 -c SHA256SUMS)
 (cd "$tmp" && "$tmp/runtime/bin/python" -m scitt_cose.vectors "$root/test-vectors")
 (cd scitt-cose-go-verify && go test ./... -run TestVectors -v)
 (cd rust && cargo test --locked -p scitt-cose-receipt --test vectors)
