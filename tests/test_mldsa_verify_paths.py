@@ -23,6 +23,7 @@ from pathlib import Path
 import cbor2
 import pytest
 from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 from cryptography.hazmat.primitives.asymmetric.mldsa import (
     MLDSA65PrivateKey,
     MLDSA65PublicKey,
@@ -417,6 +418,10 @@ def _cll03_ml_dsa_cases() -> list[dict]:
 
 def _spki_pem(case: dict) -> str:
     pub = bytes.fromhex(case["key"]["pub"])
+    if case["key"]["kty"] == 1:  # an OKP Ed25519 key offered for an ML-DSA message
+        return Ed25519PublicKey.from_public_bytes(pub).public_bytes(
+            serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo
+        ).decode()
     cls = {-49: MLDSA65PublicKey, -50: MLDSA87PublicKey}[case["key"]["alg"]]
     return cls.from_public_bytes(pub).public_bytes(
         serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo
@@ -429,13 +434,17 @@ def _api_cases() -> list[dict]:
     return [
         c for c in _cll03_ml_dsa_cases()
         if c["expect"] in ("valid", "signature-invalid", "signature-length")
+        or c["id"] in ("fail-ml-dsa-65-with-okp-key", "fail-ml-dsa-level-mismatch")
     ]
 
 
 def test_cll03_cases_cover_valid_and_each_signature_failure():
     expects = {c["expect"] for c in _api_cases()}
     ids = {c["id"] for c in _api_cases()}
-    assert expects == {"valid", "signature-invalid", "signature-length"}
+    assert expects == {"valid", "signature-invalid", "signature-length", "alg-key-mismatch"}
+    # Left out on purpose: fail-akp-key-alg-label (an AKP label a PEM key cannot
+    # carry; covered by the Rust and Go AKP tests), and the CLL profile cases
+    # (kid, algorithm set), which tests/test_cose_sign1_mldsa.py covers.
     assert {"fail-ml-dsa-65-tampered-signature", "fail-ml-dsa-65-nonempty-context",
             "fail-ml-dsa-65-truncated-signature", "fail-ml-dsa-87-truncated-signature",
             "fail-ml-dsa-65-extended-signature"} <= ids
@@ -449,9 +458,11 @@ def test_api_cll03_vectors(case):
         assert res["valid"] is True, res
         assert res["statement"]["signature_verified"] is True
     else:
-        # A bad signature is a failure, never "not checked" and never a pass.
+        # A bad signature is a failure that names the signature, never "not
+        # checked", never a pass and never a generic malformed-input error.
         assert res["valid"] is False, res
         assert res["statement"]["signature_verified"] is False, res
+        assert "statement signature did not verify" in res["reasons"], res["reasons"]
         assert not any("not checked" in r for r in res["reasons"]), res["reasons"]
 
 
@@ -462,3 +473,4 @@ def test_browser_cll03_vectors_are_all_not_checked(capsule_js_path, case):
     # including for the cases whose own key is not an ML-DSA key.
     r = _js(capsule_js_path, [_capsule(bytes.fromhex(case["cose_hex"]), _pem("65"))])
     assert r["status"] == "skip" and r["detail"].startswith("not checked"), (case["id"], r)
+    assert "ML-DSA" in r["detail"], (case["id"], r)  # the ML-DSA branch, not "no statement"
