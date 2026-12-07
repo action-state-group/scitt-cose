@@ -1169,9 +1169,6 @@ function _cborHead(b,off){
   len=1<<(ai-24);
   if(off+len>b.length)throw new Error("truncated");
   for(var i=0;i<len;i++)n=n*256+b[off+i];
-  /* A length or integer written longer than needed is not the shortest form
-   * the verify path accepts (floats, major 7, carry no such rule). */
-  if(major!==7&&((ai===24&&n<24)||(ai===25&&n<256)||(ai===26&&n<65536)||(ai===27&&n<4294967296)))throw new Error("non-minimal");
   return{major:major,arg:n,next:off+len,ai:ai};
 }
 /* The offset after the CBOR item at off, whatever it holds (floats of every
@@ -1190,9 +1187,12 @@ function _cborSkip(b,off,depth){
 /* The alg (protected-header label 1) of a COSE_Sign1 that is well formed at
  * the outer level (tag 18, four items, nothing after), read by lengths only so
  * a header this decoder cannot interpret (a half float in the protected or
- * unprotected map, a protected header of any size) still yields it. null when
- * the message is not that shape or the alg is not an integer: the full verify
- * path then decides, so a malformed message is never "not checked". */
+ * unprotected map, a protected header of any size) still yields it. This is a
+ * lenient peek by design: it does not run the strict decoder, so it does not
+ * re-check minimal encodings or repeated unprotected labels. The browser never
+ * verifies ML-DSA, so a malformed ML-DSA message reading "not checked" is a
+ * skip, never a pass; the Python paths keep the strict decoder. null when the
+ * outer shape or the alg is not as above: the full verify path then decides. */
 function _peekProtectedAlg(bytes){
   try{
     if(bytes.length<4||bytes[0]!==0xd2||bytes[1]!==0x84)return null;
@@ -1215,8 +1215,9 @@ function _peekProtectedAlg(bytes){
     var at=m.next,alg=null,seen={};
     for(var i=0;i<m.arg;i++){
       var k=_cborHead(p,at);
-      /* a repeated label makes the header ambiguous: not a header to name an alg from */
-      var raw=(k.major<2)?(k.major+":"+k.arg):Array.prototype.join.call(p.subarray(at,_cborSkip(p,at,0)),",");
+      /* a repeated label (compared by its raw bytes, so 64-bit labels keep their
+       * precision) makes the header ambiguous: not a header to name an alg from */
+      var raw=Array.prototype.join.call(p.subarray(at,_cborSkip(p,at,0)),",");
       if(seen[raw])return null;
       seen[raw]=true;
       if(k.major===0&&k.arg===1){

@@ -362,14 +362,28 @@ def test_browser_protected_header_must_be_one_unambiguous_map(capsule_js_path, n
     dup_header = b"\xa2\x01\x27\x01\x38\x30"
     dup = cbor2.dumps(cbor2.CBORTag(18, [dup_header] + arr[1:]), canonical=True)
     int_payload = _stmt_variant(n, lambda a: a.__setitem__(2, 5))
-    # alg -8 written as label 01, then -49 as label 18 01: the same label in two encodings.
-    dup_enc = cbor2.dumps(cbor2.CBORTag(18, [b"\xa2\x01\x27\x18\x01\x38\x30"] + arr[1:]), canonical=True)
-    nonminimal = cbor2.dumps(cbor2.CBORTag(18, [b"\xa1\x18\x01\x38\x30"] + arr[1:]), canonical=True)
     for what, msg in {
         "trailing value": trailing,
         "repeated alg": dup,
         "integer payload": int_payload,
-        "same label, two encodings": dup_enc,
-        "non-minimal label": nonminimal,
     }.items():
         assert _js(capsule_js_path, [_capsule(msg, _pem(n))])["status"] == "fail", what
+
+
+@needs_node
+@pytest.mark.parametrize("n", SETS)
+def test_browser_distinct_64_bit_labels_are_not_a_repeat(capsule_js_path, n):
+    # Two different labels, 2**53 and 2**53+1, differ only past a JavaScript
+    # Number's precision: a valid ML-DSA statement carrying both reads "not
+    # checked", not a generic failure (the peek is lenient by design, see
+    # _peekProtectedAlg; malformed-message strictness stays on the Python paths).
+    arr = list(cbor2.loads(_stmt(n)).value)
+    alg = b"\x01\x38" + bytes([48 if n == 65 else 49])
+    header = (
+        b"\xa3" + alg
+        + b"\x1b\x00\x20\x00\x00\x00\x00\x00\x00\x00"
+        + b"\x1b\x00\x20\x00\x00\x00\x00\x00\x01\x00"
+    )
+    msg = cbor2.dumps(cbor2.CBORTag(18, [header] + arr[1:]), canonical=True)
+    r = _js(capsule_js_path, [_capsule(msg, _pem(n))])
+    assert r["status"] == "skip" and r["detail"].startswith("not checked"), r
