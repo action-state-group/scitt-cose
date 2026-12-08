@@ -117,3 +117,14 @@ def test_signing_refuses_a_tagged_header(header):
 
     with pytest.raises(CoseError, match="CBOR tag 1"):
         sign_sign1(b"p", alg="EdDSA", signer=signer, **{header: {99: cbor2.CBORTag(1, 0)}})
+
+
+def test_signer_cannot_add_a_tag_after_the_header_check():
+    nested: dict = {}
+
+    def signer(*_):
+        nested[1] = cbor2.CBORTag(1, 0)
+        return bytes(64)
+
+    msg = sign_sign1(b"p", alg="EdDSA", signer=signer, unprotected={99: nested})
+    assert strict_decode(msg).tag == 18

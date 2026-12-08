@@ -30,6 +30,7 @@ holding the key. :func:`local_signer` is the default, in-process implementation.
 """
 from __future__ import annotations
 
+import copy
 import io
 from dataclasses import dataclass
 from typing import Callable, Union
@@ -307,7 +308,9 @@ def sign_sign1(
         raise CoseError("give exactly one of private_key_pem and signer")
 
     protected = dict(protected or {})
-    unprotected = dict(unprotected or {})
+    # A deep copy: what is checked below is what gets emitted, even if the
+    # signer changes the caller's objects.
+    unprotected = copy.deepcopy(dict(unprotected or {}))
     protected[HDR_ALG] = ALG_NAME_TO_CODE[alg]
 
     protected_bstr = cbor2.dumps(protected) if protected else b""
