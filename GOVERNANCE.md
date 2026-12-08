@@ -57,10 +57,11 @@ among maintainers; significant changes get an issue first. Maintainers aim for
 consensus; where it can't be reached, a majority of maintainers decides, and the
 rationale is recorded in the issue or PR.
 
-The **specification** evolves through the IETF process — it is an individual
-Internet-Draft (`draft-mih-scitt-agent-action-capsule`), and the goal is to bring
-it to the SCITT working group, where the working group — not this project —
-decides its standing.
+The **specifications** are individual IETF Internet-Drafts (among them
+`draft-mih-scitt-agent-action-capsule`), not working group documents. Their
+authors hold change control until an IETF working group adopts one; from then
+the IETF process, not this project, decides its standing. The code and test
+vectors in this repository are intended to move to a neutral foundation.
 
 ## Conformance to the final standard
 
