@@ -210,6 +210,10 @@ func verifyStatement(out *result, statementPath string, key keyFile, algName str
 		fail("read statement: %v", err)
 	}
 
+	if err := checkStatementEncoding(data); err != nil {
+		fail("decode COSE_Sign1: %v", err)
+	}
+
 	var msg cose.Sign1Message
 	if err := msg.UnmarshalCBOR(data); err != nil {
 		fail("decode COSE_Sign1: %v", err)

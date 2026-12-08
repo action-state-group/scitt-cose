@@ -93,6 +93,17 @@ rejected); `fail-bad-statement-sig` carries a verifying receipt minted over the
 digest of the tampered statement bytes (only the statement signature must be
 rejected).
 
+### Statement encoding vectors
+
+`statement-encoding/` holds validly signed Signed Statements (payload
+`statement-encoding`, key `issuer-key.pub`) that differ only in how they are
+encoded; `outer-*` cases vary the COSE_Sign1 around a plain protected header. They are outside `manifest.json`, which is for statement and
+receipt pairs. `cases.json` gives each case's protected header and the Python and
+Go verdicts; `python_cbor2_5` is the Python verdict under `cbor2` 5 where it
+differs. Cases named `go-only-*` are refused by the Go verifier's COSE library
+and accepted by Python. Rebuild with
+`scripts/generate_statement_encoding_vectors.py`.
+
 ## `expected.json` fields
 
 | field | meaning |
