@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.6.0] — 2026-12-08
+
 ### Security
 
 - **The strict decoder refuses CBOR tags before decoding
