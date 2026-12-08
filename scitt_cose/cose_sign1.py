@@ -289,7 +289,9 @@ def sign_sign1(
     this library never holds the key). The algorithm's code point is forced into
     ``protected[1]`` regardless of any caller-supplied value, so the signed
     protected header always declares the algorithm actually used. Any other
-    entries in ``protected`` / ``unprotected`` are passed through verbatim.
+    entries in ``protected`` / ``unprotected`` are passed through verbatim, except
+    that a value encoding to a CBOR tag raises :class:`CoseError`, as the
+    verifier refuses it.
 
     A ``signer`` must return the raw COSE signature (a DER ECDSA signature is the
     adapter's to convert to ``r || s``); a result that is not bytes of the exact
@@ -309,6 +311,10 @@ def sign_sign1(
     protected[HDR_ALG] = ALG_NAME_TO_CODE[alg]
 
     protected_bstr = cbor2.dumps(protected) if protected else b""
+    # Refuse, before anything is signed, headers the verifier would refuse.
+    if protected_bstr:
+        _prescan(protected_bstr, "the protected header", outer_tag=False)
+    _prescan(cbor2.dumps(unprotected), "the unprotected header", outer_tag=False)
     tbs = _sig_structure(protected_bstr, payload)
 
     if signer is None:
@@ -399,7 +405,8 @@ def _strict_decode_item(raw: bytes, what: str, *, outer_tag: bool = False):
     non-deterministic encoding — indefinite length, non-minimal
     integers/lengths, or duplicate map keys (at any depth) — by requiring the
     input length to equal its own canonical re-encoding. :func:`_prescan`
-    runs first, so a refused input is never decoded.
+    runs first, so what it refuses (tags, indefinite lengths, impossible
+    lengths, trailing bytes) is never decoded.
 
     Crucially this is **order-tolerant**: re-ordering the keys of a unique-key
     map does not change the encoded length, so a validly-signed message whose
@@ -436,8 +443,8 @@ def strict_decode(data: bytes) -> cbor2.CBORTag:
     encodings and duplicate map keys, so two distinct byte strings can decode to
     "the same" message and one signature can be presented in many encodings.
     It also expands value-sharing tags, so a small unsigned input can exhaust
-    memory. Only the outer tag 18 is accepted; any other tag is refused before
-    decoding. This rejects all of those with a typed :class:`CoseError`, at the outer
+    memory. In the message and its protected header, only the outer tag 18 is
+    accepted; any other tag is refused before decoding. This rejects all of those with a typed :class:`CoseError`, at the outer
     structure **and** inside the (otherwise opaque) protected-header bstr — so a
     duplicate key or indefinite encoding inside the signed header is caught too.
 

@@ -6,12 +6,13 @@ All notable changes to this project will be documented in this file.
 
 ### Security
 
-- **A small unsigned input can no longer make the decoder exhaust memory.**
-  CBOR value-sharing tags were expanded before any signature check. The strict
-  decoder now refuses, before decoding, indefinite lengths, lengths the input
+- **CBOR value-sharing tags no longer expand before the signature check.** A
+  small unsigned input could exhaust memory. The strict decoder now refuses,
+  before decoding, indefinite lengths, lengths the input
   cannot hold, and every CBOR tag except the outer COSE_Sign1 tag 18.
   *Behaviour change:* a message carrying any other tag, in the message or its
-  protected header, is now rejected.
+  protected header, is now rejected, and `sign_sign1` refuses to sign one. The
+  payload stays opaque bytes.
 
 ### Added
 
