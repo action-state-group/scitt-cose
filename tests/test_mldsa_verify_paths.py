@@ -474,3 +474,18 @@ def test_browser_cll03_vectors_are_all_not_checked(capsule_js_path, case):
     r = _js(capsule_js_path, [_capsule(bytes.fromhex(case["cose_hex"]), _pem("65"))])
     assert r["status"] == "skip" and r["detail"].startswith("not checked"), (case["id"], r)
     assert "ML-DSA" in r["detail"], (case["id"], r)  # the ML-DSA branch, not "no statement"
+
+
+def test_alg_peek_refuses_a_tag_before_decoding(monkeypatch):
+    """The hosted peek reaches cbor2 only through the strict decoder."""
+    msg = b"\xd2\x84\x40\xa1\x04\xd8\x1c\x00\x41p\x41s"  # tag 28
+    seen = []
+
+    def stop(*args, **kwargs):
+        seen.append(args)
+        raise AssertionError("decoded before it was refused")
+
+    monkeypatch.setattr(cbor2, "loads", stop)
+    monkeypatch.setattr(cbor2, "CBORDecoder", stop)
+    assert mldsa_backend.message_alg(msg) is None
+    assert seen == []

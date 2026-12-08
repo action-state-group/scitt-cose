@@ -18,7 +18,12 @@ import subprocess
 import sys
 from pathlib import Path
 
+import cbor2
 import pytest
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+from scitt_cose import CoseError, verify_sign1
 
 REPO = Path(__file__).resolve().parents[1]
 GO_DIR = REPO / "scitt-cose-go-verify"
@@ -59,3 +64,26 @@ def test_no_new_verifier_divergence(go_binary):
         "differential fuzz found a NEW Python<->Go verifier divergence "
         f"not in tests/fuzz/baseline.json:\n{proc.stdout}\n{proc.stderr}"
     )
+
+
+def test_tagged_protected_header_is_a_known_difference(go_binary, tmp_path):
+    """A deliberate split: Python refuses a tag in a statement's protected
+    header and Go accepts it. The fuzzer does not exempt it (its mutants are
+    not re-signed, so they cannot reach it); this pins it."""
+    key = Ed25519PrivateKey.generate()
+    pub = key.public_key().public_bytes(
+        serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo)
+    (tmp_path / "issuer.pub").write_bytes(pub)
+    protected = cbor2.dumps({1: -8, 99: cbor2.CBORTag(1, 0)})
+    signature = key.sign(cbor2.dumps(["Signature1", protected, b"", b"x"]))
+    data = cbor2.dumps(cbor2.CBORTag(18, [protected, {}, b"x", signature]))
+    (tmp_path / "tagged.cose").write_bytes(data)
+
+    with pytest.raises(CoseError, match="CBOR tag 1"):
+        verify_sign1(data, public_key_pem=pub)
+    go = subprocess.run(
+        [go_binary, "--statement", str(tmp_path / "tagged.cose"),
+         "--pubkey", str(tmp_path / "issuer.pub"), "--alg", "EdDSA"],
+        capture_output=True, timeout=60,
+    )
+    assert go.returncode == 0, go.stdout

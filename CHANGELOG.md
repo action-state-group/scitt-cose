@@ -4,6 +4,20 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Security
+
+- **The strict decoder refuses CBOR tags before decoding
+  ([GHSA-55vp-f5fx-gxpm](https://github.com/action-state-group/scitt-cose/security/advisories/GHSA-55vp-f5fx-gxpm)).**
+  In the Python package up to 0.5.0, CBOR value-sharing tags (28, 29) in a small
+  unsigned input made the decoder build values many times the input's size before
+  any signature was checked. Upgrade. The strict decoder now refuses, before
+  decoding, indefinite lengths, lengths the input cannot hold, and every CBOR tag
+  except the outer COSE_Sign1 tag 18. The Go verifier and the Rust crate are not
+  affected.
+  *Behaviour change:* a message carrying any other tag, in the message or its
+  protected header, is now rejected, and `sign_sign1` refuses to sign one. The
+  payload stays opaque bytes and is not decoded.
+
 ### Added
 
 - **ML-DSA (-49, -50) on the other verify paths: verified, or an explicit "not

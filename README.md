@@ -235,7 +235,11 @@ continuous differential fuzzing (see below).
 - **Strict, non-malleable decoding.** Both verify paths reject trailing bytes
   after the COSE_Sign1, indefinite-length / non-deterministic encodings, and
   duplicate protected-header keys — so one signature cannot be presented in many
-  byte encodings, and the Python and Go verifiers agree on accept *and* reject.
+  byte encodings. The Python package also refuses every CBOR tag except the outer
+  COSE_Sign1 tag 18, in the message and its protected header, before decoding
+  (the payload stays opaque bytes). The Python and Go statement verifiers do not
+  agree on every input: Go accepts some protected headers that Python rejects,
+  such as one carrying a tag.
 - **Bounded cost.** Messages are size-capped; tree sizes and inclusion-proof
   lengths are bounded and length-checked before any hashing or allocation, and
   no decoded integer is ever coerced to `bytes` before validation. A tiny
