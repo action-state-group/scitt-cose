@@ -238,10 +238,12 @@ continuous differential fuzzing (see below).
   byte encodings. The Python package also refuses every CBOR tag except the outer
   COSE_Sign1 tag 18, in the message and its protected header, before decoding
   (the payload stays opaque bytes). In a statement's encoding, the Go statement
-  verifier refuses the tags, indefinite lengths, non-shortest integers, lengths
-  and floats and repeated keys that the Python package (with `cbor2` 6) refuses.
-  It also refuses a few headers that Python accepts, and `cbor2` 5 decides some
-  values differently; `test-vectors/statement-encoding/` has examples.
+  verifier refuses what the Python package (with `cbor2` 6) refuses: tags other
+  than the outer 18, indefinite lengths, trailing octets, invalid UTF-8,
+  non-shortest integers, lengths and floats, and map keys the Python package
+  treats as equal. It also refuses a few encodings Python accepts. Under `cbor2`
+  5 (what Python 3.9 installs) Python decides some encodings differently.
+  `test-vectors/statement-encoding/` has examples.
 - **Bounded cost.** Messages are size-capped; tree sizes and inclusion-proof
   lengths are bounded and length-checked before any hashing or allocation, and
   no decoded integer is ever coerced to `bytes` before validation. A tiny
