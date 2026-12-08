@@ -12,7 +12,6 @@ vanish.
 """
 from __future__ import annotations
 
-import importlib.util
 import os
 import shutil
 import subprocess
@@ -23,6 +22,8 @@ import cbor2
 import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+from scitt_cose import CoseError, verify_sign1
 
 REPO = Path(__file__).resolve().parents[1]
 GO_DIR = REPO / "scitt-cose-go-verify"
@@ -65,28 +66,24 @@ def test_no_new_verifier_divergence(go_binary):
     )
 
 
-def test_tagged_protected_header_is_the_expected_difference(go_binary, tmp_path):
-    """Python refuses it, Go accepts it, and the fuzzer does not report that;
-    any other split, a tag elsewhere included, is still reported."""
-    spec = importlib.util.spec_from_file_location("fuzz", REPO / "scripts" / "differential_fuzz.py")
-    fuzz = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(fuzz)
-
+def test_tagged_protected_header_is_a_known_difference(go_binary, tmp_path):
+    """A deliberate split: Python refuses a tag in a statement's protected
+    header and Go accepts it. The fuzzer does not exempt it (its mutants are
+    not re-signed, so they cannot reach it); this pins it."""
     key = Ed25519PrivateKey.generate()
-    pub = tmp_path / "issuer.pub"
-    pub.write_bytes(key.public_key().public_bytes(
-        serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo))
+    pub = key.public_key().public_bytes(
+        serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo)
+    (tmp_path / "issuer.pub").write_bytes(pub)
     protected = cbor2.dumps({1: -8, 99: cbor2.CBORTag(1, 0)})
     signature = key.sign(cbor2.dumps(["Signature1", protected, b"", b"x"]))
     data = cbor2.dumps(cbor2.CBORTag(18, [protected, {}, b"x", signature]))
-    statement = tmp_path / "tagged.cose"
-    statement.write_bytes(data)
-    seed = {"kind": "statement", "pubkey": pub, "alg": "EdDSA"}
+    (tmp_path / "tagged.cose").write_bytes(data)
 
-    py = fuzz._py_verdict(statement, seed)
-    go = fuzz._go_verdict(go_binary, statement, seed)
-    assert (py, go) == ("INVALID", "VALID")
-    assert fuzz._expected_difference("statement", py, go, data)
-    assert not fuzz._expected_difference("receipt", py, go, data)
-    untagged = cbor2.dumps(cbor2.CBORTag(18, [b"", {99: cbor2.CBORTag(1, 0)}, b"x", signature]))
-    assert not fuzz._expected_difference("statement", py, go, untagged)
+    with pytest.raises(CoseError, match="CBOR tag 1"):
+        verify_sign1(data, public_key_pem=pub)
+    go = subprocess.run(
+        [go_binary, "--statement", str(tmp_path / "tagged.cose"),
+         "--pubkey", str(tmp_path / "issuer.pub"), "--alg", "EdDSA"],
+        capture_output=True, timeout=60,
+    )
+    assert go.returncode == 0, go.stdout
