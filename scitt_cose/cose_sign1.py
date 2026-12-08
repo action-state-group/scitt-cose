@@ -342,12 +342,64 @@ def _plain(v):
     return v
 
 
-def _strict_decode_item(raw: bytes, what: str):
+def _prescan(raw: bytes, what: str, *, outer_tag: bool) -> None:
+    """Walk the CBOR heads of ``raw`` and refuse, before cbor2 builds any value,
+    what a small input could use to make the decoder or the later re-encoding
+    allocate far more than the input holds: any tag (value-sharing and
+    string-reference tags expand exponentially; some others convert compact
+    numbers into huge ones), and a length or item count the remaining bytes
+    cannot hold. ``outer_tag`` admits tag 18 on the top item only.
+
+    Indefinite lengths, truncation and trailing bytes are refused here too,
+    since the walk has to decide where the item ends.
+    """
+    pos, owed = 0, 1  # owed: items still needed to complete the top item
+    while owed:
+        if pos >= len(raw):
+            raise CoseError(f"{what} is not valid CBOR (truncated)")
+        start = pos
+        major, info = raw[pos] >> 5, raw[pos] & 0x1F
+        pos += 1
+        owed -= 1
+        if info == 31:
+            raise CoseError(f"non-deterministic {what} (indefinite-length) — rejected as malleable")
+        if info > 27:
+            raise CoseError(f"{what} is not valid CBOR (reserved additional information)")
+        argument = info
+        if info >= 24:
+            width = 1 << (info - 24)
+            argument = int.from_bytes(raw[pos:pos + width], "big")
+            pos += width
+        if major in (2, 3):
+            pos += argument
+        elif major == 4:
+            owed += argument
+        elif major == 5:
+            owed += 2 * argument
+        elif major == 6:
+            if not (outer_tag and start == 0 and argument == COSE_SIGN1_TAG):
+                raise CoseError(
+                    f"{what} carries CBOR tag {argument}; only the outer COSE_Sign1 "
+                    "tag 18 is accepted"
+                )
+            owed += 1
+        # Every item takes at least one byte.
+        if owed > len(raw) - pos:
+            raise CoseError(f"{what} is not valid CBOR (truncated)")
+    if pos < len(raw):
+        raise CoseError(
+            f"trailing bytes after {what} ({len(raw) - pos} extra) — rejected as malleable"
+        )
+
+
+def _strict_decode_item(raw: bytes, what: str, *, outer_tag: bool = False):
     """Decode one self-contained CBOR item under deterministic-encoding rules,
     returning the decoded value. Rejects (CoseError): malformed CBOR, trailing
-    bytes, and any non-deterministic encoding — indefinite length, non-minimal
+    bytes, any tag (except, with ``outer_tag``, tag 18 on the top item), and any
+    non-deterministic encoding — indefinite length, non-minimal
     integers/lengths, or duplicate map keys (at any depth) — by requiring the
-    input length to equal its own canonical re-encoding.
+    input length to equal its own canonical re-encoding. :func:`_prescan`
+    runs first, so a refused input is never decoded.
 
     Crucially this is **order-tolerant**: re-ordering the keys of a unique-key
     map does not change the encoded length, so a validly-signed message whose
@@ -355,31 +407,18 @@ def _strict_decode_item(raw: bytes, what: str):
     deterministic ordering of the unprotected header). Only genuinely ambiguous
     or non-minimal encodings — which always change the length — are rejected.
     """
-    stream = io.BytesIO(raw)
+    _prescan(raw, what, outer_tag=outer_tag)
     try:
-        value = cbor2.CBORDecoder(stream).decode()
+        value = cbor2.CBORDecoder(io.BytesIO(raw)).decode()
     except Exception as exc:  # noqa: BLE001 - any parser error -> typed CoseError
         raise CoseError(f"{what} is not valid CBOR ({type(exc).__name__})") from exc
     try:
         recanonical = cbor2.dumps(value, canonical=True)
     except Exception as exc:  # noqa: BLE001
         raise CoseError(f"{what} could not be re-encoded ({type(exc).__name__})") from exc
-    # cbor2 ≥5.x uses read-ahead buffering (a single read(4096) call), so
-    # stream.tell() equals len(raw) after any decode — it cannot detect trailing
-    # bytes. Instead distinguish the two failure modes via the canonical re-encoding:
-    #
-    # • Trailing bytes: recanonical is exactly the valid prefix — raw.startswith(recanonical)
-    #   is True and len(recanonical) < len(raw).
-    # • Non-deterministic encoding (indefinite-length, non-minimal int/length,
-    #   duplicate map key): canonical re-encoding length differs but is NOT a prefix
-    #   of raw — raw.startswith(recanonical) is False.
-    #
-    # Length, not bytes, is still the final equality check: a key re-ordering
-    # preserves length (and is benign for a unique-key map), so a validly-signed
-    # message whose header maps are not in canonical *order* is accepted.
-    if len(recanonical) < len(raw) and raw.startswith(recanonical):
-        extra = len(raw) - len(recanonical)
-        raise CoseError(f"trailing bytes after {what} ({extra} extra) — rejected as malleable")
+    # Length, not bytes, is the equality check: a key re-ordering preserves
+    # length (and is benign for a unique-key map), so a validly-signed message
+    # whose header maps are not in canonical *order* is accepted.
     if len(recanonical) != len(raw):
         raise CoseError(
             f"non-deterministic {what} (indefinite-length, non-minimal, or "
@@ -396,7 +435,9 @@ def strict_decode(data: bytes) -> cbor2.CBORTag:
     silently ignores trailing bytes and accepts indefinite-length / non-minimal
     encodings and duplicate map keys, so two distinct byte strings can decode to
     "the same" message and one signature can be presented in many encodings.
-    This rejects all of those with a typed :class:`CoseError`, at the outer
+    It also expands value-sharing tags, so a small unsigned input can exhaust
+    memory. Only the outer tag 18 is accepted; any other tag is refused before
+    decoding. This rejects all of those with a typed :class:`CoseError`, at the outer
     structure **and** inside the (otherwise opaque) protected-header bstr — so a
     duplicate key or indefinite encoding inside the signed header is caught too.
 
@@ -412,7 +453,7 @@ def strict_decode(data: bytes) -> cbor2.CBORTag:
     if len(data) > MAX_MESSAGE_BYTES:
         raise CoseError(f"COSE message too large ({len(data)} > {MAX_MESSAGE_BYTES} bytes)")
 
-    value = _strict_decode_item(data, "the COSE_Sign1 message")
+    value = _strict_decode_item(data, "the COSE_Sign1 message", outer_tag=True)
     if not isinstance(value, cbor2.CBORTag):
         raise CoseError("top-level value is not a CBOR tag; expected COSE_Sign1 (tag 18)")
 

@@ -4,6 +4,15 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Security
+
+- **A small unsigned input can no longer make the decoder exhaust memory.**
+  CBOR value-sharing tags were expanded before any signature check. The strict
+  decoder now refuses, before decoding, indefinite lengths, lengths the input
+  cannot hold, and every CBOR tag except the outer COSE_Sign1 tag 18.
+  *Behaviour change:* a message carrying any other tag, in the message or its
+  protected header, is now rejected.
+
 ### Added
 
 - **ML-DSA (-49, -50) on the other verify paths: verified, or an explicit "not
