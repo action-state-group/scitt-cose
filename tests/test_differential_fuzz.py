@@ -12,13 +12,17 @@ vanish.
 """
 from __future__ import annotations
 
+import importlib.util
 import os
 import shutil
 import subprocess
 import sys
 from pathlib import Path
 
+import cbor2
 import pytest
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 REPO = Path(__file__).resolve().parents[1]
 GO_DIR = REPO / "scitt-cose-go-verify"
@@ -59,3 +63,30 @@ def test_no_new_verifier_divergence(go_binary):
         "differential fuzz found a NEW Python<->Go verifier divergence "
         f"not in tests/fuzz/baseline.json:\n{proc.stdout}\n{proc.stderr}"
     )
+
+
+def test_tagged_protected_header_is_the_expected_difference(go_binary, tmp_path):
+    """Python refuses it, Go accepts it, and the fuzzer does not report that;
+    any other split, a tag elsewhere included, is still reported."""
+    spec = importlib.util.spec_from_file_location("fuzz", REPO / "scripts" / "differential_fuzz.py")
+    fuzz = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(fuzz)
+
+    key = Ed25519PrivateKey.generate()
+    pub = tmp_path / "issuer.pub"
+    pub.write_bytes(key.public_key().public_bytes(
+        serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo))
+    protected = cbor2.dumps({1: -8, 99: cbor2.CBORTag(1, 0)})
+    signature = key.sign(cbor2.dumps(["Signature1", protected, b"", b"x"]))
+    data = cbor2.dumps(cbor2.CBORTag(18, [protected, {}, b"x", signature]))
+    statement = tmp_path / "tagged.cose"
+    statement.write_bytes(data)
+    seed = {"kind": "statement", "pubkey": pub, "alg": "EdDSA"}
+
+    py = fuzz._py_verdict(statement, seed)
+    go = fuzz._go_verdict(go_binary, statement, seed)
+    assert (py, go) == ("INVALID", "VALID")
+    assert fuzz._expected_difference("statement", py, go, data)
+    assert not fuzz._expected_difference("receipt", py, go, data)
+    untagged = cbor2.dumps(cbor2.CBORTag(18, [b"", {99: cbor2.CBORTag(1, 0)}, b"x", signature]))
+    assert not fuzz._expected_difference("statement", py, go, untagged)

@@ -8,7 +8,9 @@ isolated subprocesses (timeout + memory rlimit). Two oracles:
 
 * **Conformance:** the two runtimes must agree on accept/reject for every
   mutant. A mutant that one VERIFIES and the other REJECTS is a finding (a
-  cross-implementation split — at worst a forgery one side accepts).
+  cross-implementation split — at worst a forgery one side accepts). One split
+  is deliberate and not a finding: Python refuses a CBOR tag in a statement's
+  protected header, which the Go statement verifier accepts.
 * **Robustness:** no input may crash or hang either verifier. A non-zero/
   traceback exit (CRASH) or a killed-on-timeout (TIMEOUT/HANG) is a finding —
   this is what catches the hostile-CBOR DoS classes (giant declared lengths,
@@ -37,6 +39,8 @@ import tempfile
 from pathlib import Path
 
 import cbor2
+
+from scitt_cose.cose_sign1 import CoseError, strict_decode
 
 REPO = Path(__file__).resolve().parents[1]
 VECTORS = REPO / "test-vectors" / "v1"
@@ -278,6 +282,18 @@ def _signature(seed_kind: str, py: str, go: str) -> str | None:
     return f"conformance:{seed_kind}:py={py}:go={go}"
 
 
+def _expected_difference(seed_kind: str, py: str, go: str, data: bytes) -> bool:
+    """True for the one deliberate split: Python refuses a statement for a CBOR
+    tag in its protected header, and Go accepts it."""
+    if (seed_kind, py, go) != ("statement", "INVALID", "VALID"):
+        return False
+    try:
+        strict_decode(data)
+    except CoseError as exc:
+        return str(exc).startswith("the protected header carries CBOR tag")
+    return False
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="Differential fuzzer: Python vs Go scitt-cose verifiers.")
     ap.add_argument("--go-binary", required=True, help="path to the built Go verifier")
@@ -310,6 +326,8 @@ def main(argv=None) -> int:
             py = _py_verdict(mutant, seed)
             go = _go_verdict(args.go_binary, mutant, seed)
             sig = _signature(seed["kind"], py, go)
+            if sig and _expected_difference(seed["kind"], py, go, data):
+                sig = None
             if sig and sig not in findings:
                 findings[sig] = {"iteration": i, "seed_id": seed["id"],
                                  "mutator": mutator.__name__, "py": py, "go": go}
