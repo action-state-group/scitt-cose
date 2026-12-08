@@ -27,6 +27,18 @@ func TestStatementEncodingVectors(t *testing.T) {
 	if len(cases) == 0 {
 		t.Fatal("no cases")
 	}
+	// cases.json is not pinned, so a published vector must not drop out of it.
+	files, err := filepath.Glob(filepath.Join(dir, "*.cose"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	listed := map[string]bool{}
+	for _, c := range cases {
+		listed[c.Name+".cose"] = true
+	}
+	if len(listed) != len(cases) || len(files) != len(cases) {
+		t.Fatalf("%d vector files, %d cases, %d distinct names", len(files), len(cases), len(listed))
+	}
 	for _, c := range cases {
 		data, err := os.ReadFile(filepath.Join(dir, c.Name+".cose"))
 		if err != nil {
@@ -59,6 +71,17 @@ func TestShortestFloatCoversEveryHalf(t *testing.T) {
 			if !shortestFloat(26, uint64(next)) {
 				t.Fatalf("float32 %#08x next to half %#04x was not called shortest", next, bits)
 			}
+		}
+	}
+}
+
+// The check itself stops at an over-large count, before reading any element.
+func TestStatementCountCap(t *testing.T) {
+	// Heads for 131,073 array elements and map pairs, with nothing after them.
+	for _, head := range [][]byte{{0x9a, 0, 2, 0, 1}, {0xba, 0, 2, 0, 1}} {
+		err := statementOctets(head)
+		if err == nil || err.Error() != "more elements than the COSE library reads" {
+			t.Errorf("% x: got %v", head, err)
 		}
 	}
 }
