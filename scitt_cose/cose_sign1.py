@@ -30,7 +30,6 @@ holding the key. :func:`local_signer` is the default, in-process implementation.
 """
 from __future__ import annotations
 
-import copy
 import io
 from dataclasses import dataclass
 from typing import Callable, Union
@@ -308,16 +307,17 @@ def sign_sign1(
         raise CoseError("give exactly one of private_key_pem and signer")
 
     protected = dict(protected or {})
-    # A deep copy: what is checked below is what gets emitted, even if the
-    # signer changes the caller's objects.
-    unprotected = copy.deepcopy(dict(unprotected or {}))
+    unprotected = dict(unprotected or {})
     protected[HDR_ALG] = ALG_NAME_TO_CODE[alg]
 
     protected_bstr = cbor2.dumps(protected) if protected else b""
     # Refuse, before anything is signed, headers the verifier would refuse.
     if protected_bstr:
         _prescan(protected_bstr, "the protected header", outer_tag=False)
-    _prescan(cbor2.dumps(unprotected), "the unprotected header", outer_tag=False)
+    # Encoded once: the bytes checked here are the bytes emitted, whatever the
+    # signer does to the caller's objects.
+    unprotected_cbor = cbor2.dumps(unprotected)
+    _prescan(unprotected_cbor, "the unprotected header", outer_tag=False)
     tbs = _sig_structure(protected_bstr, payload)
 
     if signer is None:
@@ -331,11 +331,14 @@ def sign_sign1(
         raise CoseError(f"signer for {alg} must return a {want}-byte raw signature, got {len(signature)}")
 
     payload_slot = None if detached else payload
-    return cbor2.dumps(
-        cbor2.CBORTag(
-            COSE_SIGN1_TAG, [protected_bstr, unprotected, payload_slot, signature]
-        )
-    )
+    # Tag 18, then an array of four items.
+    return b"".join((
+        b"\xd2\x84",
+        cbor2.dumps(protected_bstr),
+        unprotected_cbor,
+        cbor2.dumps(payload_slot),
+        cbor2.dumps(signature),
+    ))
 
 
 def _plain(v):

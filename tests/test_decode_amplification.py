@@ -128,3 +128,15 @@ def test_signer_cannot_add_a_tag_after_the_header_check():
 
     msg = sign_sign1(b"p", alg="EdDSA", signer=signer, unprotected={99: nested})
     assert strict_decode(msg).tag == 18
+
+
+@pytest.mark.parametrize("detached", [False, True])
+def test_signed_octets_match_a_whole_message_encoding(detached):
+    unprotected = {99: [cbor2.undefined, cbor2.CBORSimpleValue(5), {1: None}], 4: b"kid"}
+    msg = sign_sign1(
+        b"p" * 300, alg="EdDSA", signer=lambda *_: bytes(64),
+        unprotected=unprotected, detached=detached,
+    )
+    payload = None if detached else b"p" * 300
+    whole = cbor2.CBORTag(18, [cbor2.dumps({1: -8}), unprotected, payload, bytes(64)])
+    assert msg == cbor2.dumps(whole)
