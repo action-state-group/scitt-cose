@@ -4,6 +4,15 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Changed
+
+- **The Go statement verifier checks a statement's encoding** (#147).
+  *Behaviour change:* it now refuses a Signed Statement that carries a tag other
+  than the outer 18, a non-shortest integer, length or float, or two map keys the
+  Python package (with `cbor2` 6) treats as equal, even when the signature is valid. Signed
+  vectors under `test-vectors/statement-encoding/` run against the Python and Go
+  verifiers, and include cases where the two still differ.
+
 ## [0.6.0] — 2026-12-08
 
 ### Security

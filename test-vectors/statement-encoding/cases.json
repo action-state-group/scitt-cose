@@ -1,0 +1,310 @@
+[
+  {
+    "name": "plain",
+    "protected": "a20127186300",
+    "python": "accept",
+    "go": "accept"
+  },
+  {
+    "name": "unsorted-map",
+    "protected": "a201271863a201000000",
+    "python": "accept",
+    "go": "accept"
+  },
+  {
+    "name": "float16",
+    "protected": "a201271863f93c00",
+    "python": "accept",
+    "go": "accept"
+  },
+  {
+    "name": "float64-shortest",
+    "protected": "a201271863fb3ff199999999999a",
+    "python": "accept",
+    "go": "accept"
+  },
+  {
+    "name": "nan16-payload",
+    "protected": "a201271863f97e01",
+    "python": "accept",
+    "go": "accept"
+  },
+  {
+    "name": "nan16-keys-twice",
+    "protected": "a201271863a2f97e0000f97e0001",
+    "python": "accept",
+    "go": "accept"
+  },
+  {
+    "name": "undefined",
+    "protected": "a201271863f7",
+    "python": "accept",
+    "go": "accept"
+  },
+  {
+    "name": "simple-32",
+    "protected": "a201271863f820",
+    "python": "accept",
+    "go": "accept"
+  },
+  {
+    "name": "nested-16",
+    "protected": "a2012718638181818181818181818181818181818100",
+    "python": "accept",
+    "go": "accept"
+  },
+  {
+    "name": "keys-simple-and-float",
+    "protected": "a201271863a2e100f93c0000",
+    "python": "accept",
+    "go": "accept"
+  },
+  {
+    "name": "long-uint",
+    "protected": "a2012718631801",
+    "python": "reject",
+    "go": "reject"
+  },
+  {
+    "name": "long-negative",
+    "protected": "a2012718633801",
+    "python": "reject",
+    "go": "reject"
+  },
+  {
+    "name": "long-alg-value",
+    "protected": "a1013807",
+    "python": "reject",
+    "go": "reject"
+  },
+  {
+    "name": "long-bstr-length",
+    "protected": "a2012718635801ff",
+    "python": "reject",
+    "go": "reject"
+  },
+  {
+    "name": "long-array-length",
+    "protected": "a201271863980100",
+    "python": "reject",
+    "go": "reject"
+  },
+  {
+    "name": "long-map-length",
+    "protected": "a201271863b8010000",
+    "python": "reject",
+    "go": "reject"
+  },
+  {
+    "name": "long-float32",
+    "protected": "a201271863fa3f800000",
+    "python": "reject",
+    "go": "reject"
+  },
+  {
+    "name": "long-float64",
+    "protected": "a201271863fb3ff8000000000000",
+    "python": "reject",
+    "go": "reject"
+  },
+  {
+    "name": "long-nan64",
+    "protected": "a201271863fb7ff8000000000000",
+    "python": "reject",
+    "go": "reject"
+  },
+  {
+    "name": "long-infinity32",
+    "protected": "a201271863fa7f800000",
+    "python": "reject",
+    "go": "reject"
+  },
+  {
+    "name": "tag-0",
+    "protected": "a201271863c06161",
+    "python": "reject",
+    "go": "reject"
+  },
+  {
+    "name": "tag-2",
+    "protected": "a201271863c24101",
+    "python": "reject",
+    "go": "reject"
+  },
+  {
+    "name": "tag-24",
+    "protected": "a201271863d8184100",
+    "python": "reject",
+    "go": "reject"
+  },
+  {
+    "name": "tag-on-alg",
+    "protected": "a101c027",
+    "python": "reject",
+    "go": "reject"
+  },
+  {
+    "name": "indefinite-array",
+    "protected": "a2012718639f00ff",
+    "python": "reject",
+    "go": "reject"
+  },
+  {
+    "name": "invalid-utf8",
+    "protected": "a20127186361ff",
+    "python": "reject",
+    "go": "reject"
+  },
+  {
+    "name": "trailing-octet",
+    "protected": "a2012718630000",
+    "python": "reject",
+    "go": "reject"
+  },
+  {
+    "name": "duplicate-key",
+    "protected": "a201271863a201000100",
+    "python": "reject",
+    "go": "reject"
+  },
+  {
+    "name": "keys-int-and-float",
+    "protected": "a201271863a20100f93c0000",
+    "python": "reject",
+    "go": "reject"
+  },
+  {
+    "name": "keys-int-and-true",
+    "protected": "a201271863a20100f500",
+    "python": "reject",
+    "go": "reject"
+  },
+  {
+    "name": "keys-zero-and-false",
+    "protected": "a201271863a20000f400",
+    "python": "reject",
+    "go": "reject"
+  },
+  {
+    "name": "keys-zero-floats",
+    "protected": "a201271863a2f9000000f9800000",
+    "python": "reject",
+    "go": "reject"
+  },
+  {
+    "name": "go-only-array-key",
+    "protected": "a201271863a1810100",
+    "python": "accept",
+    "go": "reject"
+  },
+  {
+    "name": "go-only-map-key",
+    "protected": "a201271863a1a000",
+    "python": "accept",
+    "go": "reject"
+  },
+  {
+    "name": "go-only-uint-over-int64",
+    "protected": "a2012718631bffffffffffffffff",
+    "python": "accept",
+    "go": "reject"
+  },
+  {
+    "name": "go-only-null-and-undefined-keys",
+    "protected": "a201271863a2f600f700",
+    "python": "accept",
+    "go": "reject"
+  },
+  {
+    "name": "go-only-nested-40",
+    "protected": "a2012718638181818181818181818181818181818181818181818181818181818181818181818181818181818100",
+    "python": "accept",
+    "go": "reject"
+  },
+  {
+    "name": "keys-simple-and-int",
+    "protected": "a201271863a2e1000100",
+    "python": "reject",
+    "go": "reject",
+    "python_cbor2_5": "accept"
+  },
+  {
+    "name": "two-byte-simple-26",
+    "protected": "a201271863f81a",
+    "python": "reject",
+    "go": "reject",
+    "python_cbor2_5": "accept"
+  },
+  {
+    "name": "outer-unsorted-unprotected",
+    "protected": "a20127186300",
+    "python": "accept",
+    "go": "accept"
+  },
+  {
+    "name": "outer-long-protected-length",
+    "protected": "a20127186300",
+    "python": "reject",
+    "go": "reject"
+  },
+  {
+    "name": "outer-long-payload-length",
+    "protected": "a20127186300",
+    "python": "reject",
+    "go": "reject"
+  },
+  {
+    "name": "outer-long-signature-length",
+    "protected": "a20127186300",
+    "python": "reject",
+    "go": "reject"
+  },
+  {
+    "name": "outer-long-unprotected-int",
+    "protected": "a20127186300",
+    "python": "reject",
+    "go": "reject"
+  },
+  {
+    "name": "outer-long-unprotected-label",
+    "protected": "a20127186300",
+    "python": "reject",
+    "go": "reject"
+  },
+  {
+    "name": "outer-long-unprotected-map-length",
+    "protected": "a20127186300",
+    "python": "reject",
+    "go": "reject"
+  },
+  {
+    "name": "outer-long-unprotected-float",
+    "protected": "a20127186300",
+    "python": "reject",
+    "go": "reject"
+  },
+  {
+    "name": "outer-unprotected-tag",
+    "protected": "a20127186300",
+    "python": "reject",
+    "go": "reject"
+  },
+  {
+    "name": "outer-unprotected-indefinite",
+    "protected": "a20127186300",
+    "python": "reject",
+    "go": "reject"
+  },
+  {
+    "name": "outer-unprotected-int-and-float-keys",
+    "protected": "a20127186300",
+    "python": "reject",
+    "go": "reject"
+  },
+  {
+    "name": "outer-trailing-octet",
+    "protected": "a20127186300",
+    "python": "reject",
+    "go": "reject"
+  }
+]

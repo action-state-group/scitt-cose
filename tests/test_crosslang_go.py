@@ -27,6 +27,7 @@ import json
 import os
 import shutil
 import subprocess
+from importlib.metadata import version
 from pathlib import Path
 
 import cbor2
@@ -391,3 +392,39 @@ def test_ml_dsa_statement_and_receipt_under_go(alg, go_verifier, tmp_path):
     assert proc.returncode != 0 and report["valid"] is False, report
     if verified:
         assert "ML-DSA not checked" not in report["receipt"]["error"], report
+
+
+# --- Signed Statement: encoding ---------------------------------------------
+
+_ENCODING = Path(__file__).resolve().parents[1] / "test-vectors" / "statement-encoding"
+_ENCODING_CASES = json.loads((_ENCODING / "cases.json").read_text())
+_CBOR2_5 = version("cbor2").startswith("5.")
+
+
+@pytest.mark.parametrize("case", _ENCODING_CASES, ids=lambda c: c["name"])
+def test_statement_encoding_in_python_and_go(case, go_verifier):
+    path = _ENCODING / f"{case['name']}.cose"
+    pub = (_ENCODING / "issuer-key.pub").read_bytes()
+    # The signature in the message covers the protected and payload octets the
+    # message carries, so a refusal below is about the encoding and not about
+    # the signature.
+    message = path.read_bytes()
+    protected, _, payload, signature = cbor2.loads(message).value
+    assert protected == bytes.fromhex(case["protected"])
+    serialization.load_pem_public_key(pub).verify(
+        signature, cbor2.dumps(["Signature1", protected, b"", payload])
+    )
+
+    python = case.get("python_cbor2_5", case["python"]) if _CBOR2_5 else case["python"]
+    parsed = parse_signed_statement(message, public_key_pem=pub)
+    assert (parsed["signature_verified"] is True) == (python == "accept"), parsed
+
+    proc, report = _run_go(
+        go_verifier, ["--statement", str(path), "--pubkey", str(_ENCODING / "issuer-key.pub")]
+    )
+    assert (proc.returncode == 0) == (case["go"] == "accept"), report
+    assert report["valid"] is (case["go"] == "accept"), report
+    # What Python 6 and Go both refuse is refused by the encoding check itself.
+    if case["go"] == "reject" and case["python"] == "reject":
+        where = "message" if case["name"].startswith("outer-") else "protected header"
+        assert f"{where} encoding:" in report["error"], report

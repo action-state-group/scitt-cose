@@ -91,6 +91,13 @@ receipt's `vds` (verifiable-data-structure) is read **only** from the
 integrity-protected header (label 395); a `vds` placed in the unprotected header
 is ignored, defeating that downgrade.
 
+Before go-cose decodes a Signed Statement, its CBOR, and the CBOR inside its
+protected header, is checked (`statement_encoding.go`): one item, no tag but the
+outer 18, no indefinite length,
+integers, lengths and floats in their shortest form, and no two map keys that the
+Python package (with `cbor2` 6) treats as equal. Map order is not checked. Verdicts per case are
+in `../test-vectors/statement-encoding/`.
+
 A receipt is read item by item, not through go-cose's `Sign1Message`, and its
 raw octets, protected header and every inclusion-proof blob must first meet the
 receipt encoding rule of agent-action-capsule's interop profile v1 §6.2.2
