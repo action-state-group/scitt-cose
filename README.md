@@ -1,6 +1,8 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <p align="center">
   <img src="https://raw.githubusercontent.com/action-state-group/scitt-cose/main/docs/assets/aac-mark.svg" alt="Agent Action Capsule mark" width="120">
+  &nbsp;&nbsp;&nbsp;
+  <img src="https://raw.githubusercontent.com/action-state-group/scitt-cose/main/docs/assets/aac-secretary-bird.svg" alt="secretary bird" title="secretary bird" width="132">
 </p>
 
 <h1 align="center">scitt-cose</h1>
