@@ -9,7 +9,8 @@ All notable changes to this project will be documented in this file.
 - **Verification pages** (#152). On `/v/<id>`, every paste now redraws the check
   panel for the pasted record, and the Witness row uses the anchor's answer only
   for the URL's own record. On `/v/<id>` and `/bundle`, Integrity now fails,
-  naming the record, when a record's `capsule_id` is missing or not 64 hex.
+  naming the record, when a record's `capsule_id` is missing or not 64 hex. The record list
+  and the summary say it has no usable `capsule_id`, not that it fails to match.
 
 ### Changed
 

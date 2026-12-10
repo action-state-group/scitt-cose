@@ -133,6 +133,19 @@ def test_a_bad_id_beside_a_chain_gap_still_shows_the_panel(tmp_path):
     assert _row(page, "Sequence")[0] == "fail"
 
 
+@pytest.mark.parametrize("scripts", [CAPSULE, HOSTED], ids=["capsule", "bundle"])
+def test_a_signed_record_with_no_usable_id_is_not_called_a_mismatch(tmp_path, scripts):
+    # the fixture's record, signed as it is, over a body that states no usable id
+    record = {k: v for k, v in SIGNED.items() if k != "capsule_id"}
+    op = {"records": [SIGNED, record]} if scripts is CAPSULE else {"bundle": _bundle(SIGNED, record)}
+    page = _open(tmp_path, scripts, **op)
+    assert "1 record has no usable capsule_id and is not counted: record 2." in page["ritualMount"]
+    assert "does not match its capsule_id" not in page["ritualMount"]
+    table = page["ritualMount"] if scripts is CAPSULE else page["recordsTableContent"]
+    assert "no usable capsule_id, not verified evidence" in table
+    assert "digest_mismatch" not in table
+
+
 def test_an_altered_record_and_an_unusable_one_are_both_named(tmp_path):
     altered = {**SIGNED, "action_type": "act-altered"}
     page = _open(tmp_path, CAPSULE, records=[altered, {"action_type": "act-bad"}])

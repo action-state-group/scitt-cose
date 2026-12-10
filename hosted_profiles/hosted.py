@@ -674,13 +674,15 @@ function carriesNoCapsuleId(c){
   var held=function(x){return!!x&&isH64(x.capsule_id);};
   return(held(c.buyer_capsule)&&held(c.seller_capsule))||isMachineMandate(c);
 }
+function lacksUsableId(c){return!!c&&!carriesNoCapsuleId(c)&&!isH64(c.capsule_id);}
+var NO_ID_NOTE="✕ no usable capsule_id, not verified evidence";
 /* A record with no 64-hex capsule_id has no fingerprint to match, so Integrity
  * fails and names it by position. "" when every record has one. */
 function unusableIdDetail(records){
   var bad=[];
   records.forEach(function(record,i){
     var c=unwrapEnvelope(record);
-    if(!carriesNoCapsuleId(c)&&(!c||!isH64(c.capsule_id)))bad.push(i+1);
+    if(!c||lacksUsableId(c))bad.push(i+1);
   });
   if(!bad.length)return "";
   return "record"+(bad.length===1?" ":"s ")+bad.join(", ")+": capsule_id is missing or not 64 hex characters, so "+
@@ -691,7 +693,8 @@ var NOT_COUNTED={
   unsigned:["carries no producer signature","carry no producer signature"],
   invalid:["has a producer signature that does not verify","have a producer signature that does not verify"],
   unchecked:["has a producer signature this page could not check","have a producer signature this page could not check"],
-  mismatch:["does not match its capsule_id","do not match their capsule_id"]
+  mismatch:["does not match its capsule_id","do not match their capsule_id"],
+  no_id:["has no usable capsule_id","have no usable capsule_id"]
 };
 
 /* The plain-language summary of the signed records only, then one sentence per
@@ -700,7 +703,8 @@ function summarizeBundle(records,grades,integrity){
   var counted=[],left={};
   records.forEach(function(record,i){
     var idr=integrity&&integrity[i];
-    var group=grades[i]!=="signed"?grades[i]:(idr&&idr.ok!==true)?"mismatch":null;
+    var group=grades[i]!=="signed"?grades[i]:(idr&&idr.ok!==true)?
+      (lacksUsableId(unwrapEnvelope(record))?"no_id":"mismatch"):null;
     if(!group){counted.push(record);return;}
     var id=unwrapEnvelope(record).capsule_id;
     (left[group]=left[group]||[]).push(isH64(id)?id.slice(0,16):"record "+(i+1));
@@ -1672,7 +1676,8 @@ async function renderRitual(bundle,witness){
     }
     var n=notes[i],s=_capSummary(cap),idr=integrity&&integrity[i];
     var altered=(idr&&idr.ok!==true)||_capMismatched(cap);
-    var noteText=altered?"✕ digest_mismatch, not verified evidence":rowNote(grades[i],n.citesAltered);
+    var noteText=lacksUsableId(unwrapEnvelope(cap))?NO_ID_NOTE:
+      altered?"✕ digest_mismatch, not verified evidence":rowNote(grades[i],n.citesAltered);
     rh+="<tr class='rec-row"+(altered?" rec-altered":(n.citesAltered?" rec-flagged":""))+"'>"
       +"<td>"+(i+1)+"</td><td><code>"+safe(s.capsule_id.slice(0,12))+"…</code> "+safe(s.action_type)+"</td>"
       +"<td>"+noteText+"</td></tr>";
@@ -3057,6 +3062,7 @@ function renderRecordsTable(records,integrity,bundle,grades){
   var byId=Object.create(null),noteFor=Object.create(null);
   var rowNotes=records.map(function(cap,i){
     var idr=integrity&&integrity[i];
+    if(lacksUsableId(unwrapEnvelope(cap)))return NO_ID_NOTE;
     if((idr&&idr.ok!==true)||_capMismatched(cap))return "✕ digest_mismatch, not verified evidence";
     return rowNote(grades[i],notes[i].citesAltered);
   });
@@ -3068,7 +3074,7 @@ function renderRecordsTable(records,integrity,bundle,grades){
   Object.keys(copies).forEach(function(id){
     var own=copies[id];
     /* the tree's type and references come from a copy that is its id's content */
-    var sound=own.filter(function(i){return rowNotes[i]!=="✕ digest_mismatch, not verified evidence";});
+    var sound=own.filter(function(i){return rowNotes[i]!=="✕ digest_mismatch, not verified evidence"&&rowNotes[i]!==NO_ID_NOTE;});
     byId[id]=records[sound.length?sound[0]:own[0]];
     noteFor[id]=own.length===1?rowNotes[own[0]]:
       own.map(function(i){return "record "+(i+1)+" "+safe(records[i].action_type||"")+": "+rowNotes[i];}).join("; ");
