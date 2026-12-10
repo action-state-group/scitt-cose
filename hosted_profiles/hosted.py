@@ -3005,12 +3005,15 @@ function renderRecordsTable(records,integrity,bundle,grades){
   /* Two records may state one id: each keeps its own note. */
   var copies=Object.create(null);
   records.forEach(function(cap,i){
-    byId[cap.capsule_id]=cap;
     (copies[cap.capsule_id]=copies[cap.capsule_id]||[]).push(i);
   });
   Object.keys(copies).forEach(function(id){
-    noteFor[id]=copies[id].length===1?rowNotes[copies[id][0]]:
-      copies[id].map(function(i){return "record "+(i+1)+": "+rowNotes[i];}).join("; ");
+    var own=copies[id];
+    /* the tree's type and references come from a copy that is its id's content */
+    var sound=own.filter(function(i){return rowNotes[i]!=="✕ digest_mismatch";});
+    byId[id]=records[sound.length?sound[0]:own[0]];
+    noteFor[id]=own.length===1?rowNotes[own[0]]:
+      own.map(function(i){return "record "+(i+1)+" "+safe(records[i].action_type||"")+": "+rowNotes[i];}).join("; ");
   });
   var disc=(bundle&&bundle.disclosures)||{};
   function kindOf(id){
@@ -3026,7 +3029,7 @@ function renderRecordsTable(records,integrity,bundle,grades){
   function node(id,seen){
     var cap=byId[id],k=kindOf(id);
     var label="<span class='rt-kind rt-"+k+"'>"+k+"</span> <code>"+safe(id.slice(0,16))+"…</code>";
-    if(cap)label+=" <span class='rt-at'>"+safe(cap.action_type||"")+"</span> <span class='rt-note'>"+(noteFor[id]||"")+"</span>";
+    if(cap)label+=" <span class='rt-at'>"+(copies[id].length===1?safe(cap.action_type||""):"")+"</span> <span class='rt-note'>"+(noteFor[id]||"")+"</span>";
     else label+=" <span class='rt-missing'>declared missing</span>";
     if(seen[id])return "<li>"+label+" <span class='rt-cycle'>(shown above)</span></li>";
     seen[id]=true;

@@ -163,7 +163,7 @@ def test_two_records_with_one_id_keep_their_own_notes(tmp_path):
     page = _open(tmp_path, HOSTED, bundle=_bundle(SIGNED, copy_without_signature))
     assert page["bundleSummary"].startswith("2 records (1 without ")
     assert _summary(page).startswith("1 record, ")
-    assert _notes(page) == ["record 1: ✓ verifies; record 2: – unsigned, not verified evidence"]
+    assert _notes(page) == ["record 1 fyi: ✓ verifies; record 2 fyi: – unsigned, not verified evidence"]
 
 
 def test_a_signed_record_under_another_id_is_not_counted(tmp_path):
@@ -265,17 +265,22 @@ def test_the_downloaded_copy_applies_the_rule_to_its_embedded_bundle(tmp_path):
 
 
 def test_a_record_with_an_unusable_capsule_id_is_not_counted(tmp_path):
-    page = _open(tmp_path, HOSTED, bundle=_bundle({**SIGNED, "capsule_id": "not-an-id"}, {**_unsigned(), "capsule_id": "constructor"}))
+    renamed = {**_unsigned(), "capsule_id": "constructor"}
+    page = _open(tmp_path, HOSTED, bundle=_bundle({**SIGNED, "capsule_id": "not-an-id"}, renamed))
     assert "accepted" not in _summary(page) and "self-attested" not in _summary(page)
     assert "✓ verifies" not in page["recordsTableContent"]
-    assert "constructor" in page["recordsTableContent"]
+    # with the root intact, a record outside its tree is still listed
+    page = _open(tmp_path, HOSTED, bundle=_bundle(SIGNED, renamed))
+    outside = page["recordsTableContent"].split("Not reached from the root")[1]
+    assert "constructor" in outside and "✕ digest_mismatch" in outside
 
 
 def test_only_the_altered_copy_of_an_id_is_marked_altered(tmp_path):
-    altered = {**SIGNED, "action_id": "changed-after-signing"}
+    altered = {**SIGNED, "action_id": "changed-after-signing", "action_type": "act"}
     page = _open(tmp_path, HOSTED, bundle=_bundle(SIGNED, altered))
     first, second = _notes(page)[0].split("; ")
-    assert first == "record 1: ✓ verifies" and "✓" not in second
+    assert second.startswith("record 2 act: ")
+    assert first == "record 1 fyi: ✓ verifies" and "✓" not in second
     assert _summary(page).startswith("1 record, ")
 
 
