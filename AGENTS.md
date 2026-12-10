@@ -34,7 +34,10 @@ scripts/check.sh
 It runs what CI runs on pull requests and main (about 225 s on an
 Apple-silicon Mac), except the neutrality content scan, which needs a
 repository secret, the DCO check (below), and the Go 1.21 floor test of CI's
-`go-verifier` job. It needs uv, Go, Rust and an `origin/main` ref.
+`go-verifier` job. Its dependency allowlist check permits what the branch
+permits, while CI on a pull request needs the base branch to permit it too.
+It needs uv, Go (1.27 or later to cover the ML-DSA verify path), Rust and an
+`origin/main` ref.
 
 ## Each tree and its tests
 
