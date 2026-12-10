@@ -108,11 +108,15 @@ def test_bundle_page_fails_integrity_and_names_the_record(tmp_path, bad):
     {"buyer_capsule": {}},
     {"buyer_capsule": True, "seller_capsule": True},
     {"buyer_capsule": {}, "seller_capsule": {}},
+    {"buyer_capsule": {"capsule_id": None}, "seller_capsule": {"capsule_id": None}},
     {"buyer_capsule": {}, "seller_capsule": {}, "capsule_id": "abc"},
     {"vct": "https://vocab.tyche.institute/vct/machine-mandate", "capsule_id": "abc"},
 ])
 def test_an_exempt_looking_field_does_not_excuse_a_bad_id(tmp_path, extra):
-    page = _open(tmp_path, CAPSULE, records=[{"action_type": "act-bad", **extra}])
+    record = {"action_type": "act-bad", **extra}
+    page = _open(tmp_path, CAPSULE, records=[record])
+    assert _row(page, "Integrity")[0] == "fail"
+    page = _open(tmp_path, HOSTED, bundle=_bundle(SIGNED, record))
     assert _row(page, "Integrity")[0] == "fail"
 
 

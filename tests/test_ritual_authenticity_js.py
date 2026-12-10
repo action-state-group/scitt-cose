@@ -152,6 +152,12 @@ def test_js_and_python_agree(capsule_js_path, case):
 
 
 @pytestmark_node
+def test_js_harness_can_evaluate_an_input_with_no_capsule_id(capsule_js_path):
+    r = _run_js(capsule_js_path, {"fn": "evaluateRitual", "capsules": [{"x": 1}]})
+    assert r["stages"][0]["status"] == "fail"
+
+
+@pytestmark_node
 def test_js_evaluate_ritual_authenticity_stage_matches_check(capsule_js_path):
     """evaluateRitual's Authenticity stage must be exactly checkAuthenticity's
     output -- not a second, drifted code path."""

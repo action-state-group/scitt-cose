@@ -670,7 +670,8 @@ function idOf(c){return typeof c.capsule_id==="string"?c.capsule_id:"";}
  * input that has the field at all is a record. */
 function carriesNoCapsuleId(c){
   if(!c||typeof c!=="object"||"capsule_id" in c)return false;
-  var held=function(x){return!!x&&typeof x==="object"&&"capsule_id" in x;};
+  /* each side the graph draws as a capsule: parseAac asks the same of its id */
+  var held=function(x){return!!x&&isH64(x.capsule_id);};
   return(held(c.buyer_capsule)&&held(c.seller_capsule))||isMachineMandate(c);
 }
 /* A record with no 64-hex capsule_id has no fingerprint to match, so Integrity
