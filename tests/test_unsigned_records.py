@@ -169,7 +169,7 @@ def test_two_records_with_one_id_keep_their_own_notes(tmp_path):
 def test_a_signed_record_under_another_id_is_not_counted(tmp_path):
     renamed = {**SIGNED, "capsule_id": "a" * 64}
     page = _open(tmp_path, HOSTED, bundle=_bundle(renamed))
-    assert _notes(page) == ["✕ digest_mismatch"]
+    assert _notes(page) == ["✕ digest_mismatch, not verified evidence"]
     assert "does not match its capsule_id and is not counted: " + "a" * 16 in _summary(page)
     assert "accepted" not in _summary(page)
 

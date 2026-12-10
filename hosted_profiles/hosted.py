@@ -1629,7 +1629,7 @@ async function renderRitual(bundle,witness){
     }
     var n=notes[i],s=_capSummary(cap),idr=integrity&&integrity[i];
     var altered=(idr&&idr.ok!==true)||_capMismatched(cap);
-    var noteText=altered?"✕ digest_mismatch":rowNote(grades[i],n.citesAltered);
+    var noteText=altered?"✕ digest_mismatch, not verified evidence":rowNote(grades[i],n.citesAltered);
     rh+="<tr class='rec-row"+(altered?" rec-altered":(n.citesAltered?" rec-flagged":""))+"'>"
       +"<td>"+(i+1)+"</td><td><code>"+safe(s.capsule_id.slice(0,12))+"…</code> "+safe(s.action_type)+"</td>"
       +"<td>"+noteText+"</td></tr>";
@@ -2999,7 +2999,7 @@ function renderRecordsTable(records,integrity,bundle,grades){
   var byId=Object.create(null),noteFor=Object.create(null);
   var rowNotes=records.map(function(cap,i){
     var idr=integrity&&integrity[i];
-    if((idr&&idr.ok!==true)||_capMismatched(cap))return "✕ digest_mismatch";
+    if((idr&&idr.ok!==true)||_capMismatched(cap))return "✕ digest_mismatch, not verified evidence";
     return rowNote(grades[i],notes[i].citesAltered);
   });
   /* Two records may state one id: each keeps its own note. */
@@ -3010,7 +3010,7 @@ function renderRecordsTable(records,integrity,bundle,grades){
   Object.keys(copies).forEach(function(id){
     var own=copies[id];
     /* the tree's type and references come from a copy that is its id's content */
-    var sound=own.filter(function(i){return rowNotes[i]!=="✕ digest_mismatch";});
+    var sound=own.filter(function(i){return rowNotes[i]!=="✕ digest_mismatch, not verified evidence";});
     byId[id]=records[sound.length?sound[0]:own[0]];
     noteFor[id]=own.length===1?rowNotes[own[0]]:
       own.map(function(i){return "record "+(i+1)+" "+safe(records[i].action_type||"")+": "+rowNotes[i];}).join("; ");
