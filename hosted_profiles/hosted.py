@@ -669,20 +669,17 @@ function idOf(c){return typeof c.capsule_id==="string"?c.capsule_id:"";}
 /* A bilateral binding or MachineMandate carries no capsule_id by design. An
  * input that has the field at all is a record. */
 function carriesNoCapsuleId(c){
-  if("capsule_id" in c)return false;
-  var vct="https://vocab.tyche.institute/vct/machine-mandate";
-  return!!(c.buyer_capsule&&c.seller_capsule)||c.vct===vct||
-    !!(c.credential_claims&&c.credential_claims.vct===vct);
+  if(!c||typeof c!=="object"||"capsule_id" in c)return false;
+  var held=function(x){return!!x&&typeof x==="object"&&"capsule_id" in x;};
+  return(held(c.buyer_capsule)&&held(c.seller_capsule))||isMachineMandate(c);
 }
 /* A record with no 64-hex capsule_id has no fingerprint to match, so Integrity
- * fails and names it by position. isExempt names a page's further inputs that
- * carry none. "" when every record has one. */
-function unusableIdDetail(records,isExempt){
+ * fails and names it by position. "" when every record has one. */
+function unusableIdDetail(records){
   var bad=[];
   records.forEach(function(record,i){
     var c=unwrapEnvelope(record);
-    if(c&&(carriesNoCapsuleId(c)||(isExempt&&!("capsule_id" in c)&&isExempt(c))))return;
-    if(!c||!isH64(c.capsule_id))bad.push(i+1);
+    if(!carriesNoCapsuleId(c)&&(!c||!isH64(c.capsule_id)))bad.push(i+1);
   });
   if(!bad.length)return "";
   return "record"+(bad.length===1?" ":"s ")+bad.join(", ")+": capsule_id is missing or not 64 hex characters, so "+
@@ -747,6 +744,33 @@ function signatureStage(grades){
 """
 
 #: JS for the capsule verification page (served at /static/capsule.js).
+MANDATE_JS = r"""/* _mmIsPinnedAepOrEar: fixture-scoped detection for AEP/EAR types.
+ * Generic eat_profile/action_hash shapes are NOT claimed (neutrality boundary:
+ * those patterns would attribute third-party payloads to MachineMandate without
+ * the profile owner's consent). Only these three exact pinned files are recognised.
+ * Identified by unique field combinations that cannot match any other fixture.
+ * Source: tyche-institute/machine-mandate@524e6a3 */
+function _mmIsPinnedAepOrEar(d){
+  /* demo.aep.json — nonce + action_id combination is unique to this file */
+  if(d.nonce==="a9f3c21e88b04d17"&&d.action_id==="review-clause-4.3-gdpr-art22")return true;
+  /* ear-A_good_fresh.json — eat_nonce unique to this file */
+  if(d.eat_nonce==="jcw5yPcdEW_JM_QrRekL18i5FFjBFr2o-_txjW_AGO0=")return true;
+  /* ear-B_outcome_swapped.json — eat_nonce unique to this file */
+  if(d.eat_nonce==="aiWKHMeQ4uPUMkXwzlQjR5k6syZwgsWpwZEBQcPTsgo=")return true;
+  return false;
+}
+function isMachineMandate(d){
+  var vct="https://vocab.tyche.institute/vct/machine-mandate";
+  if(!d)return false;
+  /* owner-controlled VCT URI (run credential or mint record) */
+  if(d.vct===vct)return true;
+  /* mint record has credential_claims.vct */
+  if(d.credential_claims&&d.credential_claims.vct===vct)return true;
+  /* fixture-scoped AEP/EAR (exact pinned files only) */
+  return _mmIsPinnedAepOrEar(d);
+}
+"""
+
 CAPSULE_JS = r"""
 /* Agent Action Capsule — P1 verification surface client.
  * Profile plug-point: add entries to PROFILE_RENDERERS for new profiles.
@@ -802,29 +826,9 @@ async function verifyCapsuleId(cap){
 """ + _MM_RENDER_JS + """
 var PROFILE_RENDERERS={"aac":renderAac,"machine-mandate":renderMachineMandate};
 
-/* _mmIsPinnedAepOrEar: fixture-scoped detection for AEP/EAR types.
- * Generic eat_profile/action_hash shapes are NOT claimed (neutrality boundary:
- * those patterns would attribute third-party payloads to MachineMandate without
- * the profile owner's consent). Only these three exact pinned files are recognised.
- * Identified by unique field combinations that cannot match any other fixture.
- * Source: tyche-institute/machine-mandate@524e6a3 */
-function _mmIsPinnedAepOrEar(d){
-  /* demo.aep.json — nonce + action_id combination is unique to this file */
-  if(d.nonce==="a9f3c21e88b04d17"&&d.action_id==="review-clause-4.3-gdpr-art22")return true;
-  /* ear-A_good_fresh.json — eat_nonce unique to this file */
-  if(d.eat_nonce==="jcw5yPcdEW_JM_QrRekL18i5FFjBFr2o-_txjW_AGO0=")return true;
-  /* ear-B_outcome_swapped.json — eat_nonce unique to this file */
-  if(d.eat_nonce==="aiWKHMeQ4uPUMkXwzlQjR5k6syZwgsWpwZEBQcPTsgo=")return true;
-  return false;
-}
-function detectProfile(d){
+""" + MANDATE_JS + """function detectProfile(d){
   if(d&&(d.capsule_id||d.buyer_capsule||(d.capsule&&typeof d.capsule==="object"&&d.capsule.capsule_id)))return"aac";
-  /* MachineMandate: owner-controlled VCT URI (run credential or mint record) */
-  if(d&&d.vct==="https://vocab.tyche.institute/vct/machine-mandate")return"machine-mandate";
-  /* MachineMandate: mint record has credential_claims.vct */
-  if(d&&d.credential_claims&&d.credential_claims.vct==="https://vocab.tyche.institute/vct/machine-mandate")return"machine-mandate";
-  /* MachineMandate: fixture-scoped AEP/EAR (exact pinned files only) */
-  if(d&&_mmIsPinnedAepOrEar(d))return"machine-mandate";
+  if(isMachineMandate(d))return"machine-mandate";
   return"unknown";
 }
 
@@ -1542,7 +1546,7 @@ async function evaluateRitual(capsules,witness,integrity,grades){
     var bad=g.privlog.filter(function(e){return e.matchOk===false;});
     if(bad.length){alteredIds[cu.capsule_id]=true;if(!firstMismatch){firstMismatch=bad[0];firstMismatchIsBody=false;}}
   });
-  var unusable=unusableIdDetail(capsules,function(c){return detectProfile(c)==="machine-mandate";});
+  var unusable=unusableIdDetail(capsules);
   if(Object.keys(alteredIds).length){
     if(firstMismatchIsBody){
       stages.push({name:"Integrity",status:"fail",
@@ -3326,7 +3330,7 @@ $("downloadBtn")&&$("downloadBtn").addEventListener("click",function(){
 
 bootstrapLoad();
 })();
-""".replace("@@SIGNATURE_JS@@\n", SIGNATURE_JS)
+""".replace("@@SIGNATURE_JS@@\n", MANDATE_JS + SIGNATURE_JS)
 
 
 def _referrer_domain(referer: str) -> str | None:

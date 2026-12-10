@@ -419,7 +419,7 @@ def test_capsule_js_has_machine_mandate_renderer():
 
 def test_capsule_js_detect_uses_vct_not_generic_shapes():
     """detectProfile must NOT use generic eatf.eu/aep or action_hash indexOf patterns."""
-    detect_start = CAPSULE_JS.find("function detectProfile(")
+    detect_start = CAPSULE_JS.find("function isMachineMandate(")  # detectProfile follows it
     detect_end = CAPSULE_JS.find("\nfunction isH64(", detect_start)
     detect_fn = CAPSULE_JS[detect_start:detect_end]
     # These greedy patterns must not appear in detectProfile

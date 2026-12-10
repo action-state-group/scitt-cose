@@ -5,6 +5,7 @@ record that has no usable capsule_id (issue #152)."""
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 import pytest
 from test_unsigned_records import (  # noqa: F401
@@ -24,6 +25,8 @@ URL_ID = SIGNED["capsule_id"]
 OTHER = _unsigned("act-other")  # a sound record under another id
 ANCHORED = {"anchored": True, "receipt_verified": True, "log_index": 1, "rung": None}
 BAD_IDS = [{}, {"capsule_id": 7}, {"capsule_id": "abc"}, {"capsule_id": {"toString": None}}]
+MANDATES = [json.loads(p.read_text()) for p in sorted((Path(__file__).parent / "fixtures" / "mm").glob("*.json"))
+            if p.name == "demo.aep.json" or p.name.startswith("ear-")]
 UNUSABLE = "capsule_id is missing or not 64 hex characters"
 
 
@@ -103,11 +106,19 @@ def test_bundle_page_fails_integrity_and_names_the_record(tmp_path, bad):
 
 @pytest.mark.parametrize("extra", [
     {"buyer_capsule": {}},
+    {"buyer_capsule": True, "seller_capsule": True},
+    {"buyer_capsule": {}, "seller_capsule": {}},
     {"buyer_capsule": {}, "seller_capsule": {}, "capsule_id": "abc"},
     {"vct": "https://vocab.tyche.institute/vct/machine-mandate", "capsule_id": "abc"},
 ])
 def test_an_exempt_looking_field_does_not_excuse_a_bad_id(tmp_path, extra):
     page = _open(tmp_path, CAPSULE, records=[{"action_type": "act-bad", **extra}])
+    assert _row(page, "Integrity")[0] == "fail"
+
+
+@pytest.mark.parametrize("fragment", ["opaque", 7, True])
+def test_a_fragment_that_is_no_object_still_gets_a_panel(tmp_path, fragment):
+    page = _open(tmp_path, CAPSULE, records=fragment)
     assert _row(page, "Integrity")[0] == "fail"
 
 
@@ -129,9 +140,12 @@ def test_an_altered_record_and_an_unusable_one_are_both_named(tmp_path):
 @pytest.mark.parametrize("record", [
     {"buyer_capsule": {"capsule_id": "b" * 64}, "seller_capsule": {"capsule_id": "c" * 64}},
     {"vct": "https://vocab.tyche.institute/vct/machine-mandate"},
-], ids=["bilateral", "machine-mandate"])
+    *MANDATES,
+])
 def test_inputs_that_carry_no_capsule_id_by_design_still_pass(tmp_path, record):
     page = _open(tmp_path, CAPSULE, records=[record])
     assert _row(page, "Integrity")[0] == "pass"
+    if "submods" in record:
+        return  # a veraison EAR holds integers /bundle's canonical form refuses to carry
     page = _open(tmp_path, HOSTED, bundle=_bundle(SIGNED, record))
     assert _row(page, "Integrity")[0] == "pass"
