@@ -64,6 +64,7 @@ jobs:
               gh release create "$tag" --target "$GITHUB_SHA" --title "$tag" "${prerelease[@]}" \
                 --notes "$package $version. See CHANGELOG.md."
             fi
-            gh workflow run "$workflow" --ref "$tag"
+            # The full ref, so a branch named like the tag cannot take the run.
+            gh workflow run "$workflow" --ref "refs/tags/$tag"
             echo "Tagged $tag and dispatched $workflow." >> "$GITHUB_STEP_SUMMARY"
           done < "$RUNNER_TEMP/released.txt"

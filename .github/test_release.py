@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -285,6 +286,23 @@ def test_cli_round_trip(repo: Path) -> None:
     assert run_cli(repo, "check", "ts", "ts/v0.2.0", "--main", "main").returncode == 0
     refused = run_cli(repo, "check", "ts", "ts/v0.1.0", "--main", "main")
     assert refused.returncode == 2 and "does not match" in refused.stderr
+
+
+def test_release_workflows_use_the_full_tag_ref() -> None:
+    # Without a `ref:`, actions/checkout takes the event's full tag ref and SHA
+    # and refuses a tag that moved. A short tag name resolves to a same-named
+    # branch first.
+    workflows = Path(__file__).parent / "workflows"
+    code = "\n".join(line for line in (workflows / "release.yml").read_text().splitlines()
+                     if not line.lstrip().startswith("#"))
+    checkouts = [step for step in re.split(r"(?m)^      - ", code) if "actions/checkout@" in step]
+    assert len(checkouts) == code.count("actions/checkout@") == 1
+    # The key may be quoted in YAML.
+    assert not re.search(r"""\bref["']?[ \t]*:""", checkouts[0])
+    tag_release = (workflows / "tag-release.yml").read_text()
+    dispatches = [line.strip() for line in tag_release.splitlines()
+                  if line.strip().startswith("gh workflow ")]
+    assert dispatches == ['gh workflow run "$workflow" --ref "refs/tags/$tag"']
 
 
 def test_cli_rejects_an_unknown_package(repo: Path) -> None:
