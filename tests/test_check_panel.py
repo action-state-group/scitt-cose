@@ -65,10 +65,21 @@ def test_the_witness_row_speaks_only_for_the_urls_own_record(tmp_path, anchor_fi
         assert status == "skip" and detail.startswith("witnessed 0 of 1"), detail
 
 
-def test_a_render_overtaken_by_a_paste_writes_nothing(tmp_path):
-    page = _open(tmp_path, CAPSULE, fragment={"x": 1}, capsuleId=URL_ID,
-                 steps=[{"anchor": ANCHORED, "noWait": True}, _paste([])])
-    assert page["ritualDisplay"] == "none"
+@pytest.mark.parametrize("pasted", [OTHER, []], ids=["another-record", "no-record"])
+def test_a_render_overtaken_by_a_paste_writes_nothing(tmp_path, pasted):
+    # the fragment's redraw is under way when the paste happens, and ends after it
+    page = _open(tmp_path, CAPSULE, fragment={"action_type": "act-old"}, capsuleId=URL_ID,
+                 steps=[{"holdRender": True}, {"anchor": ANCHORED}, _paste(pasted), {"release": True}])
+    assert "act-old" not in page["ritualMount"] or page["ritualDisplay"] == "none"
+    if pasted:
+        assert OTHER["capsule_id"][:12] in page["ritualMount"]
+
+
+def test_the_anchor_answer_is_kept_when_the_first_body_shown_is_altered(tmp_path):
+    altered = {**SIGNED, "action_type": "act-altered"}
+    page = _open(tmp_path, CAPSULE, fragment=[altered, SIGNED], capsuleId=URL_ID,
+                 steps=[{"anchor": ANCHORED}])
+    assert _row(page, "Witness")[1].startswith("witnessed 1 of 2")
 
 
 @pytest.mark.parametrize("bad", BAD_IDS)
@@ -90,6 +101,23 @@ def test_bundle_page_fails_integrity_and_names_the_record(tmp_path, bad):
     assert "act-bad" in page["recordsTableContent"]
 
 
+@pytest.mark.parametrize("extra", [
+    {"buyer_capsule": {}},
+    {"buyer_capsule": {}, "seller_capsule": {}, "capsule_id": "abc"},
+    {"vct": "https://vocab.tyche.institute/vct/machine-mandate", "capsule_id": "abc"},
+])
+def test_an_exempt_looking_field_does_not_excuse_a_bad_id(tmp_path, extra):
+    page = _open(tmp_path, CAPSULE, records=[{"action_type": "act-bad", **extra}])
+    assert _row(page, "Integrity")[0] == "fail"
+
+
+def test_a_bad_id_beside_a_chain_gap_still_shows_the_panel(tmp_path):
+    record = {"capsule_id": 7, "action_type": "act-bad", "chain": {"parent_capsule_id": "d" * 64}}
+    page = _open(tmp_path, CAPSULE, records=[SIGNED, record])
+    assert _row(page, "Integrity")[0] == "fail"
+    assert _row(page, "Sequence")[0] == "fail"
+
+
 def test_an_altered_record_and_an_unusable_one_are_both_named(tmp_path):
     altered = {**SIGNED, "action_type": "act-altered"}
     page = _open(tmp_path, CAPSULE, records=[altered, {"action_type": "act-bad"}])
@@ -104,4 +132,6 @@ def test_an_altered_record_and_an_unusable_one_are_both_named(tmp_path):
 ], ids=["bilateral", "machine-mandate"])
 def test_inputs_that_carry_no_capsule_id_by_design_still_pass(tmp_path, record):
     page = _open(tmp_path, CAPSULE, records=[record])
+    assert _row(page, "Integrity")[0] == "pass"
+    page = _open(tmp_path, HOSTED, bundle=_bundle(SIGNED, record))
     assert _row(page, "Integrity")[0] == "pass"

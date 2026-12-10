@@ -666,14 +666,22 @@ function rowNote(grade,citesAltered){
 }
 /* A capsule_id is page input: only a string is safe to slice or use as a key. */
 function idOf(c){return typeof c.capsule_id==="string"?c.capsule_id:"";}
+/* A bilateral binding or MachineMandate carries no capsule_id by design. An
+ * input that has the field at all is a record. */
+function carriesNoCapsuleId(c){
+  if("capsule_id" in c)return false;
+  var vct="https://vocab.tyche.institute/vct/machine-mandate";
+  return!!(c.buyer_capsule&&c.seller_capsule)||c.vct===vct||
+    !!(c.credential_claims&&c.credential_claims.vct===vct);
+}
 /* A record with no 64-hex capsule_id has no fingerprint to match, so Integrity
- * fails and names it by position. A bilateral binding carries none by design;
- * isExempt names the page's other such inputs. "" when every record has one. */
+ * fails and names it by position. isExempt names a page's further inputs that
+ * carry none. "" when every record has one. */
 function unusableIdDetail(records,isExempt){
   var bad=[];
   records.forEach(function(record,i){
     var c=unwrapEnvelope(record);
-    if(c&&(c.buyer_capsule||c.seller_capsule||(isExempt&&isExempt(c))))return;
+    if(c&&(carriesNoCapsuleId(c)||(isExempt&&!("capsule_id" in c)&&isExempt(c))))return;
     if(!c||!isH64(c.capsule_id))bad.push(i+1);
   });
   if(!bad.length)return "";
@@ -1585,7 +1593,7 @@ async function evaluateRitual(capsules,witness,integrity,grades){
     }
   }else if(gaps.length){
     var g0=gaps[0];
-    var beforeId=(capsules[g0.beforeIdx]||{}).capsule_id||"",afterId=(capsules[g0.afterIdx]||{}).capsule_id||"";
+    var beforeId=idOf(unwrapEnvelope(capsules[g0.beforeIdx])),afterId=idOf(unwrapEnvelope(capsules[g0.afterIdx]));
     stages.push({name:"Sequence",status:"fail",
       detail:"gap between record "+(g0.beforeIdx+1)+" and record "+(g0.afterIdx+1)+" — record "+(g0.afterIdx+1)+" names a parent that is not here"});
     if(!finding){
@@ -1858,17 +1866,21 @@ if(capsuleId){
     .then(function(s){
       return Promise.resolve(_activeIntegrityPromise).then(function(integrity){
         var b=$("anchorBanner");
+        /* Kept as answered; renderRitual decides which records it speaks for. */
+        var answer=s.error?{reachable:false}:s.anchored?
+          {held:1,configured:1,reachable:true,verified:s.receipt_verified!==false}:
+          {held:0,configured:1,reachable:true};
         if(integrity&&integrity.ok===false){
           b.innerHTML="<span class='anchor-fail'>✕ CAPSULE ID MISMATCH</span> — this body does not hash to its stated <code>capsule_id</code>"
             +"<div class='anchor-fail-detail'>stated&nbsp;&nbsp;<code>"+safe(integrity.stated)+"</code><br>recomputed <code>"+safe(integrity.recomputed||"(could not be computed)")+"</code></div>";
           b.className="anchor-banner anchor-fail";
-          _redrawWitness({reachable:true});
+          _redrawWitness(answer);
           return;
         }
         if(s.error){
           b.innerHTML="<span class='anchor-offline'>Anchor unreachable</span> — witness check skipped, not failed: "+safe(s.error);
           b.className="anchor-banner anchor-offline";
-          _redrawWitness({reachable:false});
+          _redrawWitness(answer);
           return;
         }
         var _ri=rungInfo(s.rung);
@@ -1879,7 +1891,7 @@ if(capsuleId){
           b.className="anchor-banner "+_ri.cls;
           /* upgrade reg panel with tamper-evident-log rows now that receipt is confirmed */
           if(_regLastData)renderRegPanel(_regLastData,true);
-          _redrawWitness({held:1,configured:1,reachable:true,verified:s.receipt_verified!==false});
+          _redrawWitness(answer);
           /* inclusion-only view: show witnessing facts when no capsule is loaded */
           if(!_capsuleLoaded){
             var _iSec=$("inclusionSection");
@@ -1896,7 +1908,7 @@ if(capsuleId){
         }else{
           b.innerHTML="<span class='"+_ri.innerCls+"'>"+_ri.label+"</span>";
           b.className="anchor-banner "+_ri.cls;
-          _redrawWitness({held:0,configured:1,reachable:true});
+          _redrawWitness(answer);
         }
       });
     })

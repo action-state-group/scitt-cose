@@ -6,7 +6,7 @@
 // argv: a JSON file listing the script files in page order. stdin:
 // {"bundle": <bundle> | "records": [...] | "fragment": <any>, "noEd25519": bool,
 //  "ids": [...], "capsuleId": "<the /v/ URL id>", "steps": [{"paste": "<json>"} |
-//  {"anchor": <anchor-status answer>}]}. Steps act after the page has loaded,
+//  {"anchor": <anchor-status answer>} | {"holdRender": true} | {"release": true}]}. Steps act after the page has loaded,
 //  as a reader does: paste and click Load, or let the anchor call answer.
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
@@ -78,8 +78,22 @@ async function settle() {
   }
 }
 await settle();
+let release = null;
 for (const step of op.steps || []) {
-  if ("paste" in step) {
+  if (step.holdRender) {
+    // the next render stops at its first await after hashing, until released
+    const real = globalThis.AacCrypto;
+    const gate = new Promise((resolve) => { release = resolve; });
+    // the library's exports are read-only: stand a copy in for one call
+    globalThis.AacCrypto = { ...real, computeCapsuleId: real.computeCapsuleId,
+      probeEd25519: async () => {
+        globalThis.AacCrypto = real;
+        await gate;
+        return real.probeEd25519();
+      } };
+  } else if (step.release) {
+    release();
+  } else if ("paste" in step) {
     document.getElementById("capsuleJson").value = step.paste;
     document.getElementById("bundleJson").value = step.paste;
     document.getElementById("loadBtn").listeners.click();
