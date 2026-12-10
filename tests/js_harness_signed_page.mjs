@@ -48,7 +48,8 @@ const load = (path) => vm.runInThisContext(readFileSync(path, "utf8"), { filenam
 let next = 0;
 // up to the AAC library: the fragment encoder is the page's own
 while (typeof globalThis.AacCrypto === "undefined") load(scripts[next++]);
-location.hash = op.records
+// op.embedded: the downloaded copy carries its bundle itself, with no fragment
+if (!op.embedded) location.hash = op.records
   ? "#" + Buffer.from(JSON.stringify(op.records)).toString("base64")
   : "#" + AacCrypto.encodeFragment(op.bundle);
 scripts.slice(next).forEach(load);

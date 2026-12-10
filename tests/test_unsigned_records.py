@@ -1,6 +1,7 @@
 """A record its producer did not sign is named, never counted as evidence
 (agent-action-capsule#882), on /bundle, its offline copy and /v/<id>."""
 
+import base64
 import copy
 import hashlib
 import json
@@ -250,3 +251,34 @@ def test_a_record_whose_key_this_page_lacks_is_not_checked(tmp_path):
         ["node", "-e", script, json.dumps(answers)], input=SIGNATURE_JS, capture_output=True, text=True, check=True
     ).stdout
     assert json.loads(out) == ["unchecked", "invalid", "unchecked"]
+
+
+def test_the_downloaded_copy_applies_the_rule_to_its_embedded_bundle(tmp_path):
+    unsigned = _unsigned()
+    fragment = base64.urlsafe_b64encode(
+        json.dumps(_bundle(SIGNED, unsigned), sort_keys=True, separators=(",", ":")).encode()
+    ).decode().rstrip("=")
+    html = render_bundle_page(offline=True).replace("@@BUNDLE_FRAGMENT@@", fragment, 1)
+    page = _open(tmp_path, tuple(re.findall(r"<script>(.*?)</script>", html, flags=re.S)), embedded=True)
+    assert f"is not counted: {unsigned['capsule_id'][:16]}." in _summary(page)
+    assert _notes(page) == ["✓ verifies", "– unsigned, not verified evidence"]
+
+
+def test_a_record_with_an_unusable_capsule_id_is_not_counted(tmp_path):
+    page = _open(tmp_path, HOSTED, bundle=_bundle({**SIGNED, "capsule_id": "not-an-id"}, {**_unsigned(), "capsule_id": "constructor"}))
+    assert "accepted" not in _summary(page) and "self-attested" not in _summary(page)
+    assert "✓ verifies" not in page["recordsTableContent"]
+
+
+def test_only_the_altered_copy_of_an_id_is_marked_altered(tmp_path):
+    altered = {**SIGNED, "action_id": "changed-after-signing"}
+    page = _open(tmp_path, HOSTED, bundle=_bundle(SIGNED, altered))
+    first, second = _notes(page)[0].split("; ")
+    assert first == "record 1: ✓ verifies" and "✓" not in second
+    assert _summary(page).startswith("1 record, ")
+
+
+def test_without_ed25519_the_witness_card_says_not_checked(tmp_path):
+    page = _open(tmp_path, HOSTED, bundle=FIXTURE, noEd25519=True, ids=[*IDS, "witnessMount"])
+    assert "Checkpoint signature not checked" in page["witnessMount"]
+    assert "FAILED" not in page["witnessMount"] and "does not verify" not in page["witnessMount"]

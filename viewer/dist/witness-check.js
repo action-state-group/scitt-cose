@@ -1745,7 +1745,7 @@
       const key = await crypto.subtle.importKey("raw", key32, { name: "Ed25519" }, false, ["verify"]);
       return await crypto.subtle.verify("Ed25519", key, signature, message);
     } catch (e) {
-      return false;
+      return e && e.name === "NotSupportedError" ? null : false;
     }
   }
   var sigStructure = (protectedBstr, payload) => canonicalCbor(["Signature1", protectedBstr, new Uint8Array, payload]);
@@ -1847,7 +1847,10 @@
         if (proof.size !== 5 || wire.size_a !== prevSize || wire.size_b !== size || !await mmr.verifyConsistency(oldRoot, prevSize, newRoot, size, wire))
           return fail("the checkpoint does not extend its previous one");
       }
-      if (!await ed25519Verify(kid, sigStructure(items[0], items[2]), items[3]))
+      const verified = await ed25519Verify(kid, sigStructure(items[0], items[2]), items[3]);
+      if (verified === null)
+        return { ...fail("not checked: this browser cannot verify Ed25519 signatures"), unchecked: true };
+      if (!verified)
         return fail("signature does not verify under the key the checkpoint names");
       return {
         ok: true,
@@ -2064,6 +2067,11 @@
     }
     const cp = await verifyCheckpoint(cose, mmr);
     if (!cp.ok) {
+      if (cp.unchecked) {
+        out.checkpoint = { status: "withheld", reason: cp.reason, unchecked: true };
+        out.status = "withheld";
+        return out;
+      }
       out.checkpoint = { status: "fail", reason: cp.reason };
       out.status = "fail";
       return out;

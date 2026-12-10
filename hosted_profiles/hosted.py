@@ -678,7 +678,7 @@ function summarizeBundle(records,grades,integrity){
   var counted=[],left={};
   records.forEach(function(record,i){
     var idr=integrity&&integrity[i];
-    var group=grades[i]!=="signed"?grades[i]:(idr&&idr.ok===false)?"mismatch":null;
+    var group=grades[i]!=="signed"?grades[i]:(idr&&idr.ok!==true)?"mismatch":null;
     if(!group){counted.push(record);return;}
     var id=unwrapEnvelope(record).capsule_id;
     (left[group]=left[group]||[]).push(isH64(id)?id.slice(0,16):"record "+(i+1));
@@ -690,8 +690,10 @@ function summarizeBundle(records,grades,integrity){
   });
   var summary=describeBundle(counted,lines.length>0);
   if(!lines.length)return summary;
+  var unverified=grades.indexOf("signed")<0;
   if(!summary)summary={code:"summary",label:"What these records say",
-    text:records.length===1?"This record has no verified producer signature, so it is not counted.":
+    text:!unverified?(records.length===1?"This record is not counted.":"No record here is counted."):
+      records.length===1?"This record has no verified producer signature, so it is not counted.":
       "No record here has a verified producer signature, so none is counted.",
     meta:"plain-language summary of the fields carried; it makes no claim the ritual did not check"};
   summary.text=summary.text+" "+lines.join(" ");
@@ -1420,7 +1422,7 @@ function checkWitness(w,total){
    * bundle, and partial coverage can never render as a pass. */
   if(!w)return{status:"skip",detail:"no witness data provided"};
   if(w.verified===false)return{status:"fail",detail:"inclusion proof did not verify"};
-  if(w.reachable===false)return{status:"skip",detail:"independent-witness check skipped (unreachable) — everything else verified; reconnect any time to complete it"};
+  if(w.reachable===false)return{status:"skip",detail:"independent-witness check skipped (unreachable); reconnect any time to complete it"};
   var held=w.held||0;
   var checked=w.configured||0;
   var n=(typeof total==="number"&&total>0)?total:(checked||1);
@@ -1559,7 +1561,7 @@ async function evaluateRitual(capsules,witness,integrity,grades){
       detail:"not checked — no record here declares a parent, so the order shown is presentation order, not an attested sequence"});
     if(!finding){
       finding={code:"no_chain_declared",label:"What this does not show",
-        text:"These "+_capsForSeq.length+" records carry no chain links. Nothing here attests that they happened in this order, or that none is missing between them — they are individually verifiable records displayed in the order the bundle listed them.",
+        text:"These "+_capsForSeq.length+" records carry no chain links. Nothing here attests that they happened in this order, or that none is missing between them — they are records displayed in the order the bundle listed them.",
         meta:"skipped stage: no_chain_declared · 0 of "+_expectedLinks+" expected links declared"};
     }
   }else if(gaps.length){
@@ -1625,9 +1627,9 @@ async function renderRitual(bundle,witness){
       var gp=gapAt[i];
       rh+="<tr class='rec-row rec-gap'><td>—</td><td>gap — record "+(gp.beforeIdx+1)+" → record "+(i+1)+", missing parent <code>"+safe(gp.missingParent.slice(0,8))+"…</code></td><td>⌗ chain_gap</td></tr>";
     }
-    var n=notes[i],s=_capSummary(cap);
-    var noteText=n.note==="digest_mismatch"?"✕ digest_mismatch"
-      :rowNote(grades[i],n.note==="cites an altered record");
+    var n=notes[i],s=_capSummary(cap),idr=integrity&&integrity[i];
+    var noteText=(idr&&idr.ok!==true)||_capMismatched(cap)?"✕ digest_mismatch"
+      :rowNote(grades[i],n.citesAltered);
     rh+="<tr class='rec-row"+(n.isAltered?" rec-altered":(n.citesAltered?" rec-flagged":""))+"'>"
       +"<td>"+(i+1)+"</td><td><code>"+safe(s.capsule_id.slice(0,12))+"…</code> "+safe(s.action_type)+"</td>"
       +"<td>"+noteText+"</td></tr>";
@@ -2665,7 +2667,10 @@ async function checkCompleteness(bundle){
       return{status:"pass",detail:"interval endpoints verified — graph closure and per-record membership are independently verified; "+
         "the checkpoint signature verifies under the key the checkpoint names, and who holds that key is checked under Signed checkpoint · Witness"};
     if(!all.some(function(c){return c.status==="fail";}))
-      return{status:"skip",detail:"completeness evidence withheld — interval coverage and per-record membership are not cryptographically proven here"};
+      return{status:"skip",detail:"completeness evidence withheld — "+
+        [["graph closure",graph],["interval coverage",interval],["per-record membership",members]]
+          .filter(function(c){return c[1].status!=="pass";}).map(function(c){return c[0];}).join(", ")+
+        ": not cryptographically proven here"};
     return{status:"fail",detail:"evidence-bundle completeness verification failed: "+[].concat(graph.findings||[],interval.findings||[],members.findings||[]).join(", ")};
   }
   var cc=bundle.completeness_certificate;
@@ -2939,6 +2944,8 @@ function describeWitness(r,listName){
   if(r.status==="fail"){
     v={status:"fail",label:"Witness check FAILED",text:"Something the bundle carries does not verify: "+
       (rows.filter(function(x){return x.status==="fail";}).map(function(x){return x.name+" ("+x.detail+")";}).join("; "))+"."};
+  }else if(cp.unchecked){
+    v={status:"skip",label:"Checkpoint signature not checked",text:"This browser cannot verify Ed25519 signatures, so the signed checkpoint and its receipts were not checked."};
   }else if(cp.status!=="pass"){
     v={status:"skip",label:"No signed checkpoint",text:"The bundle carries no signed checkpoint, so there is nothing here for a witness to hold."};
   }else if(r.rung==="witnessed_in_part"){
@@ -2989,14 +2996,14 @@ function renderRecordsTable(records,integrity,bundle,grades){
   var notes=annotateRecords(records,integrity);
   // Render the records as a PROVENANCE TREE from the bundle root, following each
   // record's references[] (acted_on) and chain parent, rather than a flat list.
-  var byId={},noteFor={};
+  var byId=Object.create(null),noteFor=Object.create(null);
   var rowNotes=records.map(function(cap,i){
-    var n=notes[i],g=grades[i];
-    if(n.note==="digest_mismatch")return "✕ digest_mismatch";
-    return rowNote(g,n.note==="cites an altered record");
+    var idr=integrity&&integrity[i];
+    if((idr&&idr.ok!==true)||_capMismatched(cap))return "✕ digest_mismatch";
+    return rowNote(grades[i],notes[i].citesAltered);
   });
   /* Two records may state one id: each keeps its own note. */
-  var copies={};
+  var copies=Object.create(null);
   records.forEach(function(cap,i){
     byId[cap.capsule_id]=cap;
     (copies[cap.capsule_id]=copies[cap.capsule_id]||[]).push(i);
