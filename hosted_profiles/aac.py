@@ -499,7 +499,7 @@ def _check_witness(witness: dict | None) -> RitualStage:
     if witness.get("reachable") is False:
         return RitualStage(
             "Witness", "skip",
-            "independent-witness check skipped (unreachable) — everything else verified; "
+            "independent-witness check skipped (unreachable); "
             "reconnect any time to complete it",
         )
     held = witness.get("held", 0)

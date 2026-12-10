@@ -71,12 +71,13 @@ function b64Decode(s, urlSafe) {
 async function sha256(bytes) {
   return new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
 }
+/** null where this runtime has no Ed25519: not checked, never a failed signature. */
 async function ed25519Verify(key32, message, signature) {
   try {
     const key = await crypto.subtle.importKey("raw", key32, { name: "Ed25519" }, false, ["verify"]);
     return await crypto.subtle.verify("Ed25519", key, signature, message);
   } catch (e) {
-    return false;
+    return e && e.name === "NotSupportedError" ? null : false;
   }
 }
 const sigStructure = (protectedBstr, payload) => canonicalCbor(["Signature1", protectedBstr, new Uint8Array(), payload]);
@@ -116,6 +117,8 @@ function decodePeaks(value) {
  * or { ok: false, reason }. The key is the one the checkpoint names (kid):
  * this shows who signed it, not that the signer is trusted. */
 export async function verifyCheckpoint(cose, mmr) {
+  // No SubtleCrypto at all (an insecure context): nothing here can be computed.
+  if (!globalThis.crypto?.subtle) return { ok: false, unchecked: true, reason: "not checked: this browser has no WebCrypto here" };
   const fail = (reason) => ({ ok: false, reason });
   try {
     if (!(cose instanceof Uint8Array) || cose.length < 2 || cose[0] !== 0xd2 || cose[1] !== 0x84) return fail("not a tagged COSE_Sign1");
@@ -160,7 +163,9 @@ export async function verifyCheckpoint(cose, mmr) {
       const newRoot = bytesToHex(await mmr.rootFromPeaks(peaks));
       if (proof.size !== 5 || wire.size_a !== prevSize || wire.size_b !== size || !(await mmr.verifyConsistency(oldRoot, prevSize, newRoot, size, wire))) return fail("the checkpoint does not extend its previous one");
     }
-    if (!(await ed25519Verify(kid, sigStructure(items[0], items[2]), items[3]))) return fail("signature does not verify under the key the checkpoint names");
+    const verified = await ed25519Verify(kid, sigStructure(items[0], items[2]), items[3]);
+    if (verified === null) return { ...fail("not checked: this browser cannot verify Ed25519 signatures"), unchecked: true };
+    if (!verified) return fail("signature does not verify under the key the checkpoint names");
     return {
       ok: true, logId, size, peaks, prevSize, prevPeaks, issuedAt,
       kid: bytesToHex(kid),
@@ -369,6 +374,11 @@ export async function checkWitnessEvidence(bundle, mmr, list) {
   }
   const cp = await verifyCheckpoint(cose, mmr);
   if (!cp.ok) {
+    if (cp.unchecked) {
+      out.checkpoint = { status: "withheld", reason: cp.reason, unchecked: true };
+      out.status = "withheld";
+      return out;
+    }
     out.checkpoint = { status: "fail", reason: cp.reason };
     out.status = "fail";
     return out;

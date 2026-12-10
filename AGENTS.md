@@ -87,7 +87,7 @@ crates share `rust/Cargo.lock`. Today it holds one crate, `rust/scitt-cose/`
 ### Viewer (`viewer/`)
 
 The browser bundles in `viewer/dist/` are committed and served by a hosted
-verifier (`hosted_profiles/`). After changing `viewer/src/` or `viewer/vendor/`, rebuild them and
+verifier (`hosted_profiles/`). After changing `viewer/src/` or the dependencies in `viewer/package.json`, rebuild them and
 check they carry no Node built-ins:
 
 ```bash

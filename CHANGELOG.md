@@ -6,6 +6,17 @@ All notable changes to this project will be documented in this file.
 
 ### Changed
 
+- **The verification pages count only records their producer signed**
+  (action-state-group/agent-action-capsule#882). On `/bundle`, its offline copy
+  and `/v/<id>`, a record with no producer signature, one that does not verify,
+  or one the browser cannot check is named, marked "not verified evidence" and
+  left out of the plain-language summary; a "Producer signatures" row says
+  which. *Behaviour change:* the browser verifier moves to
+  `@action-state-group/agent-action-capsule` 0.18.0 and `cll` 0.4.0, which
+  verify a checkpoint signature, so "Range membership" can now read verified on
+  `/bundle`, and only when graph closure, interval coverage and per-record
+  membership all pass.
+
 - **The Go statement verifier checks a statement's encoding** (#147).
   *Behaviour change:* even when the signature is valid, it now refuses a Signed
   Statement that carries a tag other than the outer 18, a non-shortest integer,
