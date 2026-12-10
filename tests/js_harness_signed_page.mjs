@@ -23,6 +23,9 @@ if (op.noEd25519) {
   Object.defineProperty(globalThis, "crypto", { value: { subtle }, configurable: true });
 }
 
+// A page served without a secure context has no SubtleCrypto at all.
+if (op.noSubtle) Object.defineProperty(globalThis, "crypto", { value: {}, configurable: true });
+
 const elements = {};
 const element = () => ({
   innerHTML: "", textContent: "", value: "", style: {}, disabled: false,

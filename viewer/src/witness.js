@@ -117,6 +117,8 @@ function decodePeaks(value) {
  * or { ok: false, reason }. The key is the one the checkpoint names (kid):
  * this shows who signed it, not that the signer is trusted. */
 export async function verifyCheckpoint(cose, mmr) {
+  // No SubtleCrypto at all (an insecure context): nothing here can be computed.
+  if (!globalThis.crypto?.subtle) return { ok: false, unchecked: true, reason: "not checked: this browser has no WebCrypto here" };
   const fail = (reason) => ({ ok: false, reason });
   try {
     if (!(cose instanceof Uint8Array) || cose.length < 2 || cose[0] !== 0xd2 || cose[1] !== 0x84) return fail("not a tagged COSE_Sign1");

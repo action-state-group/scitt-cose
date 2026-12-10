@@ -1785,6 +1785,8 @@
     return peaks;
   }
   async function verifyCheckpoint(cose, mmr) {
+    if (!globalThis.crypto?.subtle)
+      return { ok: false, unchecked: true, reason: "not checked: this browser has no WebCrypto here" };
     const fail = (reason) => ({ ok: false, reason });
     try {
       if (!(cose instanceof Uint8Array) || cose.length < 2 || cose[0] !== 210 || cose[1] !== 132)

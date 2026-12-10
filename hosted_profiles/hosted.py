@@ -1628,9 +1628,9 @@ async function renderRitual(bundle,witness){
       rh+="<tr class='rec-row rec-gap'><td>—</td><td>gap — record "+(gp.beforeIdx+1)+" → record "+(i+1)+", missing parent <code>"+safe(gp.missingParent.slice(0,8))+"…</code></td><td>⌗ chain_gap</td></tr>";
     }
     var n=notes[i],s=_capSummary(cap),idr=integrity&&integrity[i];
-    var noteText=(idr&&idr.ok!==true)||_capMismatched(cap)?"✕ digest_mismatch"
-      :rowNote(grades[i],n.citesAltered);
-    rh+="<tr class='rec-row"+(n.isAltered?" rec-altered":(n.citesAltered?" rec-flagged":""))+"'>"
+    var altered=(idr&&idr.ok!==true)||_capMismatched(cap);
+    var noteText=altered?"✕ digest_mismatch":rowNote(grades[i],n.citesAltered);
+    rh+="<tr class='rec-row"+(altered?" rec-altered":(n.citesAltered?" rec-flagged":""))+"'>"
       +"<td>"+(i+1)+"</td><td><code>"+safe(s.capsule_id.slice(0,12))+"…</code> "+safe(s.action_type)+"</td>"
       +"<td>"+noteText+"</td></tr>";
   });
@@ -3043,7 +3043,7 @@ function renderRecordsTable(records,integrity,bundle,grades){
   var all=records.map(function(_,i){return i;});
   var root=bundle&&bundle.root;
   if(root&&byId[root]){
-    var seen={};
+    var seen=Object.create(null);
     var html="<ul class='records-tree'>"+node(root,seen)+"</ul>";
     var outside=all.filter(function(i){return !seen[records[i].capsule_id];});
     if(outside.length)html+="<p class='rt-cycle'>Not reached from the root:</p>"+flat(outside);

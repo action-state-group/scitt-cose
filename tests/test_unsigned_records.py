@@ -268,6 +268,7 @@ def test_a_record_with_an_unusable_capsule_id_is_not_counted(tmp_path):
     page = _open(tmp_path, HOSTED, bundle=_bundle({**SIGNED, "capsule_id": "not-an-id"}, {**_unsigned(), "capsule_id": "constructor"}))
     assert "accepted" not in _summary(page) and "self-attested" not in _summary(page)
     assert "✓ verifies" not in page["recordsTableContent"]
+    assert "constructor" in page["recordsTableContent"]
 
 
 def test_only_the_altered_copy_of_an_id_is_marked_altered(tmp_path):
@@ -278,7 +279,8 @@ def test_only_the_altered_copy_of_an_id_is_marked_altered(tmp_path):
     assert _summary(page).startswith("1 record, ")
 
 
-def test_without_ed25519_the_witness_card_says_not_checked(tmp_path):
-    page = _open(tmp_path, HOSTED, bundle=FIXTURE, noEd25519=True, ids=[*IDS, "witnessMount"])
+@pytest.mark.parametrize("runtime", ["noEd25519", "noSubtle"])
+def test_a_browser_that_cannot_verify_says_not_checked_on_the_witness_card(tmp_path, runtime):
+    page = _open(tmp_path, HOSTED, bundle=FIXTURE, ids=[*IDS, "witnessMount"], **{runtime: True})
     assert "Checkpoint signature not checked" in page["witnessMount"]
     assert "FAILED" not in page["witnessMount"] and "does not verify" not in page["witnessMount"]
