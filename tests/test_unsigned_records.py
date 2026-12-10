@@ -272,7 +272,7 @@ def test_a_record_with_an_unusable_capsule_id_is_not_counted(tmp_path):
     # with the root intact, a record outside its tree is still listed
     page = _open(tmp_path, HOSTED, bundle=_bundle(SIGNED, renamed))
     outside = page["recordsTableContent"].split("Not reached from the root")[1]
-    assert "constructor" in outside and "✕ digest_mismatch" in outside
+    assert "constructor" in outside and "✕ no usable capsule_id" in outside
 
 
 def test_only_the_altered_copy_of_an_id_is_marked_altered(tmp_path):

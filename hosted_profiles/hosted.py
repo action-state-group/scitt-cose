@@ -664,12 +664,37 @@ var SIGNATURE_ROW={
 function rowNote(grade,citesAltered){
   return (grade==="signed"?"✓ verifies":SIGNATURE_ROW[grade])+(citesAltered?" · cites an altered record":"");
 }
+/* A capsule_id is page input: only a string is safe to slice or use as a key. */
+function idOf(c){return typeof c.capsule_id==="string"?c.capsule_id:"";}
+/* A bilateral binding or MachineMandate carries no capsule_id by design. An
+ * input that has the field at all is a record. */
+function carriesNoCapsuleId(c){
+  if(!c||typeof c!=="object"||"capsule_id" in c)return false;
+  /* each side the graph draws as a capsule: parseAac asks the same of its id */
+  var held=function(x){return!!x&&isH64(x.capsule_id);};
+  return(held(c.buyer_capsule)&&held(c.seller_capsule))||isMachineMandate(c);
+}
+function lacksUsableId(c){return!!c&&!carriesNoCapsuleId(c)&&!isH64(c.capsule_id);}
+var NO_ID_NOTE="✕ no usable capsule_id, not verified evidence";
+/* A record with no 64-hex capsule_id has no fingerprint to match, so Integrity
+ * fails and names it by position. "" when every record has one. */
+function unusableIdDetail(records){
+  var bad=[];
+  records.forEach(function(record,i){
+    var c=unwrapEnvelope(record);
+    if(!c||lacksUsableId(c))bad.push(i+1);
+  });
+  if(!bad.length)return "";
+  return "record"+(bad.length===1?" ":"s ")+bad.join(", ")+": capsule_id is missing or not 64 hex characters, so "+
+    (bad.length===1?"its fingerprint":"their fingerprints")+" cannot be checked";
+}
 /* [one record, several records] */
 var NOT_COUNTED={
   unsigned:["carries no producer signature","carry no producer signature"],
   invalid:["has a producer signature that does not verify","have a producer signature that does not verify"],
   unchecked:["has a producer signature this page could not check","have a producer signature this page could not check"],
-  mismatch:["does not match its capsule_id","do not match their capsule_id"]
+  mismatch:["does not match its capsule_id","do not match their capsule_id"],
+  no_id:["has no usable capsule_id","have no usable capsule_id"]
 };
 
 /* The plain-language summary of the signed records only, then one sentence per
@@ -678,7 +703,8 @@ function summarizeBundle(records,grades,integrity){
   var counted=[],left={};
   records.forEach(function(record,i){
     var idr=integrity&&integrity[i];
-    var group=grades[i]!=="signed"?grades[i]:(idr&&idr.ok!==true)?"mismatch":null;
+    var group=grades[i]!=="signed"?grades[i]:(idr&&idr.ok!==true)?
+      (lacksUsableId(unwrapEnvelope(record))?"no_id":"mismatch"):null;
     if(!group){counted.push(record);return;}
     var id=unwrapEnvelope(record).capsule_id;
     (left[group]=left[group]||[]).push(isH64(id)?id.slice(0,16):"record "+(i+1));
@@ -723,6 +749,33 @@ function signatureStage(grades){
 """
 
 #: JS for the capsule verification page (served at /static/capsule.js).
+MANDATE_JS = r"""/* _mmIsPinnedAepOrEar: fixture-scoped detection for AEP/EAR types.
+ * Generic eat_profile/action_hash shapes are NOT claimed (neutrality boundary:
+ * those patterns would attribute third-party payloads to MachineMandate without
+ * the profile owner's consent). Only these three exact pinned files are recognised.
+ * Identified by unique field combinations that cannot match any other fixture.
+ * Source: tyche-institute/machine-mandate@524e6a3 */
+function _mmIsPinnedAepOrEar(d){
+  /* demo.aep.json — nonce + action_id combination is unique to this file */
+  if(d.nonce==="a9f3c21e88b04d17"&&d.action_id==="review-clause-4.3-gdpr-art22")return true;
+  /* ear-A_good_fresh.json — eat_nonce unique to this file */
+  if(d.eat_nonce==="jcw5yPcdEW_JM_QrRekL18i5FFjBFr2o-_txjW_AGO0=")return true;
+  /* ear-B_outcome_swapped.json — eat_nonce unique to this file */
+  if(d.eat_nonce==="aiWKHMeQ4uPUMkXwzlQjR5k6syZwgsWpwZEBQcPTsgo=")return true;
+  return false;
+}
+function isMachineMandate(d){
+  var vct="https://vocab.tyche.institute/vct/machine-mandate";
+  if(!d)return false;
+  /* owner-controlled VCT URI (run credential or mint record) */
+  if(d.vct===vct)return true;
+  /* mint record has credential_claims.vct */
+  if(d.credential_claims&&d.credential_claims.vct===vct)return true;
+  /* fixture-scoped AEP/EAR (exact pinned files only) */
+  return _mmIsPinnedAepOrEar(d);
+}
+"""
+
 CAPSULE_JS = r"""
 /* Agent Action Capsule — P1 verification surface client.
  * Profile plug-point: add entries to PROFILE_RENDERERS for new profiles.
@@ -778,29 +831,9 @@ async function verifyCapsuleId(cap){
 """ + _MM_RENDER_JS + """
 var PROFILE_RENDERERS={"aac":renderAac,"machine-mandate":renderMachineMandate};
 
-/* _mmIsPinnedAepOrEar: fixture-scoped detection for AEP/EAR types.
- * Generic eat_profile/action_hash shapes are NOT claimed (neutrality boundary:
- * those patterns would attribute third-party payloads to MachineMandate without
- * the profile owner's consent). Only these three exact pinned files are recognised.
- * Identified by unique field combinations that cannot match any other fixture.
- * Source: tyche-institute/machine-mandate@524e6a3 */
-function _mmIsPinnedAepOrEar(d){
-  /* demo.aep.json — nonce + action_id combination is unique to this file */
-  if(d.nonce==="a9f3c21e88b04d17"&&d.action_id==="review-clause-4.3-gdpr-art22")return true;
-  /* ear-A_good_fresh.json — eat_nonce unique to this file */
-  if(d.eat_nonce==="jcw5yPcdEW_JM_QrRekL18i5FFjBFr2o-_txjW_AGO0=")return true;
-  /* ear-B_outcome_swapped.json — eat_nonce unique to this file */
-  if(d.eat_nonce==="aiWKHMeQ4uPUMkXwzlQjR5k6syZwgsWpwZEBQcPTsgo=")return true;
-  return false;
-}
-function detectProfile(d){
+""" + MANDATE_JS + """function detectProfile(d){
   if(d&&(d.capsule_id||d.buyer_capsule||(d.capsule&&typeof d.capsule==="object"&&d.capsule.capsule_id)))return"aac";
-  /* MachineMandate: owner-controlled VCT URI (run credential or mint record) */
-  if(d&&d.vct==="https://vocab.tyche.institute/vct/machine-mandate")return"machine-mandate";
-  /* MachineMandate: mint record has credential_claims.vct */
-  if(d&&d.credential_claims&&d.credential_claims.vct==="https://vocab.tyche.institute/vct/machine-mandate")return"machine-mandate";
-  /* MachineMandate: fixture-scoped AEP/EAR (exact pinned files only) */
-  if(d&&_mmIsPinnedAepOrEar(d))return"machine-mandate";
+  if(isMachineMandate(d))return"machine-mandate";
   return"unknown";
 }
 
@@ -1147,7 +1180,7 @@ function annotateRecords(capsules,integrity){
   var caps=capsules.map(unwrapEnvelope);
   var alteredIds={};
   capsules.forEach(function(c,i){
-    var cid=caps[i].capsule_id||"";
+    var cid=idOf(caps[i]);
     if(!isH64(cid))return;
     var idr=integrity&&integrity[i];
     if((idr&&idr.ok===false)||_capMismatched(c))alteredIds[cid]=true;
@@ -1155,7 +1188,7 @@ function annotateRecords(capsules,integrity){
   var byId={};
   caps.forEach(function(c){if(isH64(c.capsule_id))byId[c.capsule_id]=c;});
   return caps.map(function(cap){
-    var cid=cap.capsule_id||"";
+    var cid=idOf(cap);
     if(alteredIds[cid])return{note:"digest_mismatch",isAltered:true,citesAltered:false};
     var cites=false,seen={},cur=cap;
     while(true){
@@ -1518,6 +1551,7 @@ async function evaluateRitual(capsules,witness,integrity,grades){
     var bad=g.privlog.filter(function(e){return e.matchOk===false;});
     if(bad.length){alteredIds[cu.capsule_id]=true;if(!firstMismatch){firstMismatch=bad[0];firstMismatchIsBody=false;}}
   });
+  var unusable=unusableIdDetail(capsules);
   if(Object.keys(alteredIds).length){
     if(firstMismatchIsBody){
       stages.push({name:"Integrity",status:"fail",
@@ -1533,8 +1567,10 @@ async function evaluateRitual(capsules,witness,integrity,grades){
         meta:"failed stage: digest_mismatch · field group: "+firstMismatch.ctx+" · digest "+firstMismatch.digest.slice(0,8)+"…"};
     }
   }else{
-    stages.push({name:"Integrity",status:"pass",detail:"every record matches its fingerprint"});
+    stages.push(unusable?{name:"Integrity",status:"fail",detail:unusable}:
+      {name:"Integrity",status:"pass",detail:"every record matches its fingerprint"});
   }
+  if(unusable&&Object.keys(alteredIds).length)stages[0].detail+=" · "+unusable;
 
   grades=grades||await gradeProducerSignatures(capsules);
   stages.push(signatureStage(grades));
@@ -1566,7 +1602,7 @@ async function evaluateRitual(capsules,witness,integrity,grades){
     }
   }else if(gaps.length){
     var g0=gaps[0];
-    var beforeId=(capsules[g0.beforeIdx]||{}).capsule_id||"",afterId=(capsules[g0.afterIdx]||{}).capsule_id||"";
+    var beforeId=idOf(unwrapEnvelope(capsules[g0.beforeIdx])),afterId=idOf(unwrapEnvelope(capsules[g0.afterIdx]));
     stages.push({name:"Sequence",status:"fail",
       detail:"gap between record "+(g0.beforeIdx+1)+" and record "+(g0.afterIdx+1)+" — record "+(g0.afterIdx+1)+" names a parent that is not here"});
     if(!finding){
@@ -1589,14 +1625,25 @@ async function evaluateRitual(capsules,witness,integrity,grades){
   return{stages:stages,finding:finding,summary:summarizeBundle(capsules,grades,integrity)};
 }
 
+/* _renderSeq: only the newest render writes the panel. _anchorWitness: what
+ * the anchor-status call for the URL's capsule_id last said. */
+var _renderSeq=0,_anchorWitness=null;
 async function renderRitual(bundle,witness){
   var mount=$("ritualMount");if(!mount||!bundle||!bundle.length)return;
+  var seq=++_renderSeq;
   var integrity=null;
   if(typeof crypto!=="undefined"&&crypto.subtle){
     integrity=await Promise.all(bundle.map(verifyCapsuleId));
   }
   var grades=await gradeProducerSignatures(bundle);
+  if(_anchorWitness){
+    /* It is evidence only about the URL's record, shown with its own body. */
+    var matches=bundle.some(function(r,i){
+      return idOf(unwrapEnvelope(r))===capsuleId&&!!integrity&&integrity[i].ok===true;});
+    witness=(matches||_anchorWitness.reachable===false)?_anchorWitness:{reachable:true};
+  }
   var summary=await evaluateRitual(bundle,witness,integrity,grades);
+  if(seq!==_renderSeq)return;
   var marks={pass:"✓",fail:"✕",skip:"–"};
   var h="<div class='ritual-stages'>";
   summary.stages.forEach(function(s){
@@ -1629,7 +1676,8 @@ async function renderRitual(bundle,witness){
     }
     var n=notes[i],s=_capSummary(cap),idr=integrity&&integrity[i];
     var altered=(idr&&idr.ok!==true)||_capMismatched(cap);
-    var noteText=altered?"✕ digest_mismatch, not verified evidence":rowNote(grades[i],n.citesAltered);
+    var noteText=lacksUsableId(unwrapEnvelope(cap))?NO_ID_NOTE:
+      altered?"✕ digest_mismatch, not verified evidence":rowNote(grades[i],n.citesAltered);
     rh+="<tr class='rec-row"+(altered?" rec-altered":(n.citesAltered?" rec-flagged":""))+"'>"
       +"<td>"+(i+1)+"</td><td><code>"+safe(s.capsule_id.slice(0,12))+"…</code> "+safe(s.action_type)+"</td>"
       +"<td>"+noteText+"</td></tr>";
@@ -1678,12 +1726,21 @@ if(hash){
  * The fetch and its handling are wired up at the bottom of this file, after
  * the bundle-array fragment (if any) is parsed too -- see the capsule-body
  * integrity gate there for why. */
-function _ritualBundle(){return(_bundle&&_bundle.length)?_bundle:(_fragData?[_fragData]:null);}
+function _isRecord(x){return!!x&&typeof x==="object"&&!Array.isArray(x);}
+function _ritualBundle(){return(_bundle&&_bundle.length)?_bundle:(_isRecord(_fragData)?[_fragData]:null);}
+function _redrawWitness(w){_anchorWitness=w;var rb=_ritualBundle();if(rb)renderRitual(rb,null);}
 
 /* paste form */
 $("loadBtn").addEventListener("click",function(){
   var txt=$("capsuleJson").value.trim();
-  try{loadCapsule(JSON.parse(txt));}
+  try{
+    var data=JSON.parse(txt);
+    /* The pasted input replaces whatever the fragment left on the page. */
+    _fragData=data;_bundle=null;_bundleWitness=null;_renderSeq++;
+    $("ritualSection").style.display="none";$("chainNav").style.display="none";
+    loadCapsule(data);
+    var rb=_ritualBundle();if(rb)renderRitual(rb,null);
+  }
   catch(ex){$("parseErr").textContent="JSON error: "+ex.message;}
 });
 $("linkBtn").addEventListener("click",function(){
@@ -1705,7 +1762,7 @@ function _capSummary(cap){
   cap=unwrapEnvelope(cap);
   var d=cap.disposition||{};
   return{
-    capsule_id:cap.capsule_id||"",
+    capsule_id:idOf(cap),
     action_type:cap.action_type||"",
     verdict:d.verdict_class||d.decision||"",
     human:d.human_disposed?"human":"policy",
@@ -1761,7 +1818,7 @@ $("chainNextBtn")&&$("chainNextBtn").addEventListener("click",function(){navigat
 function _patchGraphPriorLinks(){
   if(!_bundle)return;
   var byId={};
-  _bundle.forEach(function(cap,i){var u=unwrapEnvelope(cap);if(u.capsule_id)byId[u.capsule_id]=i;});
+  _bundle.forEach(function(cap,i){var u=unwrapEnvelope(cap);if(idOf(u))byId[idOf(u)]=i;});
   document.querySelectorAll(".gn-capsule").forEach(function(node){
     var codeEl=node.querySelector(".gn-digest");
     if(!codeEl)return;
@@ -1819,17 +1876,21 @@ if(capsuleId){
     .then(function(s){
       return Promise.resolve(_activeIntegrityPromise).then(function(integrity){
         var b=$("anchorBanner");
+        /* Kept as answered; renderRitual decides which records it speaks for. */
+        var answer=s.error?{reachable:false}:s.anchored?
+          {held:1,configured:1,reachable:true,verified:s.receipt_verified!==false}:
+          {held:0,configured:1,reachable:true};
         if(integrity&&integrity.ok===false){
           b.innerHTML="<span class='anchor-fail'>✕ CAPSULE ID MISMATCH</span> — this body does not hash to its stated <code>capsule_id</code>"
             +"<div class='anchor-fail-detail'>stated&nbsp;&nbsp;<code>"+safe(integrity.stated)+"</code><br>recomputed <code>"+safe(integrity.recomputed||"(could not be computed)")+"</code></div>";
           b.className="anchor-banner anchor-fail";
-          var rbf=_ritualBundle();if(rbf)renderRitual(rbf,{reachable:true});
+          _redrawWitness(answer);
           return;
         }
         if(s.error){
           b.innerHTML="<span class='anchor-offline'>Anchor unreachable</span> — witness check skipped, not failed: "+safe(s.error);
           b.className="anchor-banner anchor-offline";
-          var rb=_ritualBundle();if(rb)renderRitual(rb,{reachable:false});
+          _redrawWitness(answer);
           return;
         }
         var _ri=rungInfo(s.rung);
@@ -1840,8 +1901,7 @@ if(capsuleId){
           b.className="anchor-banner "+_ri.cls;
           /* upgrade reg panel with tamper-evident-log rows now that receipt is confirmed */
           if(_regLastData)renderRegPanel(_regLastData,true);
-          var rb2=_ritualBundle();
-          if(rb2)renderRitual(rb2,{held:1,configured:1,reachable:true,verified:s.receipt_verified!==false});
+          _redrawWitness(answer);
           /* inclusion-only view: show witnessing facts when no capsule is loaded */
           if(!_capsuleLoaded){
             var _iSec=$("inclusionSection");
@@ -1858,7 +1918,7 @@ if(capsuleId){
         }else{
           b.innerHTML="<span class='"+_ri.innerCls+"'>"+_ri.label+"</span>";
           b.className="anchor-banner "+_ri.cls;
-          var rb3=_ritualBundle();if(rb3)renderRitual(rb3,{held:0,configured:1,reachable:true});
+          _redrawWitness(answer);
         }
       });
     })
@@ -1866,7 +1926,7 @@ if(capsuleId){
       var b=$("anchorBanner");
       b.innerHTML="<span class='anchor-offline'>Anchor unreachable</span> — witness check skipped, not failed: "+safe(ex.message);
       b.className="anchor-banner anchor-offline";
-      var rb=_ritualBundle();if(rb)renderRitual(rb,{reachable:false});
+      _redrawWitness({reachable:false});
     });
 }
 })();
@@ -2541,7 +2601,7 @@ function annotateRecords(capsules,integrity){
   var caps=capsules.map(unwrapEnvelope);
   var alteredIds={};
   capsules.forEach(function(c,i){
-    var cid=caps[i].capsule_id||"";
+    var cid=idOf(caps[i]);
     if(!isH64(cid))return;
     var idr=integrity&&integrity[i];
     if((idr&&idr.ok===false)||_capMismatched(c))alteredIds[cid]=true;
@@ -2549,7 +2609,7 @@ function annotateRecords(capsules,integrity){
   var byId={};
   caps.forEach(function(c){if(isH64(c.capsule_id))byId[c.capsule_id]=c;});
   return caps.map(function(cap){
-    var cid=cap.capsule_id||"";
+    var cid=idOf(cap);
     if(alteredIds[cid])return{note:"digest_mismatch",isAltered:true,citesAltered:false};
     var cites=false,seen={},cur=cap;
     while(true){
@@ -2855,6 +2915,7 @@ async function evaluateBundleRitual(records,completeness,crossCheck,integrity,di
     var bad=g.privlog.filter(function(e){return e.matchOk===false;});
     if(bad.length){alteredIds[c.capsule_id]=true;if(!firstMismatch){firstMismatch=bad[0];firstMismatchIsBody=false;}}
   }
+  var unusable=unusableIdDetail(records);
   if(Object.keys(alteredIds).length){
     if(firstMismatchIsBody){
       stages.push({name:"Integrity",status:"fail",
@@ -2870,8 +2931,10 @@ async function evaluateBundleRitual(records,completeness,crossCheck,integrity,di
         meta:"failed stage: digest_mismatch · field group: "+firstMismatch.ctx+" · digest "+firstMismatch.digest.slice(0,8)+"…"};
     }
   }else{
-    stages.push({name:"Integrity",status:"pass",detail:"every record matches its fingerprint"});
+    stages.push(unusable?{name:"Integrity",status:"fail",detail:unusable}:
+      {name:"Integrity",status:"pass",detail:"every record matches its fingerprint"});
   }
+  if(unusable&&Object.keys(alteredIds).length)stages[0].detail+=" · "+unusable;
 
   grades=grades||await gradeProducerSignatures(records);
   stages.push(signatureStage(grades));
@@ -2922,9 +2985,9 @@ async function buildBundlePrivlog(records,disclosures){
   var rows=[];
   disclosures=disclosures||{};
   for(var i=0;i<records.length;i++){
-    var g=await verifyCapsuleDigests(records[i],disclosures[records[i].capsule_id]);
+    var g=await verifyCapsuleDigests(records[i],disclosures[idOf(records[i])]);
     g.privlog.forEach(function(e){
-      rows.push({record_index:i,capsule_id:records[i].capsule_id||"",entry:e});
+      rows.push({record_index:i,capsule_id:idOf(records[i]),entry:e});
     });
   }
   return rows;
@@ -2999,18 +3062,19 @@ function renderRecordsTable(records,integrity,bundle,grades){
   var byId=Object.create(null),noteFor=Object.create(null);
   var rowNotes=records.map(function(cap,i){
     var idr=integrity&&integrity[i];
+    if(lacksUsableId(unwrapEnvelope(cap)))return NO_ID_NOTE;
     if((idr&&idr.ok!==true)||_capMismatched(cap))return "✕ digest_mismatch, not verified evidence";
     return rowNote(grades[i],notes[i].citesAltered);
   });
   /* Two records may state one id: each keeps its own note. */
   var copies=Object.create(null);
   records.forEach(function(cap,i){
-    (copies[cap.capsule_id]=copies[cap.capsule_id]||[]).push(i);
+    (copies[idOf(cap)]=copies[idOf(cap)]||[]).push(i);
   });
   Object.keys(copies).forEach(function(id){
     var own=copies[id];
     /* the tree's type and references come from a copy that is its id's content */
-    var sound=own.filter(function(i){return rowNotes[i]!=="✕ digest_mismatch, not verified evidence";});
+    var sound=own.filter(function(i){return rowNotes[i]!=="✕ digest_mismatch, not verified evidence"&&rowNotes[i]!==NO_ID_NOTE;});
     byId[id]=records[sound.length?sound[0]:own[0]];
     noteFor[id]=own.length===1?rowNotes[own[0]]:
       own.map(function(i){return "record "+(i+1)+" "+safe(records[i].action_type||"")+": "+rowNotes[i];}).join("; ");
@@ -3040,7 +3104,7 @@ function renderRecordsTable(records,integrity,bundle,grades){
   function flat(indexes){
     return "<ul class='records-tree'>"+indexes.map(function(i){
       var cap=records[i];
-      return "<li><code>"+safe((cap.capsule_id||"").slice(0,16))+"…</code> <span class='rt-at'>"+safe(cap.action_type||"")+"</span> <span class='rt-note'>"+rowNotes[i]+"</span></li>";
+      return "<li><code>"+safe(idOf(cap).slice(0,16))+"…</code> <span class='rt-at'>"+safe(cap.action_type||"")+"</span> <span class='rt-note'>"+rowNotes[i]+"</span></li>";
     }).join("")+"</ul>";
   }
   var all=records.map(function(_,i){return i;});
@@ -3048,7 +3112,7 @@ function renderRecordsTable(records,integrity,bundle,grades){
   if(root&&byId[root]){
     var seen=Object.create(null);
     var html="<ul class='records-tree'>"+node(root,seen)+"</ul>";
-    var outside=all.filter(function(i){return !seen[records[i].capsule_id];});
+    var outside=all.filter(function(i){return !seen[idOf(records[i])];});
     if(outside.length)html+="<p class='rt-cycle'>Not reached from the root:</p>"+flat(outside);
     el.innerHTML=html;
   }else{
@@ -3273,7 +3337,7 @@ $("downloadBtn")&&$("downloadBtn").addEventListener("click",function(){
 
 bootstrapLoad();
 })();
-""".replace("@@SIGNATURE_JS@@\n", SIGNATURE_JS)
+""".replace("@@SIGNATURE_JS@@\n", MANDATE_JS + SIGNATURE_JS)
 
 
 def _referrer_domain(referer: str) -> str | None:

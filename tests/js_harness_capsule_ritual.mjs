@@ -19,7 +19,10 @@ const end = capsuleSrc.indexOf("async function renderRitual(");
 if (start < 0 || end < 0) {
   throw new Error("could not locate the ritual-function region in CAPSULE_JS");
 }
-const js = capsuleSrc.slice(start, end);
+// The mandate test sits above that region; evaluateRitual's Integrity asks it.
+const mandate = capsuleSrc.slice(capsuleSrc.indexOf("function _mmIsPinnedAepOrEar("),
+  capsuleSrc.indexOf("function detectProfile("));
+const js = mandate + capsuleSrc.slice(start, end);
 
 // Minimal stubs for helpers referenced but defined elsewhere in CAPSULE_JS
 // (Integrity/graph parsing) -- irrelevant to Authenticity, which is what
