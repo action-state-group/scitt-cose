@@ -7,10 +7,17 @@ from __future__ import annotations
 import json
 
 import pytest
+from test_unsigned_records import (  # noqa: F401
+    HOSTED,
+    SIGNED,
+    _bundle,
+    _open,
+    _row,
+    _unsigned,
+    pytestmark,
+)
 
 from hosted_profiles.hosted import AAC_CRYPTO_JS, CAPSULE_JS
-
-from test_unsigned_records import HOSTED, SIGNED, _bundle, _open, _row, _unsigned, pytestmark  # noqa: F401
 
 CAPSULE = (AAC_CRYPTO_JS, CAPSULE_JS)
 URL_ID = SIGNED["capsule_id"]
