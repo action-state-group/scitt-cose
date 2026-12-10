@@ -15,6 +15,7 @@ exclude tests/test_bundle_witness.py
 exclude tests/test_alg_ed25519_rfc9864.py
 exclude tests/test_mldsa_verify_paths.py
 exclude tests/test_unsigned_records.py
+exclude tests/test_check_panel.py
 prune tests/fixtures/witness
 graft tests/fixtures/mldsa
 graft tests/mldsa_go_crosscheck
