@@ -19,10 +19,7 @@ const end = capsuleSrc.indexOf("async function renderRitual(");
 if (start < 0 || end < 0) {
   throw new Error("could not locate the ritual-function region in CAPSULE_JS");
 }
-// idOf and unusableIdDetail sit with the signature code, above that region.
-const idStart = capsuleSrc.indexOf("function idOf(");
-const idEnd = capsuleSrc.indexOf("/* [one record, several records] */");
-const js = capsuleSrc.slice(idStart, idEnd) + capsuleSrc.slice(start, end);
+const js = capsuleSrc.slice(start, end);
 
 // Minimal stubs for helpers referenced but defined elsewhere in CAPSULE_JS
 // (Integrity/graph parsing) -- irrelevant to Authenticity, which is what
