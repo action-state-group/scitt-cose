@@ -96,8 +96,8 @@ def test_bundle_js_shared_helpers_match_capsule_js():
     # what records say; two independently-maintained copies would let the capsule
     # and bundle surfaces describe the same bundle differently.
     describe_end = 'meta:"plain-language summary of the fields carried; it makes no claim the ritual did not check"};\n}'
-    assert _slice_between(CAPSULE_JS, "function describeBundle(capsules){", describe_end) == _slice_between(
-        BUNDLE_JS, "function describeBundle(capsules){", describe_end
+    assert _slice_between(CAPSULE_JS, "function describeBundle(capsules,partial){", describe_end) == _slice_between(
+        BUNDLE_JS, "function describeBundle(capsules,partial){", describe_end
     )
 
     payload_end = '</div></div></details>";\n}'
@@ -758,7 +758,7 @@ def test_landing_page_drop_hands_over_and_never_uploads():
 
 # ---------------------------------------------------------------------------
 # The page's own script set: range membership runs through the mmr.js the
-# page loads, and an unauthenticated checkpoint is never "verified"
+# page loads (checkpoint verdicts: tests/test_unsigned_records.py)
 # ---------------------------------------------------------------------------
 
 PAGE_HARNESS = HERE / "js_harness_page.mjs"
@@ -801,18 +801,6 @@ def test_range_membership_runs_through_the_pages_own_mmr_js(tmp_path):
     # without mmr.js the same check cannot run: it was the page's own copy
     without = _run_page(_page_scripts(tmp_path, drop="var MMR = (function(){"), {"fn": "checkCompleteness", "bundle": bundle})
     assert without["status"] == "fail" and "MMR is not defined" in without["detail"], without
-
-
-@pytestmark_node
-def test_an_unauthenticated_checkpoint_is_not_verified_by_the_interval_check(tmp_path):
-    """The canonical library cannot authenticate a checkpoint in a browser and
-    says so (checkpoint_unverified); the page must not call the interval
-    "verified" on that alone."""
-    bundle = json.loads((HERE / "fixtures" / "witness" / "v2-bundle.json").read_text())
-    got = _run_page(_page_scripts(tmp_path), {"fn": "checkCompleteness", "bundle": bundle})
-    assert got["status"] == "skip", got
-    assert got["detail"].startswith("the checkpoint signature is not verified by this check")
-    assert "verified —" not in got["detail"]
 
 
 def test_no_inlined_script_closes_early():

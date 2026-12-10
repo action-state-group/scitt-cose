@@ -8,11 +8,8 @@
     "check": "npm run build && ! grep -q 'node:' dist/aac-crypto.js dist/witness-check.js"
   },
   "dependencies": {
-    "@action-state-group/agent-action-capsule": "file:vendor/agent-action-capsule-70948ef.tgz",
-    "@action-state-group/cll": "file:vendor/cll-ts-b38e831.tgz",
+    "@action-state-group/agent-action-capsule": "0.18.0",
+    "@action-state-group/cll": "0.4.0",
     "cborg": "6.1.2"
-  },
-  "overrides": {
-    "@action-state-group/cll": "$@action-state-group/cll"
   }
 }

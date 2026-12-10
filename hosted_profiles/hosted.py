@@ -598,7 +598,7 @@ _CAPSULE_CSS = """
 .reg-prop{font-family:var(--mono);font-size:11px;background:var(--paper-2);border:1px solid var(--line);border-radius:4px;padding:1px 5px;white-space:nowrap;display:inline-block;margin-bottom:2px}
 """
 
-#: Browser bundle built from viewer/vendor/agent-action-capsule-4c6c6ec.tgz.
+#: Browser bundle built from the AAC release pinned in viewer/package.json.
 #: It is loaded before either presentation controller so their crypto calls
 #: share the canonical TypeScript implementation.
 AAC_CRYPTO_JS = (Path(__file__).resolve().parent.parent / "viewer" / "dist" / "aac-crypto.js").read_text(
@@ -631,6 +631,94 @@ WITNESS_LIST_JS = (
     .replace("&", "\\u0026")
     + ";\n"
 )
+
+#: Which records a producer signed, and what the pages say about the rest.
+#: Spliced into CAPSULE_JS and BUNDLE_JS so the two pages share one copy.
+SIGNATURE_JS = r"""/* ---------- producer signatures ----------
+ * A record its producer did not sign is never counted as evidence. The verdict
+ * per record is the AAC library's (verifyRecordSignature), recomputed from the
+ * record's own content; this page only presents it. One of "signed",
+ * "unsigned", "invalid" or "unchecked" per record, by position. */
+async function gradeProducerSignatures(records){
+  var canCheck=false;
+  try{ canCheck=await AacCrypto.probeEd25519(); }catch(ex){}
+  return Promise.all(records.map(async function(record){
+    var c=unwrapEnvelope(record);
+    var r;
+    try{ r=await AacCrypto.verifyRecordSignature(c); }catch(ex){ return "unchecked"; }
+    if(r.verdict==="authored")return "signed";
+    if(r.verdict==="unclaimed")return "unsigned";
+    /* "invalid" says nothing about the signature when this page could not
+     * check it: no Ed25519 here, or no key for the record (ML-DSA). */
+    if(r.verdict==="invalid"&&canCheck&&!r.messages.some(function(m){return m.indexOf("(envelope_key_unresolved)")>=0;}))
+      return "invalid";
+    return "unchecked";
+  }));
+}
+
+var SIGNATURE_ROW={
+  unsigned:"– unsigned, not verified evidence",
+  invalid:"✕ producer signature does not verify, not verified evidence",
+  unchecked:"– producer signature not checked, not verified evidence"
+};
+function rowNote(grade,citesAltered){
+  return (grade==="signed"?"✓ verifies":SIGNATURE_ROW[grade])+(citesAltered?" · cites an altered record":"");
+}
+/* [one record, several records] */
+var NOT_COUNTED={
+  unsigned:["carries no producer signature","carry no producer signature"],
+  invalid:["has a producer signature that does not verify","have a producer signature that does not verify"],
+  unchecked:["has a producer signature this page could not check","have a producer signature this page could not check"],
+  mismatch:["does not match its capsule_id","do not match their capsule_id"]
+};
+
+/* The plain-language summary of the signed records only, then one sentence per
+ * group of records left out, naming each. */
+function summarizeBundle(records,grades,integrity){
+  var counted=[],left={};
+  records.forEach(function(record,i){
+    var idr=integrity&&integrity[i];
+    var group=grades[i]!=="signed"?grades[i]:(idr&&idr.ok===false)?"mismatch":null;
+    if(!group){counted.push(record);return;}
+    var id=unwrapEnvelope(record).capsule_id;
+    (left[group]=left[group]||[]).push(isH64(id)?id.slice(0,16):"record "+(i+1));
+  });
+  var lines=Object.keys(NOT_COUNTED).filter(function(g){return left[g];}).map(function(g){
+    var n=left[g].length;
+    return n+" record"+(n===1?" "+NOT_COUNTED[g][0]+" and is":"s "+NOT_COUNTED[g][1]+" and are")+
+      " not counted: "+left[g].join(", ")+".";
+  });
+  var summary=describeBundle(counted,lines.length>0);
+  if(!lines.length)return summary;
+  if(!summary)summary={code:"summary",label:"What these records say",
+    text:records.length===1?"This record has no verified producer signature, so it is not counted.":
+      "No record here has a verified producer signature, so none is counted.",
+    meta:"plain-language summary of the fields carried; it makes no claim the ritual did not check"};
+  summary.text=summary.text+" "+lines.join(" ");
+  return summary;
+}
+
+/* The producer-signature check row. Never green: a signature that verifies
+ * under a key the record itself names says nothing about who signed (the
+ * capsule page's rule and words). */
+function signatureStage(grades){
+  var name="Producer signatures";
+  var total=grades.length;
+  var count=function(g){return grades.filter(function(x){return x===g;}).length;};
+  var invalid=count("invalid"),unchecked=count("unchecked"),unsigned=count("unsigned");
+  var bits=[];
+  var of=function(n,one,many){return n+" of "+total+" record"+(total===1?"":"s")+" "+(n===1?one:many);};
+  if(invalid)bits.push(of(invalid,"has a producer signature that does not verify","have a producer signature that does not verify"));
+  if(unchecked)bits.push(of(unchecked,"has a producer signature this page could not check","have a producer signature this page could not check"));
+  if(unsigned)bits.push(of(unsigned,"has no producer signature","have no producer signature"));
+  if(invalid)return{name:name,status:"fail",detail:bits.join("; ")};
+  if(unchecked)return{name:name,status:"skip",detail:"not checked — "+bits.join("; ")};
+  if(unsigned||!total)return{name:name,status:"skip",detail:bits.join("; ")||"no records"};
+  return{name:name,status:"skip",
+    detail:"signature verifies against a key supplied with the record — this shows the bytes are unaltered since signing, not who signed them"};
+}
+
+"""
 
 #: JS for the capsule verification page (served at /static/capsule.js).
 CAPSULE_JS = r"""
@@ -1353,7 +1441,7 @@ function checkWitness(w,total){
  * learning what the records claim, or which claims carry weaker assurance.
  * This states, in English, what the records say AND what they don't establish.
  * It never asserts more than the fields carry. */
-function describeBundle(capsules){
+function describeBundle(capsules,partial){
   var caps=capsules.map(unwrapEnvelope).filter(function(c){return c&&c.capsule_id;});
   if(!caps.length)return null;
   var n=caps.length,parts=[];
@@ -1381,7 +1469,7 @@ function describeBundle(capsules){
     if(d.human_disposed===true)human++;
   });
   if(rejected)parts.push(rejected+" of "+n+" "+(rejected===1?"was":"were")+" refused.");
-  if(accepted===n&&n>0)parts.push("All were accepted.");
+  if(accepted===n&&n>0)parts.push(partial?"All records counted here were accepted.":"All were accepted.");
   parts.push(human===0
     ? "No human approved any of them — every disposition was made by policy."
     : human+" of "+n+" carried a recorded human disposition.");
@@ -1395,7 +1483,7 @@ function describeBundle(capsules){
   });
   if(unconfirmed)parts.push(unconfirmed+" record"+(unconfirmed===1?"":"s")+" report"+(unconfirmed===1?"s":"")
     +" the effect as dispatched but unconfirmed — the runtime says it sent the action; nothing here confirms it landed.");
-  if(selfAtt===n&&n>0)parts.push("Every record is self-attested: the same party took the action and wrote the record.");
+  if(selfAtt===n&&n>0)parts.push("Every record"+(partial?" counted here":"")+" is self-attested: the same party took the action and wrote the record.");
 
   var withheld=0;
   caps.forEach(function(c){
@@ -1409,7 +1497,8 @@ function describeBundle(capsules){
     meta:"plain-language summary of the fields carried; it makes no claim the ritual did not check"};
 }
 
-async function evaluateRitual(capsules,witness,integrity){
+@@SIGNATURE_JS@@
+async function evaluateRitual(capsules,witness,integrity,grades){
   var stages=[],finding=null;
   var alteredIds={},firstMismatch=null,firstMismatchIsBody=false;
   capsules.forEach(function(c,i){
@@ -1444,6 +1533,9 @@ async function evaluateRitual(capsules,witness,integrity){
   }else{
     stages.push({name:"Integrity",status:"pass",detail:"every record matches its fingerprint"});
   }
+
+  grades=grades||await gradeProducerSignatures(capsules);
+  stages.push(signatureStage(grades));
 
   /* How many records actually declare a parent? findChainGaps only reports a
    * MISSING parent; a bundle where no record declares one at all produces zero
@@ -1492,7 +1584,7 @@ async function evaluateRitual(capsules,witness,integrity){
   var wit=checkWitness(witness,capsules.length);
   stages.push({name:"Witness",status:wit.status,detail:wit.detail});
 
-  return{stages:stages,finding:finding,summary:describeBundle(capsules)};
+  return{stages:stages,finding:finding,summary:summarizeBundle(capsules,grades,integrity)};
 }
 
 async function renderRitual(bundle,witness){
@@ -1501,7 +1593,8 @@ async function renderRitual(bundle,witness){
   if(typeof crypto!=="undefined"&&crypto.subtle){
     integrity=await Promise.all(bundle.map(verifyCapsuleId));
   }
-  var summary=await evaluateRitual(bundle,witness,integrity);
+  var grades=await gradeProducerSignatures(bundle);
+  var summary=await evaluateRitual(bundle,witness,integrity,grades);
   var marks={pass:"✓",fail:"✕",skip:"–"};
   var h="<div class='ritual-stages'>";
   summary.stages.forEach(function(s){
@@ -1534,8 +1627,7 @@ async function renderRitual(bundle,witness){
     }
     var n=notes[i],s=_capSummary(cap);
     var noteText=n.note==="digest_mismatch"?"✕ digest_mismatch"
-      :n.note==="cites an altered record"?"✓ verifies · cites an altered record"
-      :"✓ verifies";
+      :rowNote(grades[i],n.note==="cites an altered record");
     rh+="<tr class='rec-row"+(n.isAltered?" rec-altered":(n.citesAltered?" rec-flagged":""))+"'>"
       +"<td>"+(i+1)+"</td><td><code>"+safe(s.capsule_id.slice(0,12))+"…</code> "+safe(s.action_type)+"</td>"
       +"<td>"+noteText+"</td></tr>";
@@ -1776,7 +1868,7 @@ if(capsuleId){
     });
 }
 })();
-"""
+""".replace("@@SIGNATURE_JS@@\n", SIGNATURE_JS)
 
 
 #: Vanilla-JS port of capsule-ledger's ``capsule_ledger.mmr.core`` (MMRIVER-draft
@@ -2559,19 +2651,22 @@ async function checkCompleteness(bundle){
    * below only for already-issued capsule-ledger bundles. */
   if(bundle&&bundle.bundle_kind==="evidence-bundle/v2"){
     var verified=await AacCrypto.verifyBundle(bundle);
-    var interval=verified.intervalCoverage, members=verified.perRecordMembership;
+    var interval=verified.intervalCoverage, members=verified.perRecordMembership, graph=verified.graphClosure;
     /* The records match the checkpoint's root, but this check did not
      * authenticate the checkpoint (the signature check is the "Signed
      * checkpoint" row below): never "verified" on that alone. */
     var unsigned=(interval.findings||[]).concat(members.findings||[]).indexOf("checkpoint_unverified")>=0;
-    if(interval.status==="pass"&&members.status==="pass"&&unsigned)
+    var all=[graph,interval,members];
+    var passed=all.every(function(c){return c.status==="pass";});
+    if(passed&&unsigned)
       return{status:"skip",detail:"the checkpoint signature is not verified by this check: the records match the checkpoint's root, "+
         "and whether that checkpoint is genuinely signed is checked under Signed checkpoint · Witness"};
-    if(interval.status==="pass"&&members.status==="pass")
-      return{status:"pass",detail:"interval endpoints verified — graph closure and per-record membership are independently verified"};
-    if(interval.status==="withheld"||members.status==="withheld")
+    if(passed)
+      return{status:"pass",detail:"interval endpoints verified — graph closure and per-record membership are independently verified; "+
+        "the checkpoint signature verifies under the key the checkpoint names, and who holds that key is checked under Signed checkpoint · Witness"};
+    if(!all.some(function(c){return c.status==="fail";}))
       return{status:"skip",detail:"completeness evidence withheld — interval coverage and per-record membership are not cryptographically proven here"};
-    return{status:"fail",detail:"evidence-bundle completeness verification failed: "+interval.findings.concat(members.findings).join(", ")};
+    return{status:"fail",detail:"evidence-bundle completeness verification failed: "+[].concat(graph.findings||[],interval.findings||[],members.findings||[]).join(", ")};
   }
   var cc=bundle.completeness_certificate;
   var records=bundle.records||[];
@@ -2681,7 +2776,7 @@ async function crossCheckSelfReport(bundle,records){
  * learning what the records claim, or which claims carry weaker assurance.
  * This states, in English, what the records say AND what they don't establish.
  * It never asserts more than the fields carry. */
-function describeBundle(capsules){
+function describeBundle(capsules,partial){
   var caps=capsules.map(unwrapEnvelope).filter(function(c){return c&&c.capsule_id;});
   if(!caps.length)return null;
   var n=caps.length,parts=[];
@@ -2709,7 +2804,7 @@ function describeBundle(capsules){
     if(d.human_disposed===true)human++;
   });
   if(rejected)parts.push(rejected+" of "+n+" "+(rejected===1?"was":"were")+" refused.");
-  if(accepted===n&&n>0)parts.push("All were accepted.");
+  if(accepted===n&&n>0)parts.push(partial?"All records counted here were accepted.":"All were accepted.");
   parts.push(human===0
     ? "No human approved any of them — every disposition was made by policy."
     : human+" of "+n+" carried a recorded human disposition.");
@@ -2723,7 +2818,7 @@ function describeBundle(capsules){
   });
   if(unconfirmed)parts.push(unconfirmed+" record"+(unconfirmed===1?"":"s")+" report"+(unconfirmed===1?"s":"")
     +" the effect as dispatched but unconfirmed — the runtime says it sent the action; nothing here confirms it landed.");
-  if(selfAtt===n&&n>0)parts.push("Every record is self-attested: the same party took the action and wrote the record.");
+  if(selfAtt===n&&n>0)parts.push("Every record"+(partial?" counted here":"")+" is self-attested: the same party took the action and wrote the record.");
 
   var withheld=0;
   caps.forEach(function(c){
@@ -2737,8 +2832,9 @@ function describeBundle(capsules){
     meta:"plain-language summary of the fields carried; it makes no claim the ritual did not check"};
 }
 
+@@SIGNATURE_JS@@
 /* ---------- ritual: Integrity / Sequence / Range membership / Cross-check ---------- */
-async function evaluateBundleRitual(records,completeness,crossCheck,integrity,disclosures){
+async function evaluateBundleRitual(records,completeness,crossCheck,integrity,disclosures,grades){
   var stages=[],finding=null;
   var alteredIds={},firstMismatch=null,firstMismatchIsBody=false;
   disclosures=disclosures||{};
@@ -2771,6 +2867,9 @@ async function evaluateBundleRitual(records,completeness,crossCheck,integrity,di
   }else{
     stages.push({name:"Integrity",status:"pass",detail:"every record matches its fingerprint"});
   }
+
+  grades=grades||await gradeProducerSignatures(records);
+  stages.push(signatureStage(grades));
 
   /* Same three-valued Sequence as the capsule surface: a bundle where nothing
    * declares a parent must not render as "unbroken". See CAPSULE_JS. */
@@ -2806,7 +2905,7 @@ async function evaluateBundleRitual(records,completeness,crossCheck,integrity,di
   stages.push({name:"Range membership",status:completeness.status,detail:completeness.detail});
   stages.push({name:"Cross-check",status:crossCheck.status,detail:crossCheck.detail});
 
-  return{stages:stages,finding:finding,summary:describeBundle(records)};
+  return{stages:stages,finding:finding,summary:summarizeBundle(records,grades,integrity)};
 }
 
 /* ---------- privilege log (aggregated across every record) ----------
@@ -2885,17 +2984,26 @@ function renderPrivlog(rows){
   // digest pass here; the table above already reflects the real verdict.
 }
 
-function renderRecordsTable(records,integrity,bundle){
+function renderRecordsTable(records,integrity,bundle,grades){
   var el=$("recordsTableContent");if(!el)return;
   var notes=annotateRecords(records,integrity);
   // Render the records as a PROVENANCE TREE from the bundle root, following each
   // record's references[] (acted_on) and chain parent, rather than a flat list.
   var byId={},noteFor={};
+  var rowNotes=records.map(function(cap,i){
+    var n=notes[i],g=grades[i];
+    if(n.note==="digest_mismatch")return "✕ digest_mismatch";
+    return rowNote(g,n.note==="cites an altered record");
+  });
+  /* Two records may state one id: each keeps its own note. */
+  var copies={};
   records.forEach(function(cap,i){
     byId[cap.capsule_id]=cap;
-    var n=notes[i];
-    noteFor[cap.capsule_id]=n.note==="digest_mismatch"?"✕ digest_mismatch":
-      n.note==="cites an altered record"?"✓ verifies · cites an altered record":"✓ verifies";
+    (copies[cap.capsule_id]=copies[cap.capsule_id]||[]).push(i);
+  });
+  Object.keys(copies).forEach(function(id){
+    noteFor[id]=copies[id].length===1?rowNotes[copies[id][0]]:
+      copies[id].map(function(i){return "record "+(i+1)+": "+rowNotes[i];}).join("; ");
   });
   var disc=(bundle&&bundle.disclosures)||{};
   function kindOf(id){
@@ -2919,14 +3027,23 @@ function renderRecordsTable(records,integrity,bundle){
     if(kids.length){h+="<ul>";kids.forEach(function(c){h+=node(c,seen);});h+="</ul>";}
     return h+"</li>";
   }
+  function flat(indexes){
+    return "<ul class='records-tree'>"+indexes.map(function(i){
+      var cap=records[i];
+      return "<li><code>"+safe((cap.capsule_id||"").slice(0,16))+"…</code> <span class='rt-at'>"+safe(cap.action_type||"")+"</span> <span class='rt-note'>"+rowNotes[i]+"</span></li>";
+    }).join("")+"</ul>";
+  }
+  var all=records.map(function(_,i){return i;});
   var root=bundle&&bundle.root;
   if(root&&byId[root]){
-    el.innerHTML="<ul class='records-tree'>"+node(root,{})+"</ul>";
+    var seen={};
+    var html="<ul class='records-tree'>"+node(root,seen)+"</ul>";
+    var outside=all.filter(function(i){return !seen[records[i].capsule_id];});
+    if(outside.length)html+="<p class='rt-cycle'>Not reached from the root:</p>"+flat(outside);
+    el.innerHTML=html;
   }else{
     // no resolvable root (e.g. a flat slice): fall back to a simple list
-    el.innerHTML="<ul class='records-tree'>"+records.map(function(cap,i){
-      return "<li><code>"+safe((cap.capsule_id||"").slice(0,16))+"…</code> <span class='rt-at'>"+safe(cap.action_type||"")+"</span> <span class='rt-note'>"+(noteFor[cap.capsule_id]||"")+"</span></li>";
-    }).join("")+"</ul>";
+    el.innerHTML=flat(all);
   }
 }
 
@@ -3035,25 +3152,29 @@ async function loadBundle(data,fragmentB64u){
   $("pasteSection")&&($("pasteSection").style.display="none");
 
   var summaryEl=$("bundleSummary");
-  if(summaryEl){
-    summaryEl.textContent=records.length+" record(s) · range "+range[0]+"–"+range[1]+
+  function header(without){
+    summaryEl.textContent=records.length+" record"+(records.length===1?"":"s")+
+      (without?" ("+without+" without a verified producer signature)":"")+" · range "+range[0]+"–"+range[1]+
       " · checkpoint #"+(ckpt.tree_size!=null?ckpt.tree_size:"?");
   }
+  if(summaryEl)header(0);
   var permalinkEl=$("permalinkText");
   if(permalinkEl)permalinkEl.textContent=permalinkBase()+"#"+_fragmentB64u.slice(0,24)+"…";
   var dl=$("downloadBtn");if(dl){dl.disabled=false;dl.style.opacity="1";}
   var cp=$("copyLinkBtn");if(cp){cp.disabled=false;cp.style.opacity="1";}
 
   var integrity=await Promise.all(records.map(verifyCapsuleId));
+  var grades=await gradeProducerSignatures(records);
+  if(summaryEl)header(grades.filter(function(g){return g!=="signed";}).length);
 
   var privlog=await buildBundlePrivlog(records,data.disclosures);
   renderPrivlog(privlog);
-  renderRecordsTable(records,integrity,data);
+  renderRecordsTable(records,integrity,data,grades);
 
   var completeness=await checkCompleteness(data);
   renderCompletenessCard(completeness);
   var crossCheck=await crossCheckSelfReport(data,records);
-  var ritual=await evaluateBundleRitual(records,completeness,crossCheck,integrity,data.disclosures);
+  var ritual=await evaluateBundleRitual(records,completeness,crossCheck,integrity,data.disclosures,grades);
   renderRitual(ritual);
   renderWitness();
 
@@ -3142,7 +3263,7 @@ $("downloadBtn")&&$("downloadBtn").addEventListener("click",function(){
 
 bootstrapLoad();
 })();
-"""
+""".replace("@@SIGNATURE_JS@@\n", SIGNATURE_JS)
 
 
 def _referrer_domain(referer: str) -> str | None:
