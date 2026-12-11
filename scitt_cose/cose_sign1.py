@@ -293,7 +293,8 @@ def sign_sign1(
     ``protected[1]`` regardless of any caller-supplied value, so the signed
     protected header always declares the algorithm actually used. Any other
     entries in ``protected`` / ``unprotected`` are passed through verbatim, except
-    that a value encoding to a CBOR tag raises :class:`CoseError`, as the
+    that a value encoding to a CBOR tag, or a header label or CWT claim key
+    that is not an integer or a text string, raises :class:`CoseError`, as the
     verifier refuses it.
 
     A ``signer`` must return the raw COSE signature (a DER ECDSA signature is the

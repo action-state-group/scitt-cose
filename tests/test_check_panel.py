@@ -570,3 +570,39 @@ def test_an_invalid_record_whose_body_matches_says_so(tmp_path):
 def test_with_no_webcrypto_integrity_is_not_a_pass(tmp_path):
     page = _open(tmp_path, CAPSULE, records=[SIGNED], noSubtle=True)
     assert _row(page, "Integrity") == ("skip", "not checked — this browser cannot compute the digest")
+
+
+@pytest.mark.parametrize("change", [
+    {"constraints": {"a": 1}}, {"constraints": [None]}, {"references": {"a": 1}},
+], ids=["constraints-object", "constraints-null", "references-object"])
+def test_another_formats_shapes_do_not_stop_the_page(tmp_path, change):
+    record = {**OLD, **change}
+    for scripts, op in ((CAPSULE, {"records": [record]}), (HOSTED, {"bundle": _bundle(record)})):
+        assert _row(_open(tmp_path, scripts, **op), "Integrity") == ("skip", OLD_DETAIL)
+
+
+def test_unchecked_records_do_not_make_sequence_green(tmp_path):
+    child = {**OTHER, "format_version": "2", "chain": {"parent_capsule_id": URL_ID}}
+    for scripts, op in ((CAPSULE, {"records": [OLD, child]}), (HOSTED, {"bundle": _bundle(OLD, child)})):
+        page = _open(tmp_path, scripts, **op)
+        assert _row(page, "Sequence")[0] == "skip"
+        assert "ritual-pass" not in page["ritualMount"]
+
+
+def test_an_old_record_does_not_hide_a_bad_certificate(tmp_path):
+    bundle = _bundle(SIGNED, {**OTHER, "format_version": "2"})
+    bundle["completeness_certificate"] = {}
+    status, detail = _row(_open(tmp_path, HOSTED, bundle=bundle), "Range membership")
+    assert status == "fail" and "completeness_certificate_invalid" in detail, detail
+
+
+def test_a_capsule_id_in_capitals_is_invalid_not_altered(tmp_path):
+    page = _v(tmp_path, {**SIGNED, "capsule_id": URL_ID.upper()})
+    assert _row(page, "Integrity")[1].startswith(
+        'record is not a valid format_version "4" record: capsule_id is not lowercase hex')
+    _nothing_called_altered(page)
+
+
+def test_the_invalid_reason_is_the_errors_own_words(tmp_path):
+    detail = _row(_v(tmp_path, _invalid(timestamp=None)), "Integrity")[1]
+    assert "timestamp" in detail.split(": ", 1)[1], detail

@@ -349,7 +349,7 @@ def test_b64_alphabets_really_differ_here():
     assert set("+/") <= set(_std(_BOTH)) and set("-_") <= set(_url(_BOTH))
 
 
-_BAD_B64 = ["!!!not base64!!!", "ab+_", "ab-/", "abcd=", "ab=cd", "a", "abc==", "ab===", 7, ["YQ=="], False]
+_BAD_B64 = ["!!!not base64!!!", " \n ", "ab+_", "ab-/", "abcd=", "ab=cd", "a", "abc==", "ab===", 7, ["YQ=="], False]
 
 
 def _bad_requests(fx):

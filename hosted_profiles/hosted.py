@@ -932,10 +932,14 @@ async function verifyCapsuleId(cap){
   var recomputed=null;
   try{
     recomputed=await computeCapsuleId(c);
-    if(recomputed!==stated)return{ok:false,stated:stated,recomputed:recomputed};
+    if(recomputed!==stated){
+      if(recomputed===stated.toLowerCase())return{ok:false,stated:stated,recomputed:recomputed,invalid:"capsule_id is not lowercase hex"};
+      return{ok:false,stated:stated,recomputed:recomputed};
+    }
     var class1=await AacCrypto.verifyClass1(c);
     if(class1.ok)return{ok:true,stated:stated,recomputed:recomputed};
-    var why=(class1.findings||[]).map(function(f){return f.message||f.code||String(f);})[0];
+    var why=(class1.findings||[]).filter(function(f){return f.severity==="error";})
+      .map(function(f){return f.detail||f.code;})[0];
     return{ok:false,stated:stated,recomputed:recomputed,invalid:why||"it fails the record checks"};
   }catch(ex){
     return{ok:false,stated:stated,recomputed:recomputed,invalid:ex.message};
@@ -1058,7 +1062,8 @@ function parseAac(data){
                     ctx:aoRev?_actxR:_actxW,_revPayload:aoRev?aoPre:null});addEdge(capId,ao,"attests_over");}
     var eff=cap.effect||{},resp=eff.response_digest||"";
     if(isH64(resp)){addArt(resp,"response","response",p+"effect.response_digest");addEdge(capId,resp,"effect_response");}
-    (cap.constraints||[]).forEach(function(c){
+    /* another format may shape this differently: it is not read */
+    (other?[]:cap.constraints||[]).forEach(function(c){
       var ev=c.evidence_digest||"",cid=c.id||"constraint";
       if(isH64(ev)){addArt(ev,"wicket_manifest","manifest ["+cid+"]",p+"constraints["+cid+"].evidence_digest");addEdge(capId,ev,"commits_to");}
     });
@@ -1265,7 +1270,7 @@ function renderRegPanel(data,hasReceipt){
   function checkSd(cap){
     var _ca=cap&&((cap.model_attestation||{}).compute_attestation)||{};
     return cap&&(cap.withheld_commitments
-      ||(cap.constraints&&cap.constraints.some(function(c){return c.evidence_digest;}))
+      ||(Array.isArray(cap.constraints)&&cap.constraints.some(function(c){return c&&c.evidence_digest;}))
       ||isH64(_ca.agent_input_digest)||isH64(_ca.agent_output_digest));
   }
   if((envCap&&envCap.sealed_terms_hash&&!envCap.terms)||checkSd(envCap)||checkSd(envCap&&envCap.buyer_capsule)||checkSd(envCap&&envCap.seller_capsule))
@@ -1764,6 +1769,8 @@ async function evaluateRitual(capsules,witness,integrity,grades){
   }else if(_declared<_expectedLinks){
     stages.push({name:"Sequence",status:"skip",
       detail:"partial — "+_declared+" of "+_expectedLinks+" expected links declared; the undeclared positions are not attested as adjacent"});
+  }else if(notComparedStage(integrity)){
+    stages.push({name:"Sequence",status:"skip",detail:"not checked — the links are declared by records this page could not check"});
   }else{
     stages.push({name:"Sequence",status:"pass",detail:"unbroken — every record names the one before it"});
   }
@@ -2677,10 +2684,14 @@ async function verifyCapsuleId(cap){
   var recomputed=null;
   try{
     recomputed=await computeCapsuleId(c);
-    if(recomputed!==stated)return{ok:false,stated:stated,recomputed:recomputed};
+    if(recomputed!==stated){
+      if(recomputed===stated.toLowerCase())return{ok:false,stated:stated,recomputed:recomputed,invalid:"capsule_id is not lowercase hex"};
+      return{ok:false,stated:stated,recomputed:recomputed};
+    }
     var class1=await AacCrypto.verifyClass1(c);
     if(class1.ok)return{ok:true,stated:stated,recomputed:recomputed};
-    var why=(class1.findings||[]).map(function(f){return f.message||f.code||String(f);})[0];
+    var why=(class1.findings||[]).filter(function(f){return f.severity==="error";})
+      .map(function(f){return f.detail||f.code;})[0];
     return{ok:false,stated:stated,recomputed:recomputed,invalid:why||"it fails the record checks"};
   }catch(ex){
     return{ok:false,stated:stated,recomputed:recomputed,invalid:ex.message};
@@ -2732,7 +2743,8 @@ function parseAac(data){
                     ctx:aoRev?_actxR:_actxW,_revPayload:aoRev?aoPre:null});addEdge(capId,ao,"attests_over");}
     var eff=cap.effect||{},resp=eff.response_digest||"";
     if(isH64(resp)){addArt(resp,"response","response",p+"effect.response_digest");addEdge(capId,resp,"effect_response");}
-    (cap.constraints||[]).forEach(function(c){
+    /* another format may shape this differently: it is not read */
+    (other?[]:cap.constraints||[]).forEach(function(c){
       var ev=c.evidence_digest||"",cid=c.id||"constraint";
       if(isH64(ev)){addArt(ev,"wicket_manifest","manifest ["+cid+"]",p+"constraints["+cid+"].evidence_digest");addEdge(capId,ev,"commits_to");}
     });
@@ -2918,6 +2930,10 @@ async function checkCompleteness(bundle){
       var stands=(members.findings||[]).filter(function(f){
         return members.status==="fail"&&listed.some(function(r){return unsupportedFormat(r)===null&&names(f)(r);})&&!others.some(names(f));
       });
+      /* these are decided on the certificate and checkpoint alone */
+      [].concat(interval.findings||[],members.findings||[]).forEach(function(f){
+        if(/^(completeness_certificate_invalid|range_proof_invalid|checkpoint_authentication_invalid)$/.test(f)&&stands.indexOf(f)<0)stands.push(f);
+      });
       if(stands.length)return{status:"fail",detail:"evidence-bundle completeness verification failed: "+stands.join(", ")};
       return{status:"skip",detail:formatDetail(others.map(unsupportedFormat))+
         ", so graph closure, interval coverage and per-record membership were not evaluated"};
@@ -2944,10 +2960,11 @@ async function checkCompleteness(bundle){
   var cc=bundle.completeness_certificate;
   var records=bundle.records||[];
   if(!records.length)return{status:"skip",detail:"empty bundle — nothing to certify"};
+  var uncompared=records.map(function(r){return unsupportedFormat(unwrapEnvelope(r));}).filter(function(v){return v!==null;});
   if(!cc){
     return{status:"skip",detail:"no range membership certificate in this bundle — the claimed record "+
-      "range and checkpoint are producer-asserted only, not cryptographically proven here. "+
-      "Every capsule that IS present still verifies on its own (see Integrity, above)."};
+      "range and checkpoint are producer-asserted only, not cryptographically proven here."+
+      (uncompared.length?"":" Every capsule that IS present still verifies on its own (see Integrity, above).")};
   }
   try{
     var rp=cc.range_proof;
@@ -2969,6 +2986,8 @@ async function checkCompleteness(bundle){
           "does not provably extend this range's root"};
       }
     }
+    if(uncompared.length)return{status:"skip",detail:"the range proof holds for the capsule_ids listed here; "+
+      formatDetail(uncompared)+", so their bodies were not compared"};
     var ckpt=bundle.checkpoint||{};
     return{status:"pass",detail:"records "+rp.from_seq+"–"+rp.to_seq+" are present, unaltered, and bound to checkpoint "+
       cc.range_root.slice(0,12)+"…"+(cc.consistency_proof?(" · extends to checkpoint #"+(ckpt.tree_size!=null?ckpt.tree_size:cc.checkpoint_size)):"")+
@@ -3177,6 +3196,8 @@ async function evaluateBundleRitual(records,completeness,crossCheck,integrity,di
   }else if(_declared<_expectedLinks){
     stages.push({name:"Sequence",status:"skip",
       detail:"partial — "+_declared+" of "+_expectedLinks+" expected links declared; the undeclared positions are not attested as adjacent"});
+  }else if(notComparedStage(integrity)){
+    stages.push({name:"Sequence",status:"skip",detail:"not checked — the links are declared by records this page could not check"});
   }else{
     stages.push({name:"Sequence",status:"pass",detail:"unbroken — every record names the one before it"});
   }
@@ -3296,7 +3317,7 @@ function renderRecordsTable(records,integrity,bundle,grades){
   }
   function children(id){
     var c=byId[id];if(!c)return [];var kids=[];
-    (c.references||[]).forEach(function(r){if(r&&r.digest&&r.type==="agent-action-capsule")kids.push(r.digest);});
+    (Array.isArray(c.references)?c.references:[]).forEach(function(r){if(r&&r.digest&&r.type==="agent-action-capsule")kids.push(r.digest);});
     if(c.chain&&c.chain.parent_capsule_id)kids.push(c.chain.parent_capsule_id);
     return kids;
   }
@@ -4520,6 +4541,8 @@ def _b64(value: str) -> bytes:
     whitespace (wrapped lines) is ignored. Raises ``ValueError`` on anything
     else, a mix of the two alphabets included: no character is ever dropped."""
     s = re.sub(r"[ \t\r\n\f\v]+", "", value)
+    if not s:
+        raise ValueError("empty")
     shape = _B64_SHAPE.fullmatch(s)
     if not shape:
         raise ValueError("not base64 (one alphabet, standard or URL-safe, then optional padding)")
