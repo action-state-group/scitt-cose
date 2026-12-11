@@ -400,6 +400,7 @@ def test_a_refused_bundle_leaves_the_loaded_one_and_the_next_load_clears_the_err
     assert refused["parseErr"] == LOAD_ERROR
     assert refused["bundleSummary"] == loaded["bundleSummary"] == "1 record"
     assert loaded["url"] and loaded["copied"]
+    assert (loaded["copies"], refused["copies"]) == (1, 2)  # the button still copies
     assert (refused["url"], refused["copied"]) == (loaded["url"], loaded["copied"])
     again = _open(tmp_path, HOSTED, ids=[*IDS, "parseErr"], steps=[{"paste": bad}, {"paste": good}])
     assert again["parseErr"] == "" and again["bundleSummary"] == "1 record"

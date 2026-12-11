@@ -14,7 +14,7 @@
 //  keep what the page shows now ({"snapshot": true}), or let the anchor call answer.
 // "hash" is a fragment taken as written and "dropped" a file's text handed over
 // by the landing page. The output's "url" is the address the page last wrote,
-// "copied" the link last copied.
+// "copied" the link last copied and "copies" how many were.
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
 
@@ -73,14 +73,14 @@ globalThis.document = {
   createElement: element,
 };
 globalThis.location = { hash: "", pathname: op.bundle ? "/bundle" : "/v/x", search: "", origin: "http://verify.example", protocol: "http:" };
-let url = "", copied = "";
+let url = "", copied = "", copies = 0;
 // as in a browser, replaceState moves location.hash with the address
 globalThis.history = { replaceState: (state, title, to) => {
   url = to;
   if (to.includes("#")) location.hash = to.slice(to.indexOf("#"));
 } };
 Object.defineProperty(globalThis, "navigator", { configurable: true,
-  value: { clipboard: { writeText: async (text) => { copied = text; } } } });
+  value: { clipboard: { writeText: async (text) => { copied = text; copies++; } } } });
 if (op.dropped !== undefined) {
   let held = op.dropped;
   globalThis.sessionStorage = { getItem: () => held, removeItem: () => { held = null; }, setItem: () => {} };
@@ -120,7 +120,7 @@ const shown = (id) => (elements[id]?.innerHTML || "") || (elements[id]?.textCont
 const view = () => ({
   ...Object.fromEntries(op.ids.map((id) => [id, shown(id)])),
   display: Object.fromEntries(Object.entries(elements).map(([id, el]) => [id, el.style.display || ""])),
-  url, copied,
+  url, copied, copies,
 });
 const snapshots = [];
 let release = null, releaseDetail = null;
