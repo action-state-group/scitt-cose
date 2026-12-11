@@ -1066,6 +1066,7 @@ function renderGraph(g){
 
 function renderPrivlog(g){
   var el=$("privlogContent");if(!el)return;
+  var seq=_detailSeq;
   var h="<table class='pltable'><thead><tr><th>artifact</th><th>type</th><th>digest</th><th>status</th><th>payload</th><th>context</th></tr></thead><tbody>";
   g.privlog.forEach(function(e){
     var st=e.withheld?"<span class='pl-withheld'>WITHHELD</span>":
@@ -1087,6 +1088,7 @@ function renderPrivlog(g){
     g.privlog.forEach(function(e){
       if(!e._revPayload||e.withheld||e._de3)return;
       AacCrypto.jsonDigest(e._revPayload).then(function(hex){
+        if(seq!==_detailSeq)return;
         e.matchOk=(hex===e.digest);
         var row=el.querySelector("tr[data-dig='"+e.digest+"']");
         if(!row)return;
@@ -1101,8 +1103,10 @@ function renderPrivlog(g){
 }
 
 async function renderAac(data){
+  var seq=_detailSeq;
   var g=parseAac(data);
   var envelope=await AacCrypto.verifyDisclosureEnvelope(data&&data.capsule?data:{capsule:data,disclosures:{}});
+  if(seq!==_detailSeq)return;
   var findings={};
   envelope.disclosureFindings.forEach(function(f){findings[f.member]=f.code;});
   g.privlog.forEach(function(e){
@@ -1115,8 +1119,8 @@ async function renderAac(data){
 /* ---------- regulatory-context panel ----------
  * Property-driven: rows appear only for structural properties detected in
  * the capsule or the anchor status.  No scores, no checkmarks.
- * Called from loadCapsule (initial, hasReceipt=false) and again after
- * anchor status resolves if the capsule is anchored.
+ * Called from loadCapsule (initial, hasReceipt=false) and again by
+ * applyReceipt when the anchor log holds the selected record.
  */
 var REG_ROWS=[
   /* tamper-evident-log */
@@ -1154,6 +1158,29 @@ var REG_CROSSWALK_URL="https://github.com/action-state-group/agent-action-capsul
 
 var _regLastData=null;
 var _regHasReceipt=false;
+var _anchored=false;
+/* Counts record selections, so an earlier record's late render writes nothing. */
+var _detailSeq=0;
+
+/* Removes everything drawn about the record selected before. */
+function clearRecordDetail(){
+  _detailSeq++;
+  [["graphSection","graphContent"],["privlogSection","privlogContent"],["regPanelSection","regPanelMount"]].forEach(function(p){
+    $(p[0]).style.display="none";$(p[1]).innerHTML="";
+  });
+  _regLastData=null;
+  $("parseErr").textContent="";
+}
+
+/* The anchor log answered about the URL's id: the receipt rows go only to
+ * that record, shown with its own body. */
+function applyReceipt(){
+  var data=_regLastData,seq=_detailSeq;
+  if(!_anchored||!data||idOf(unwrapEnvelope(data))!==capsuleId)return;
+  Promise.resolve(_activeIntegrityPromise).then(function(integrity){
+    if(seq===_detailSeq&&integrity&&integrity.ok===true)renderRegPanel(data,true);
+  });
+}
 
 function renderRegPanel(data,hasReceipt){
   _regLastData=data;_regHasReceipt=hasReceipt;
@@ -1754,12 +1781,19 @@ async function renderRitual(bundle,witness){
 
 /* ---------- load + permalink ---------- */
 function loadCapsule(data){
+  clearRecordDetail();
   _activeIntegrityPromise=verifyCapsuleId(data);
   var profile=detectProfile(data);
   var renderer=PROFILE_RENDERERS[profile];
-  if(!renderer){$("parseErr").textContent="Profile not recognised: "+profile;return;}
+  if(!renderer){
+    $("parseErr").textContent="Profile not recognised: "+profile;
+    $("graphContent").innerHTML="<p class='opaque-note'>This page does not recognise this record's profile, so it cannot show its details.</p>";
+    $("graphSection").style.display="block";
+    return;
+  }
   renderer(data);
   renderRegPanel(data,false);
+  applyReceipt();
   try{
     var frag=btoa(unescape(encodeURIComponent(pageStringify(data))));
     history.replaceState(null,"",location.pathname+location.search+"#"+frag);
@@ -1938,6 +1972,8 @@ if(capsuleId){
     .then(function(r){return r.json();})
     .catch(function(ex){return{error:ex.message};})
     .then(function(s){
+      _anchored=!s.error&&!!s.anchored;
+      applyReceipt();
       return Promise.resolve(_activeIntegrityPromise).then(function(integrity){
         var b=$("anchorBanner");
         /* Kept as answered; renderRitual decides which records it speaks for. */
@@ -1963,8 +1999,6 @@ if(capsuleId){
             (s.receipt_verified?" · <span class='anchor-ok'>inclusion proof verified (RFC 9162)</span>":"");
           if(s.logged_at)b.innerHTML+=" · "+safe(s.logged_at);
           b.className="anchor-banner "+_ri.cls;
-          /* upgrade reg panel with tamper-evident-log rows now that receipt is confirmed */
-          if(_regLastData)renderRegPanel(_regLastData,true);
           _redrawWitness(answer);
           /* inclusion-only view: show witnessing facts when no capsule is loaded */
           if(!_capsuleLoaded){
@@ -3279,9 +3313,19 @@ function permalinkBase(){
 }
 
 async function loadBundle(data,fragmentB64u){
+  var err=$("parseErr");
+  /* Refused before anything is written: what is not a list has no record count. */
+  if(!data||!Array.isArray(data.records)){
+    if(err){
+      err.textContent='Bundle not loaded: "records" is missing or is not a list.';
+      if(err.scrollIntoView)err.scrollIntoView({block:"center"});
+    }
+    return;
+  }
+  if(err)err.textContent="";
   _bundleData=data;
   _fragmentB64u=fragmentB64u||encodeFragment(data);
-  var records=data.records||[];
+  var records=data.records;
   var range=data.range||[0,-1];
   var ckpt=data.checkpoint||{};
   /* A v2 bundle's header shows its records alone: it need not carry a range or

@@ -13,6 +13,7 @@ from test_unsigned_records import (  # noqa: F401
     HOSTED,
     SIGNED,
     _bundle,
+    _capsule_id,
     _open,
     _row,
     _unsigned,
@@ -265,3 +266,87 @@ def test_a_link_the_page_writes_carries_the_same_file(tmp_path, entry, name):
     for link in links:
         reopened = _open(tmp_path, scripts, hash=link.split("#", 1)[1])
         _assert_recognised(reopened, name in MM_FILES)
+
+
+# ---------- the record detail follows the selection (issue #158) ----------
+
+UNKNOWN = {"x": 1}  # no renderer
+NOTICE = "This page does not recognise this record's profile, so it cannot show its details."
+RECEIPT_ROW = "tamper-evident-log"
+DETAIL = ["graphContent", "privlogContent", "regPanelMount", "chainPos"]
+SECTIONS = ["graphSection", "privlogSection", "regPanelSection"]
+
+
+def _child(parent):
+    record = _unsigned("act-child")
+    record["chain"] = {"parent_capsule_id": parent["capsule_id"]}
+    record["capsule_id"] = _capsule_id(record)
+    return record
+
+
+def _chain(tmp_path, records, *steps, **op):
+    return _open(tmp_path, CAPSULE, fragment=list(records), ids=["ritualMount", *DETAIL], steps=list(steps), **op)
+
+
+def _assert_unrecognised(view):
+    assert NOTICE in view["graphContent"] and SIGNED["capsule_id"] not in view["graphContent"]
+    assert view["privlogContent"] == "" and view["regPanelMount"] == ""
+    assert [view["display"][s] for s in SECTIONS] == ["block", "none", "none"]
+
+
+def _assert_detail_of(view, record):
+    assert record["capsule_id"] in view["graphContent"] and NOTICE not in view["graphContent"]
+    assert view["privlogContent"] and view["regPanelMount"]
+    assert [view["display"][s] for s in SECTIONS] == ["block", "block", "block"]
+
+
+@pytest.mark.parametrize("away,back", [
+    ({"row": 1}, {"row": 0}),
+    ({"click": "chainNextBtn"}, {"click": "chainPrevBtn"}),
+], ids=["rows", "previous-next"])
+def test_an_unrecognised_record_shows_nothing_of_the_one_before(tmp_path, away, back):
+    page = _chain(tmp_path, [SIGNED, UNKNOWN], {"snapshot": True}, away, {"snapshot": True}, back)
+    before, there = page["snapshots"]
+    _assert_detail_of(before, SIGNED)
+    _assert_unrecognised(there)
+    _assert_detail_of(page, SIGNED)
+
+
+def test_an_unrecognised_first_record_says_so(tmp_path):
+    page = _chain(tmp_path, [UNKNOWN, SIGNED], {"snapshot": True}, {"click": "chainNextBtn"})
+    _assert_unrecognised(page["snapshots"][0])
+    _assert_detail_of(page, SIGNED)
+
+
+def test_a_graph_node_still_selects_the_record_it_names(tmp_path):
+    page = _chain(tmp_path, [SIGNED, _child(SIGNED)], {"row": 1}, {"node": SIGNED["capsule_id"]})
+    assert page["chainPos"] == "1 of 2"
+    _assert_detail_of(page, SIGNED)
+
+
+def test_a_render_that_ends_after_the_move_writes_nothing(tmp_path):
+    page = _chain(tmp_path, [UNKNOWN, SIGNED], {"holdDetail": True}, {"row": 1}, {"row": 0},
+                  {"releaseDetail": True}, {"snapshot": True}, {"row": 1})
+    _assert_unrecognised(page["snapshots"][0])
+    _assert_detail_of(page, SIGNED)
+
+
+def test_a_mandate_does_not_keep_the_privilege_log_of_the_record_before(tmp_path):
+    page = _chain(tmp_path, [SIGNED, MANDATES[0]], {"row": 1})
+    assert page["privlogContent"] == "" and page["display"]["privlogSection"] == "none"
+
+
+@pytest.mark.parametrize("answered_on", [0, 1, 2, 3], ids=["its-record", "unrecognised", "another-record", "altered"])
+def test_the_receipt_rows_go_only_to_the_urls_record(tmp_path, answered_on):
+    altered = {**SIGNED, "action_type": "act-altered"}  # the URL's id on another body
+    records = [SIGNED, UNKNOWN, OTHER, altered]
+    # the first look is taken as the answer lands, before anything is selected again
+    steps = [{"row": answered_on}, {"anchor": ANCHORED}, {"snapshot": True}]
+    for i in range(len(records)):
+        steps += [{"row": i}, {"snapshot": True}]
+    landed, own, unknown, other, changed = _chain(tmp_path, records, *steps, capsuleId=URL_ID)["snapshots"]
+    assert (RECEIPT_ROW in landed["regPanelMount"]) == (answered_on == 0)
+    assert RECEIPT_ROW in own["regPanelMount"]
+    _assert_unrecognised(unknown)
+    for view in (other, changed):
+        assert view["regPanelMount"] and RECEIPT_ROW not in view["regPanelMount"]

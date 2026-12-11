@@ -8,10 +8,13 @@
 //  "ids": [...], "capsuleId": "<the /v/ URL id>", "steps": [{"paste": "<json>"} |
 //  {"anchor": <anchor-status answer>} | {"holdRender": true} | {"release": true}]}. Steps act after the page has loaded,
 //  as a reader does: paste and click Load, click a copy-link button
-//  ({"click": "<id>"}), or let the anchor call answer.
+//  ({"click": "<id>"}), click a chain row ({"row": 1}) or a prior-capsule graph
+//  node ({"node": "<capsule_id>"}), drop a file ({"drop": "<its text>"}), hold
+//  the next record detail render ({"holdDetail": true} / {"releaseDetail": true}),
+//  keep what the page shows now ({"snapshot": true}), or let the anchor call answer.
 // "hash" is a fragment taken as written and "dropped" a file's text handed over
 // by the landing page. The output's "url" is the address the page last wrote,
-// "copied" the link last copied.
+// "copied" the link last copied and "copies" how many were.
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
 
@@ -41,24 +44,43 @@ const element = () => ({
   setAttribute: () => {}, getAttribute: () => "", appendChild: () => {},
   querySelectorAll: () => [], querySelector: () => null,
 });
+// The rows and graph nodes a page wires up, found in the HTML it wrote.
+const rows = [];
+elements.chainTableContent = { ...element(), querySelectorAll() {
+  rows.length = 0;
+  for (const [, idx] of this.innerHTML.matchAll(/data-idx='(\d+)'/g))
+    rows.push({ ...element(), listeners: {}, getAttribute: () => idx });
+  return rows;
+} };
+let nodes = {};
+const graphNodes = () => {
+  nodes = {};
+  return [...(elements.graphContent?.innerHTML || "").matchAll(/<div class='gn gn-capsule[^']*'>.*?<code class='gn-digest'>([^<]*)<\/code>/g)]
+    .map(([, digest]) => (nodes[digest] = { ...element(), listeners: {},
+      querySelector: () => ({ textContent: digest, style: {} }) }));
+};
+const documentListeners = {};
+globalThis.FileReader = class {
+  readAsText(file) { setTimeout(() => { this.result = file.text; this.onload(); }, 0); }
+};
 globalThis.window = globalThis;
 globalThis.document = {
   getElementById: (id) => (elements[id] ||= element()),
-  addEventListener: () => {},
-  querySelectorAll: () => [],
+  addEventListener: (type, fn) => { documentListeners[type] = fn; },
+  querySelectorAll: (selector) => (selector === ".gn-capsule" ? graphNodes() : []),
   querySelector: () => null,
   body: { ...element(), getAttribute: () => op.capsuleId || null },
   createElement: element,
 };
 globalThis.location = { hash: "", pathname: op.bundle ? "/bundle" : "/v/x", search: "", origin: "http://verify.example", protocol: "http:" };
-let url = "", copied = "";
+let url = "", copied = "", copies = 0;
 // as in a browser, replaceState moves location.hash with the address
 globalThis.history = { replaceState: (state, title, to) => {
   url = to;
   if (to.includes("#")) location.hash = to.slice(to.indexOf("#"));
 } };
 Object.defineProperty(globalThis, "navigator", { configurable: true,
-  value: { clipboard: { writeText: async (text) => { copied = text; } } } });
+  value: { clipboard: { writeText: async (text) => { copied = text; copies++; } } } });
 if (op.dropped !== undefined) {
   let held = op.dropped;
   globalThis.sessionStorage = { getItem: () => held, removeItem: () => { held = null; }, setItem: () => {} };
@@ -94,7 +116,14 @@ async function settle() {
   }
 }
 await settle();
-let release = null;
+const shown = (id) => (elements[id]?.innerHTML || "") || (elements[id]?.textContent || "");
+const view = () => ({
+  ...Object.fromEntries(op.ids.map((id) => [id, shown(id)])),
+  display: Object.fromEntries(Object.entries(elements).map(([id, el]) => [id, el.style.display || ""])),
+  url, copied, copies,
+});
+const snapshots = [];
+let release = null, releaseDetail = null;
 for (const step of op.steps || []) {
   if (step.holdRender) {
     // the next render stops at its first await after hashing, until released
@@ -109,6 +138,25 @@ for (const step of op.steps || []) {
       } };
   } else if (step.release) {
     release();
+  } else if (step.holdDetail) {
+    const real = globalThis.AacCrypto;
+    const gate = new Promise((resolve) => { releaseDetail = resolve; });
+    globalThis.AacCrypto = { ...real, verifyDisclosureEnvelope: async (...args) => {
+      globalThis.AacCrypto = real;
+      await gate;
+      return real.verifyDisclosureEnvelope(...args);
+    } };
+  } else if (step.releaseDetail) {
+    releaseDetail();
+  } else if ("row" in step) {
+    rows[step.row].listeners.click.call(rows[step.row]);
+  } else if ("node" in step) {
+    nodes[step.node].listeners.click();
+  } else if ("drop" in step) {
+    documentListeners.drop({ preventDefault: () => {},
+      dataTransfer: { files: [{ size: step.drop.length, text: step.drop }] } });
+  } else if (step.snapshot) {
+    snapshots.push(view());
   } else if ("paste" in step) {
     document.getElementById("capsuleJson").value = step.paste;
     document.getElementById("bundleJson").value = step.paste;
@@ -121,9 +169,8 @@ for (const step of op.steps || []) {
   // "noWait" lets the next step overtake the renders this one started
   if (!step.noWait) await settle();
 }
-const shown = (id) => (elements[id]?.innerHTML || "") || (elements[id]?.textContent || "");
 process.stdout.write(JSON.stringify({
-  ...Object.fromEntries(op.ids.map((id) => [id, shown(id)])),
+  ...view(),
+  snapshots,
   ritualDisplay: elements.ritualSection?.style.display || "",
-  url, copied,
 }));

@@ -345,3 +345,67 @@ def test_a_browser_that_cannot_verify_says_not_checked_on_the_witness_card(tmp_p
 def test_the_page_draws_the_cross_check_verdict(tmp_path, record, ok, status):
     bundle = {**_bundle(record), "verification": {record["capsule_id"]: {"ok": ok}}}
     assert _row(_open(tmp_path, HOSTED, bundle=bundle), "Cross-check")[0] == status
+
+
+# ---------- records that is not a list is not a bundle (issue #159) ----------
+
+LOAD_ERROR = 'Bundle not loaded: "records" is missing or is not a list.'
+NOT_LISTS = {
+    "length-object": {"length": "7 records · range 1–4 · checkpoint #9"},
+    "string": "seven",
+    "number": 7,
+    "null": None,
+    "missing": ...,
+}
+# the ways input reaches /bundle, as how to hand it the bundle's text
+WAYS_IN = {
+    "paste": lambda t: {"steps": [{"paste": t}]},
+    "link": lambda t: {"hash": base64.urlsafe_b64encode(t.encode()).decode().rstrip("="), "steps": []},
+    "dropped-json": lambda t: {"steps": [{"drop": t}]},
+    "dropped-page": lambda t: {"steps": [{"drop": f"<script>window.__BUNDLE__ = {t};</script>"}]},
+    "handed-over": lambda t: {"dropped": t, "steps": []},
+}
+
+
+def _with_records(version, records):
+    bundle = copy.deepcopy(FIXTURE) if version == "v2" else {"range": [1, 4], "checkpoint": {"tree_size": 9}}
+    bundle.pop("records", None)
+    if records is not ...:
+        bundle["records"] = records
+    return json.dumps(bundle)
+
+
+@pytest.mark.parametrize("way", WAYS_IN)
+@pytest.mark.parametrize("version", ["v1", "v2"])
+@pytest.mark.parametrize("name", NOT_LISTS)
+def test_a_bundle_whose_records_is_not_a_list_is_not_loaded(tmp_path, name, version, way):
+    op = WAYS_IN[way](_with_records(version, NOT_LISTS[name]))
+    op["steps"] = [*op["steps"], {"click": "copyLinkBtn"}]
+    page = _open(tmp_path, HOSTED, ids=[*IDS, "parseErr"], **op)
+    assert page["parseErr"] == LOAD_ERROR
+    assert [page[i] for i in IDS] == [""] * len(IDS)
+    assert page["url"] == "" and page["copied"] == ""
+
+
+@pytest.mark.parametrize("version", ["v1", "v2"])
+def test_a_refused_bundle_leaves_the_loaded_one_and_the_next_load_clears_the_error(tmp_path, version):
+    good = json.dumps(FIXTURE)
+    bad = _with_records(version, NOT_LISTS["length-object"])
+    page = _open(tmp_path, HOSTED, ids=[*IDS, "parseErr"], steps=[
+        {"paste": good}, {"click": "copyLinkBtn"}, {"snapshot": True},
+        {"drop": bad}, {"click": "copyLinkBtn"}, {"snapshot": True},
+    ])
+    loaded, refused = page["snapshots"]
+    assert refused["parseErr"] == LOAD_ERROR
+    assert refused["bundleSummary"] == loaded["bundleSummary"] == "1 record"
+    assert loaded["url"] and loaded["copied"]
+    assert (loaded["copies"], refused["copies"]) == (1, 2)  # the button still copies
+    assert (refused["url"], refused["copied"]) == (loaded["url"], loaded["copied"])
+    again = _open(tmp_path, HOSTED, ids=[*IDS, "parseErr"], steps=[{"paste": bad}, {"paste": good}])
+    assert again["parseErr"] == "" and again["bundleSummary"] == "1 record"
+
+
+def test_an_empty_list_of_records_still_loads(tmp_path):
+    page = _open(tmp_path, HOSTED, ids=[*IDS, "parseErr"], steps=[{"paste": _with_records("v1", [])}])
+    assert page["parseErr"] == ""
+    assert page["bundleSummary"] == "0 records · range 1–4 · checkpoint #9"
