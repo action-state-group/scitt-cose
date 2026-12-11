@@ -409,3 +409,75 @@ def test_an_empty_list_of_records_still_loads(tmp_path):
     page = _open(tmp_path, HOSTED, ids=[*IDS, "parseErr"], steps=[{"paste": _with_records("v1", [])}])
     assert page["parseErr"] == ""
     assert page["bundleSummary"] == "0 records · range 1–4 · checkpoint #9"
+
+
+# ---------- only the newest accepted load writes /bundle (issue #162) ----------
+
+OLDER = json.dumps(_bundle(SIGNED, _unsigned()))
+NEWER = json.dumps(FIXTURE)
+LOAD_IDS = [*IDS, "parseErr", "witnessMount", "permalinkText"]
+COPY = {"click": "copyLinkBtn"}
+
+
+def _loads(tmp_path, *steps):
+    return _open(tmp_path, HOSTED, ids=LOAD_IDS, steps=list(steps))
+
+
+def _assert_shows(page, count):
+    assert page["bundleSummary"].startswith(f"{count} record"), page["bundleSummary"]
+    assert len(_notes(page)) == count
+
+
+def _alone(tmp_path, text):
+    return _loads(tmp_path, {"paste": text}, COPY)
+
+
+def test_an_older_load_that_finishes_last_writes_nothing(tmp_path):
+    page = _loads(tmp_path, {"holdRender": True}, {"paste": OLDER}, {"paste": NEWER}, {"release": True}, COPY)
+    _assert_shows(page, 1)
+    alone = _alone(tmp_path, NEWER)
+    assert (page["url"], page["copied"]) == (alone["url"], alone["copied"])
+
+
+def test_the_loaded_bundle_stays_whole_while_a_newer_one_is_checked(tmp_path):
+    page = _loads(tmp_path, {"paste": NEWER}, COPY, {"snapshot": True},
+                  {"holdRender": True}, {"paste": OLDER}, COPY, {"snapshot": True}, {"release": True}, COPY)
+    before, during = page["snapshots"]
+    for key in (*LOAD_IDS, "url", "copied"):
+        assert during[key] == before[key], key
+    _assert_shows(page, 2)
+    assert page["copied"] == _alone(tmp_path, OLDER)["copied"] != before["copied"]
+
+
+@pytest.mark.parametrize("refused", [
+    json.dumps({"records": "seven"}), json.dumps({"records": [None]}),
+], ids=["not-a-list", "a-null-record"])
+def test_a_refused_input_leaves_the_load_in_flight_alone(tmp_path, refused):
+    page = _loads(tmp_path, {"holdRender": True}, {"paste": OLDER}, {"paste": refused}, {"release": True}, COPY)
+    _assert_shows(page, 2)
+    assert page["parseErr"].startswith("Bundle not loaded")
+    assert page["copied"] == _alone(tmp_path, OLDER)["copied"]
+
+
+@pytest.mark.parametrize("ending", ["releaseRead", "failRead"])
+def test_a_file_read_that_ends_after_a_newer_load_writes_nothing(tmp_path, ending):
+    page = _loads(tmp_path, {"holdRead": True}, {"drop": OLDER}, {"drop": NEWER}, {ending: True})
+    _assert_shows(page, 1)
+    assert page["parseErr"] == ""
+
+
+def test_a_refused_file_does_not_cancel_an_earlier_read(tmp_path):
+    page = _loads(tmp_path, {"holdRead": True}, {"drop": OLDER}, {"drop": "not json"}, {"releaseRead": True})
+    _assert_shows(page, 2)
+
+
+def test_a_new_bundle_does_not_keep_the_last_witness_card(tmp_path):
+    page = _loads(tmp_path, {"paste": NEWER}, {"snapshot": True}, {"holdWitness": True}, {"paste": OLDER})
+    assert page["snapshots"][0]["witnessMount"]
+    assert page["witnessMount"] == ""
+
+
+def test_a_download_saves_the_bundle_shown_at_the_click(tmp_path):
+    page = _loads(tmp_path, {"paste": NEWER}, COPY, {"holdShell": True}, {"click": "downloadBtn"},
+                  {"paste": OLDER}, {"releaseShell": True})
+    assert page["downloaded"] == "shell:" + page["copied"].split("#", 1)[1]

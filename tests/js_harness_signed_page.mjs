@@ -12,6 +12,10 @@
 //  node ({"node": "<capsule_id>"}), drop a file ({"drop": "<its text>"}), hold
 //  the next record detail render ({"holdDetail": true} / {"releaseDetail": true}),
 //  keep what the page shows now ({"snapshot": true}), or let the anchor call answer.
+//  On /bundle: hold the next file read ({"holdRead": true}, then {"releaseRead": true}
+//  or {"failRead": true}), hold the offline-shell fetch ({"holdShell": true} /
+//  {"releaseShell": true}; "downloaded" is the file saved), or make every later
+//  witness check never answer ({"holdWitness": true}).
 // "hash" is a fragment taken as written and "dropped" a file's text handed over
 // by the landing page. The output's "url" is the address the page last wrote,
 // "copied" the link last copied and "copies" how many were.
@@ -60,17 +64,26 @@ const graphNodes = () => {
       querySelector: () => ({ textContent: digest, style: {} }) }));
 };
 const documentListeners = {};
+let holdNextRead = false, heldRead = null;
 globalThis.FileReader = class {
-  readAsText(file) { setTimeout(() => { this.result = file.text; this.onload(); }, 0); }
+  readAsText(file) {
+    const done = () => { this.result = file.text; this.onload(); };
+    if (!holdNextRead) { setTimeout(done, 0); return; }
+    holdNextRead = false;
+    heldRead = { done, fail: () => this.onerror() };
+  }
 };
+let downloaded = "";
+URL.createObjectURL = (blob) => { blob.text().then((text) => { downloaded = text; }); return "blob:x"; };
+URL.revokeObjectURL = () => {};
 globalThis.window = globalThis;
 globalThis.document = {
   getElementById: (id) => (elements[id] ||= element()),
   addEventListener: (type, fn) => { documentListeners[type] = fn; },
   querySelectorAll: (selector) => (selector === ".gn-capsule" ? graphNodes() : []),
   querySelector: () => null,
-  body: { ...element(), getAttribute: () => op.capsuleId || null },
-  createElement: element,
+  body: { ...element(), getAttribute: () => op.capsuleId || null, removeChild: () => {} },
+  createElement: () => ({ ...element(), click: () => {} }),
 };
 globalThis.location = { hash: "", pathname: op.bundle ? "/bundle" : "/v/x", search: "", origin: "http://verify.example", protocol: "http:" };
 let url = "", copied = "", copies = 0;
@@ -120,10 +133,10 @@ const shown = (id) => (elements[id]?.innerHTML || "") || (elements[id]?.textCont
 const view = () => ({
   ...Object.fromEntries(op.ids.map((id) => [id, shown(id)])),
   display: Object.fromEntries(Object.entries(elements).map(([id, el]) => [id, el.style.display || ""])),
-  url, copied, copies,
+  url, copied, copies, downloaded,
 });
 const snapshots = [];
-let release = null, releaseDetail = null;
+let release = null, releaseDetail = null, releaseShell = null;
 for (const step of op.steps || []) {
   if (step.holdRender) {
     // the next render stops at its first await after hashing, until released
@@ -148,6 +161,20 @@ for (const step of op.steps || []) {
     } };
   } else if (step.releaseDetail) {
     releaseDetail();
+  } else if (step.holdRead) {
+    holdNextRead = true;
+  } else if (step.releaseRead) {
+    heldRead.done();
+  } else if (step.failRead) {
+    heldRead.fail();
+  } else if (step.holdShell) {
+    globalThis.fetch = () => new Promise((resolve) => {
+      releaseShell = () => resolve({ text: async () => "shell:@@BUNDLE_FRAGMENT@@" });
+    });
+  } else if (step.releaseShell) {
+    releaseShell();
+  } else if (step.holdWitness) {
+    globalThis.WitnessCheck = { ...globalThis.WitnessCheck, checkWitnessEvidence: () => new Promise(() => {}) };
   } else if ("row" in step) {
     rows[step.row].listeners.click.call(rows[step.row]);
   } else if ("node" in step) {

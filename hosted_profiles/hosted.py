@@ -1836,6 +1836,7 @@ $("loadBtn").addEventListener("click",function(){
     /* The pasted input replaces whatever the fragment left on the page. */
     _fragData=data;_bundle=null;_bundleWitness=null;_renderSeq++;
     $("ritualSection").style.display="none";$("chainNav").style.display="none";
+    drawAnchorBanner();
     loadCapsule(data);
     var rb=_ritualBundle();if(rb)renderRitual(rb,null);
   }
@@ -1959,14 +1960,59 @@ if(hash){
   }catch(ex){}
 }
 
+/* The banner is about the URL's capsule_id, so it is judged on the loaded
+ * records that state that id, whatever record is selected. With a body on the
+ * page it goes green only if one of them was checked and none failed: the id
+ * being in the log proves nothing about bytes nobody checked. */
+var _anchorAnswer=null,_bannerSeq=0;
+function _showBanner(cls,html){var b=$("anchorBanner");b.innerHTML=html;b.className="anchor-banner "+cls;}
+function drawAnchorBanner(){
+  var s=_anchorAnswer;if(!s)return;
+  var seq=++_bannerSeq;
+  var loaded=!!_bundle||_fragData!==null;
+  var own=(_ritualBundle()||[]).filter(function(r){return _isRecord(r)&&idOf(unwrapEnvelope(r))===capsuleId;});
+  /* nothing said about the body before stays up while this one is hashed */
+  _showBanner("anchor-loading","Checking anchor status…");
+  var inclusion=$("inclusionSection");if(inclusion)inclusion.style.display="none";
+  return Promise.all(own.map(verifyCapsuleId)).then(function(results){
+    if(seq!==_bannerSeq)return;
+    var bad=results.filter(function(r){return r.ok===false;})[0];
+    if(bad){
+      _showBanner("anchor-fail","<span class='anchor-fail'>✕ CAPSULE ID MISMATCH</span> — this body does not hash to its stated <code>capsule_id</code>"
+        +"<div class='anchor-fail-detail'>stated&nbsp;&nbsp;<code>"+safe(bad.stated)+"</code><br>recomputed <code>"+safe(bad.recomputed||"(could not be computed)")+"</code></div>");
+      return;
+    }
+    if(s.error){
+      _showBanner("anchor-offline","<span class='anchor-offline'>Anchor unreachable</span> — witness check skipped, not failed: "+safe(s.error));
+      return;
+    }
+    var _ri=rungInfo(s.rung);
+    if(!s.anchored){
+      _showBanner(_ri.cls,"<span class='"+_ri.innerCls+"'>"+_ri.label+"</span>");
+      return;
+    }
+    if(loaded&&!results.some(function(r){return r.ok===true;})){
+      _showBanner("anchor-offline","<span class='anchor-offline'>In the anchor log, not checked here</span> — log index <code>"+s.log_index+"</code> holds the id in this address, but no record shown here with that id could be checked");
+      return;
+    }
+    _showBanner(_ri.cls,"<span class='"+_ri.innerCls+"'>✓ "+_ri.label+"</span> log index <code>"+s.log_index+"</code>"
+      +(s.receipt_verified?" · <span class='anchor-ok'>inclusion proof verified (RFC 9162)</span>":"")
+      +(s.logged_at?" · "+safe(s.logged_at):""));
+    /* inclusion-only view: show witnessing facts when no capsule is loaded */
+    if(!_capsuleLoaded&&inclusion){
+      $("inclDigest").textContent=capsuleId;
+      $("inclLeaf").textContent=s.leaf_index!=null?s.leaf_index:"—";
+      $("inclTree").textContent=s.tree_size!=null?s.tree_size:"—";
+      $("inclReceipt").innerHTML=s.receipt_verified?"<span class='anchor-ok'>✓ verified (RFC 9162 SHA-256)</span>":"<span class='anchor-none'>unverified</span>";
+      inclusion.style.display="block";
+      if(document.title)document.title="Entry "+capsuleId.slice(0,8)+"… — Witnessed";
+    }
+  });
+}
+
 /* anchor status fetch, deferred to here (after both the single-fragment and
- * bundle-array autoload blocks above) so _activeIntegrityPromise already
- * reflects whichever capsule ended up focal by the time this Promise chain
- * reads it. Gated on capsule-body integrity: a capsule_id that does not
- * recompute from its own fragment body must never show the green "anchored"
- * banner, no matter what the anchor log says about that id -- the id being
- * logged proves nothing about the (possibly altered) body sitting in this
- * fragment. */
+ * bundle-array autoload blocks above) so the answer is judged on what they
+ * loaded. */
 if(capsuleId){
   fetch("/anchor-status/"+capsuleId)
     .then(function(r){return r.json();})
@@ -1974,56 +2020,15 @@ if(capsuleId){
     .then(function(s){
       _anchored=!s.error&&!!s.anchored;
       applyReceipt();
-      return Promise.resolve(_activeIntegrityPromise).then(function(integrity){
-        var b=$("anchorBanner");
-        /* Kept as answered; renderRitual decides which records it speaks for. */
-        var answer=s.error?{reachable:false}:s.anchored?
-          {held:1,configured:1,reachable:true,verified:s.receipt_verified!==false}:
-          {held:0,configured:1,reachable:true};
-        if(integrity&&integrity.ok===false){
-          b.innerHTML="<span class='anchor-fail'>✕ CAPSULE ID MISMATCH</span> — this body does not hash to its stated <code>capsule_id</code>"
-            +"<div class='anchor-fail-detail'>stated&nbsp;&nbsp;<code>"+safe(integrity.stated)+"</code><br>recomputed <code>"+safe(integrity.recomputed||"(could not be computed)")+"</code></div>";
-          b.className="anchor-banner anchor-fail";
-          _redrawWitness(answer);
-          return;
-        }
-        if(s.error){
-          b.innerHTML="<span class='anchor-offline'>Anchor unreachable</span> — witness check skipped, not failed: "+safe(s.error);
-          b.className="anchor-banner anchor-offline";
-          _redrawWitness(answer);
-          return;
-        }
-        var _ri=rungInfo(s.rung);
-        if(s.anchored){
-          b.innerHTML="<span class='"+_ri.innerCls+"'>✓ "+_ri.label+"</span> log index <code>"+s.log_index+"</code>"+
-            (s.receipt_verified?" · <span class='anchor-ok'>inclusion proof verified (RFC 9162)</span>":"");
-          if(s.logged_at)b.innerHTML+=" · "+safe(s.logged_at);
-          b.className="anchor-banner "+_ri.cls;
-          _redrawWitness(answer);
-          /* inclusion-only view: show witnessing facts when no capsule is loaded */
-          if(!_capsuleLoaded){
-            var _iSec=$("inclusionSection");
-            if(_iSec){
-              $("inclDigest").textContent=capsuleId;
-              $("inclLeaf").textContent=s.leaf_index!=null?s.leaf_index:"—";
-              $("inclTree").textContent=s.tree_size!=null?s.tree_size:"—";
-              var _rv=s.receipt_verified;
-              $("inclReceipt").innerHTML=_rv?"<span class='anchor-ok'>✓ verified (RFC 9162 SHA-256)</span>":"<span class='anchor-none'>unverified</span>";
-              _iSec.style.display="block";
-              if(document.title)document.title="Entry "+capsuleId.slice(0,8)+"… — Witnessed";
-            }
-          }
-        }else{
-          b.innerHTML="<span class='"+_ri.innerCls+"'>"+_ri.label+"</span>";
-          b.className="anchor-banner "+_ri.cls;
-          _redrawWitness(answer);
-        }
-      });
+      _anchorAnswer=s;
+      /* Kept as answered; renderRitual decides which records it speaks for. */
+      _redrawWitness(s.error?{reachable:false}:s.anchored?
+        {held:1,configured:1,reachable:true,verified:s.receipt_verified!==false}:
+        {held:0,configured:1,reachable:true});
+      return drawAnchorBanner();
     })
     .catch(function(ex){
-      var b=$("anchorBanner");
-      b.innerHTML="<span class='anchor-offline'>Anchor unreachable</span> — witness check skipped, not failed: "+safe(ex.message);
-      b.className="anchor-banner anchor-offline";
+      _showBanner("anchor-offline","<span class='anchor-offline'>Anchor unreachable</span> — witness check skipped, not failed: "+safe(ex.message));
       _redrawWitness({reachable:false});
     });
 }
@@ -3306,25 +3311,33 @@ function useWitnessList(list,name){
 
 /* ---------- load + permalink + offline download ---------- */
 var _bundleData=null,_fragmentB64u=null;
+/* Each input takes a number as it arrives (a dropped file before it is read).
+ * Only the newest one accepted writes the page; a refused one takes nothing
+ * from the load under way. */
+var _inputSeq=0,_acceptedSeq=0;
 
 function permalinkBase(){
   if(location.protocol==="file:"||location.protocol==="blob:")return "https://verify.agentactioncapsule.org/bundle";
   return location.origin+location.pathname;
 }
 
-async function loadBundle(data,fragmentB64u){
+function refuseBundle(why){
+  var err=$("parseErr");
+  if(!err)return;
+  err.textContent="Bundle not loaded: "+why;
+  if(err.scrollIntoView)err.scrollIntoView({block:"center"});
+}
+
+/* Everything is checked first and then written in one step, so until then the
+ * page, its links and its address stay those of the bundle loaded before. */
+async function loadBundle(data,fragmentB64u,ticket){
   var err=$("parseErr");
   /* Refused before anything is written: what is not a list has no record count. */
-  if(!data||!Array.isArray(data.records)){
-    if(err){
-      err.textContent='Bundle not loaded: "records" is missing or is not a list.';
-      if(err.scrollIntoView)err.scrollIntoView({block:"center"});
-    }
-    return;
-  }
+  if(!data||!Array.isArray(data.records)){ refuseBundle('"records" is missing or is not a list.'); return; }
+  if(data.records.indexOf(null)>=0){ refuseBundle('"records" holds a null entry.'); return; }
+  var fragment=fragmentB64u||encodeFragment(data);
+  var seq=_acceptedSeq=ticket||++_inputSeq;
   if(err)err.textContent="";
-  _bundleData=data;
-  _fragmentB64u=fragmentB64u||encodeFragment(data);
   var records=data.records;
   var range=data.range||[0,-1];
   var ckpt=data.checkpoint||{};
@@ -3332,34 +3345,44 @@ async function loadBundle(data,fragmentB64u){
    * a tree size. */
   var v2=data.bundle_kind==="evidence-bundle/v2";
 
+  var integrity,grades,privlog,completeness,ritual;
+  try{
+    integrity=await Promise.all(records.map(verifyCapsuleId));
+    grades=await gradeProducerSignatures(records);
+    privlog=await buildBundlePrivlog(records,data.disclosures);
+    completeness=await checkCompleteness(data);
+    var crossCheck=await crossCheckSelfReport(data,records,integrity,grades);
+    ritual=await evaluateBundleRitual(records,completeness,crossCheck,integrity,data.disclosures,grades);
+  }catch(ex){
+    if(seq===_acceptedSeq)refuseBundle(ex.message);
+    return;
+  }
+  if(seq!==_acceptedSeq)return;
+
+  _bundleData=data;
+  _fragmentB64u=fragment;
+  /* the witness card fills in later: none of the last bundle's stays up */
+  ["privlogContent","recordsTableContent","completenessMount","ritualMount","witnessMount"].forEach(function(id){
+    $(id)&&($(id).innerHTML="");
+  });
+  $("privlogSection")&&($("privlogSection").style.display="none");
   $("emptyState")&&($("emptyState").style.display="none");
   $("pasteSection")&&($("pasteSection").style.display="none");
 
   var summaryEl=$("bundleSummary");
-  function header(without){
-    summaryEl.textContent=records.length+" record"+(records.length===1?"":"s")+
-      (without?" ("+without+" without a verified producer signature)":"")+
-      (v2?"":" · range "+range[0]+"–"+range[1]+
-      " · checkpoint #"+(ckpt.tree_size!=null?ckpt.tree_size:"?"));
-  }
-  if(summaryEl)header(0);
+  var without=grades.filter(function(g){return g!=="signed";}).length;
+  if(summaryEl)summaryEl.textContent=records.length+" record"+(records.length===1?"":"s")+
+    (without?" ("+without+" without a verified producer signature)":"")+
+    (v2?"":" · range "+range[0]+"–"+range[1]+
+    " · checkpoint #"+(ckpt.tree_size!=null?ckpt.tree_size:"?"));
   var permalinkEl=$("permalinkText");
   if(permalinkEl)permalinkEl.textContent=permalinkBase()+"#"+_fragmentB64u.slice(0,24)+"…";
   var dl=$("downloadBtn");if(dl){dl.disabled=false;dl.style.opacity="1";}
   var cp=$("copyLinkBtn");if(cp){cp.disabled=false;cp.style.opacity="1";}
 
-  var integrity=await Promise.all(records.map(verifyCapsuleId));
-  var grades=await gradeProducerSignatures(records);
-  if(summaryEl)header(grades.filter(function(g){return g!=="signed";}).length);
-
-  var privlog=await buildBundlePrivlog(records,data.disclosures);
   renderPrivlog(privlog);
   renderRecordsTable(records,integrity,data,grades);
-
-  var completeness=await checkCompleteness(data);
   renderCompletenessCard(completeness);
-  var crossCheck=await crossCheckSelfReport(data,records,integrity,grades);
-  var ritual=await evaluateBundleRitual(records,completeness,crossCheck,integrity,data.disclosures,grades);
   renderRitual(ritual);
   renderWitness();
 
@@ -3372,19 +3395,20 @@ async function loadBundle(data,fragmentB64u){
  * writes; its JSON is script-safe: <, > and & are \u-escaped). Read with
  * FileReader and checked here: nothing is uploaded. The landing page hands a
  * file it was given over in sessionStorage (same origin, this tab only). */
-function loadDroppedText(text){
+function loadDroppedText(text,ticket){
   var value;
   try{ value=extractDroppedBundle(text); }
   catch(ex){ $("parseErr")&&($("parseErr").textContent="Dropped file: "+ex.message); return; }
   $("parseErr")&&($("parseErr").textContent="");
-  loadBundle(value);
+  loadBundle(value,undefined,ticket);
 }
 function readDroppedFile(file){
   if(!file)return;
   if(file.size>DROPPED_MAX_BYTES){ $("parseErr")&&($("parseErr").textContent="Dropped file: larger than 16 MiB; not read"); return; }
-  var reader=new FileReader();
-  reader.onload=function(){ loadDroppedText(String(reader.result)); };
-  reader.onerror=function(){ $("parseErr")&&($("parseErr").textContent="Dropped file: could not be read"); };
+  var reader=new FileReader(),ticket=++_inputSeq;
+  /* a read that ends after a newer input was accepted says nothing */
+  reader.onload=function(){ if(ticket>_acceptedSeq)loadDroppedText(String(reader.result),ticket); };
+  reader.onerror=function(){ if(ticket>_acceptedSeq&&$("parseErr"))$("parseErr").textContent="Dropped file: could not be read"; };
   reader.readAsText(file);
 }
 if(typeof document!=="undefined"&&document.addEventListener){
@@ -3432,9 +3456,11 @@ $("copyLinkBtn")&&$("copyLinkBtn").addEventListener("click",function(){
 });
 
 $("downloadBtn")&&$("downloadBtn").addEventListener("click",function(){
-  if(!_fragmentB64u)return;
+  /* the bundle shown at the click, whatever loads while the shell is fetched */
+  var fragment=_fragmentB64u;
+  if(!fragment)return;
   fetch("/bundle/offline-shell").then(function(r){return r.text();}).then(function(html){
-    var out=html.replace("@@BUNDLE_FRAGMENT@@",_fragmentB64u);
+    var out=html.replace("@@BUNDLE_FRAGMENT@@",fragment);
     var blob=new Blob([out],{type:"text/html"});
     var a=document.createElement("a");
     a.href=URL.createObjectURL(blob);
@@ -3838,11 +3864,11 @@ def render_capsule_page(capsule_id: str) -> str:
         <tr><td>leaf</td><td id="inclLeaf"></td></tr>
         <tr><td>tree-size</td><td id="inclTree"></td></tr>
         <tr><td>receipt</td><td id="inclReceipt"></td></tr>
-        <tr><td>format</td><td style="color:var(--muted)">unrecognized — opaque bytes</td></tr>
+        <tr><td>format</td><td style="color:var(--muted)">unrecognised — opaque bytes</td></tr>
       </tbody>
     </table>
     <p class="opaque-note">
-      This entry's payload is in an unrecognized format. The witnessing is verified;
+      This entry's payload is in an unrecognised format. The witnessing is verified;
       the bytes are untouched and not displayed here.
       Your format, witnessed, untouched.
     </p>
