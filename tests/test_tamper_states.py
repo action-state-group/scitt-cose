@@ -309,15 +309,23 @@ def test_digest_mismatch_detail_also_names_an_unusable_capsule_id():
     assert "digest_mismatch" in detail and f"record {len(bundle)}: capsule_id" in detail
 
 
+def test_a_binding_carries_no_capsule_id_by_design_and_still_passes():
+    record = {"buyer_capsule": {"capsule_id": "b" * 64}, "seller_capsule": {"capsule_id": "c" * 64}}
+    views = [aac.parse_capsule(record)]
+    assert _stage(aac.evaluate_ritual([record], views).stages, "Integrity").status == "pass"
+    assert [n.note for n in aac.annotate_records([record], views)] == ["verifies"]
+
+
 @pytest.mark.parametrize("record", [
-    {"buyer_capsule": {"capsule_id": "b" * 64}, "seller_capsule": {"capsule_id": "c" * 64}},
     {"vct": "https://vocab.tyche.institute/vct/machine-mandate"},
     *(json.loads(p.read_text()) for p in sorted(MM_DIR.glob("*.json"))
       if p.name == "demo.aep.json" or p.name.startswith("ear-")),
 ])
-def test_inputs_that_carry_no_capsule_id_by_design_still_pass(record):
+def test_a_mandate_has_nothing_to_compare_and_never_passes(record):
     views = [aac.parse_capsule(record)]
-    assert _stage(aac.evaluate_ritual([record], views).stages, "Integrity").status == "pass"
+    stage = _stage(aac.evaluate_ritual([record], views).stages, "Integrity")
+    assert (stage.status, stage.detail) == (
+        "skip", "not checked — 1 record carries no capsule_id, so there is no fingerprint to compare")
     assert [n.note for n in aac.annotate_records([record], views)] == ["verifies"]
 
 

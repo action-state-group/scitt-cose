@@ -90,6 +90,16 @@ def _lacks_usable_id(cap: dict) -> bool:
     return not (binding or is_machine_mandate(c))
 
 
+def _is_bare_mandate(cap: dict) -> bool:
+    """A Machine-Mandate, which carries no capsule_id by design: nothing to compare."""
+    c = _unwrap(cap)
+    if not isinstance(c, dict) or "capsule_id" in c:
+        return False
+    from .machine_mandate import is_machine_mandate  # lazy to avoid circular
+
+    return is_machine_mandate(c)
+
+
 def _unusable_id_detail(capsules: list[dict]) -> str:
     """Name the records with no usable id, or ``""``. Same words as the
     pages' ``unusableIdDetail()``."""
@@ -581,6 +591,12 @@ def evaluate_ritual(
         )
     elif unusable:
         stages.append(RitualStage("Integrity", "fail", unusable))
+    elif bare := sum(_is_bare_mandate(c) for c in capsules):
+        stages.append(RitualStage(
+            "Integrity", "skip",
+            f"not checked — {bare} record{' carries' if bare == 1 else 's carry'} no capsule_id, "
+            "so there is no fingerprint to compare",
+        ))
     else:
         stages.append(RitualStage("Integrity", "pass", "every record matches its fingerprint"))
 

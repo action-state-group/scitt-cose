@@ -13,7 +13,7 @@ Acceptance cases (see the task brief):
    from the exact same ``BUNDLE_JS``/``MMR_JS`` — checked by asserting the
    offline shell inlines the identical script bodies the hosted routes serve.
 5. Ported AAC helpers (``isH64``/``sh``/``safe``/``KNOWN_TYPES``/``parseAac``/
-   ``_capMismatched``/``findChainGaps``/``annotateRecords``) are byte-for-byte
+   ``findChainGaps``/``annotateRecords``) are byte-for-byte
    identical to their originals in ``CAPSULE_JS`` — a pinned drift guard, not
    an inspection-time claim.
 """
@@ -29,6 +29,7 @@ from pathlib import Path
 from urllib.request import Request, urlopen
 
 import pytest
+from test_unsigned_records import _capsule_id
 
 from hosted_profiles import hosted
 from hosted_profiles.hosted import (
@@ -81,8 +82,8 @@ def test_bundle_js_shared_helpers_match_capsule_js():
     )
 
     chain_end = 'return{note:cites?"cites an altered record":"verifies",isAltered:false,citesAltered:cites};\n  });\n}'
-    assert _slice_between(CAPSULE_JS, "function _capMismatched(cap){", chain_end) == _slice_between(
-        BUNDLE_JS, "function _capMismatched(cap){", chain_end
+    assert _slice_between(CAPSULE_JS, "function findChainGaps(capsules){", chain_end) == _slice_between(
+        BUNDLE_JS, "function findChainGaps(capsules){", chain_end
     )
 
     # capsule_id/JCS parity is no longer an inline-source comparison: both
@@ -535,13 +536,20 @@ def test_summary_note_is_in_plain_words(page_js):
     assert "meta:\"plain-language summary of the fields carried; it adds no check of its own\"" in page_js
 
 
+def _genuine(**compute_attestation):
+    """A record whose body matches its capsule_id, committing the given digests."""
+    record = {k: v for k, v in SIGNED.items() if k not in ("signature", "key_id")}
+    record["model_attestation"] = {"compute_attestation": compute_attestation}
+    record["capsule_id"] = _capsule_id(record)
+    return record
+
+
 @pytestmark_node
 def test_ritual_integrity_stage_fails_on_a_genuine_digest_mismatch(js_paths):
     """End-to-end mutant test at the ritual layer (not just the digest-verify
     unit): a real mismatch must flip the Integrity stage to fail and produce
     a finding naming the field — the ritual banner a recipient actually reads."""
-    tampered = json.loads(json.dumps(CAPSULE_A))
-    tampered["model_attestation"]["compute_attestation"]["agent_input_digest"] = "c" * 64
+    tampered = _genuine(agent_input_digest="c" * 64)
     completeness = {"status": "skip", "detail": "n/a"}
     cross_check = {"status": "pass", "detail": "n/a"}
     disclosures = {tampered["capsule_id"]: {"agent_input": "not the preimage"}}
@@ -560,7 +568,7 @@ def test_ritual_integrity_stage_passes_on_genuine_records(js_paths):
     completeness = {"status": "skip", "detail": "n/a"}
     cross_check = {"status": "pass", "detail": "n/a"}
     got = _run_js(js_paths, {
-        "fn": "evaluateBundleRitual", "records": [CAPSULE_A],
+        "fn": "evaluateBundleRitual", "records": [SIGNED],
         "completeness": completeness, "crossCheck": cross_check,
     })
     integrity = next(s for s in got["stages"] if s["name"] == "Integrity")

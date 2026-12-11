@@ -32,6 +32,7 @@ BAD_IDS = [{}, {"capsule_id": 7}, {"capsule_id": "abc"}, {"capsule_id": {"toStri
 MANDATES = [json.loads(p.read_text()) for p in sorted((Path(__file__).parent / "fixtures" / "mm").glob("*.json"))
             if p.name == "demo.aep.json" or p.name.startswith("ear-")]
 UNUSABLE = "capsule_id is missing or not 64 hex characters"
+NOTHING_TO_COMPARE = "not checked — 1 record carries no capsule_id, so there is no fingerprint to compare"
 
 
 def _paste(value):
@@ -170,11 +171,23 @@ def test_a_binding_of_bare_ids_is_not_checked(tmp_path):
     {"vct": "https://vocab.tyche.institute/vct/machine-mandate"},
     *MANDATES,
 ])
-def test_inputs_that_carry_no_capsule_id_by_design_still_pass(tmp_path, record):
+def test_a_mandate_has_nothing_to_compare_and_never_passes(tmp_path, record):
     page = _open(tmp_path, CAPSULE, steps=[_paste(record)])
-    assert _row(page, "Integrity")[0] == "pass"
+    assert _row(page, "Integrity") == ("skip", NOTHING_TO_COMPARE)
     page = _open(tmp_path, HOSTED, steps=[_paste(_bundle(SIGNED, record))])
-    assert _row(page, "Integrity")[0] == "pass"
+    assert _row(page, "Integrity") == ("skip", NOTHING_TO_COMPARE)
+
+
+def test_two_mandates_are_counted(tmp_path):
+    page = _open(tmp_path, HOSTED, steps=[_paste(_bundle(SIGNED, *MANDATES[:2]))])
+    assert _row(page, "Integrity") == (
+        "skip", "not checked — 2 records carry no capsule_id, so there is no fingerprint to compare")
+
+
+def test_a_failure_wins_over_a_mandate_with_nothing_to_compare(tmp_path):
+    altered = {**SIGNED, "action_type": "act-altered"}
+    page = _open(tmp_path, HOSTED, steps=[_paste(_bundle(altered, MANDATES[0]))])
+    assert _row(page, "Integrity")[0] == "fail"
 
 
 MM_FILES = {p.stem: p.read_text() for p in sorted((Path(__file__).parent / "fixtures" / "mm").glob("*.json"))}
@@ -224,7 +237,7 @@ ENTRIES = {
 def _assert_recognised(page, expected):
     status, detail = _row(page, "Integrity")
     if expected:
-        assert status == "pass", detail
+        assert (status, detail) == ("skip", NOTHING_TO_COMPARE)
     else:
         assert status == "fail" and UNUSABLE in detail, detail
 
@@ -767,3 +780,106 @@ def test_a_fractional_disclosure_is_a_mismatch_on_purpose(tmp_path, page_name):
                    else (HOSTED, {"steps": [_paste(_bundle(binding))]}))
     page = _open(tmp_path, scripts, ids=DETAIL_IDS, **op)
     assert _row(page, "Integrity")[0] == "fail"
+
+
+# ---------- a disclosed value that differs, on both pages (issue #172) ----------
+
+PAYLOAD = "published payload"
+PAYLOAD_DIGEST = hashlib.sha256(json.dumps(PAYLOAD).encode()).hexdigest()
+NO_COMMITMENT = ("not checked — a disclosed value has no committed digest in its record, "
+                 "so it was not compared")
+
+
+def _committing(**compute_attestation):
+    """A signed-format record whose body matches its id, committing the given digests."""
+    record = {**_unsigned("act-commits"), "model_attestation": {"compute_attestation": compute_attestation}}
+    record["capsule_id"] = _capsule_id(record)
+    return record
+
+
+def _disclosed_on_both_pages(record, disclosures):
+    bundle = _bundle(record)
+    bundle["disclosures"] = {record["capsule_id"]: disclosures}
+    envelope = {"capsule": record, "disclosures": disclosures}
+    return ((CAPSULE, {"fragment": envelope}), (HOSTED, {"bundle": bundle}),
+            (HOSTED, {"bundle": _bundle(envelope)}))
+
+
+def _both(tmp_path, record, disclosures):
+    for scripts, op in _disclosed_on_both_pages(record, disclosures):
+        yield _open(tmp_path, scripts, ids=DETAIL_IDS, **op)
+
+
+def test_a_matching_disclosure_passes(tmp_path):
+    record = _committing(agent_input_digest=PAYLOAD_DIGEST)
+    for page in _both(tmp_path, record, {"agent_input": PAYLOAD}):
+        assert _row(page, "Integrity")[0] == "pass"
+        assert "REVEALED · ✓ match" in page["privlogContent"]
+
+
+@pytest.mark.parametrize("committed, disclosures", [
+    ({"agent_input_digest": PAYLOAD_DIGEST}, {"agent_input": "another payload"}),
+    # both fields commit one digest and only the second differs
+    ({"agent_input_digest": PAYLOAD_DIGEST, "agent_output_digest": PAYLOAD_DIGEST},
+     {"agent_input": PAYLOAD, "agent_output": "another payload"}),
+    ({"agent_input_digest": PAYLOAD_DIGEST}, {"agent_input": None}),
+], ids=["one-field", "shared-digest", "null"])
+def test_a_differing_disclosure_fails_integrity_and_the_record_is_not_counted(tmp_path, committed, disclosures):
+    for page in _both(tmp_path, _committing(**committed), disclosures):
+        status, detail = _row(page, "Integrity")
+        assert status == "fail" and "digest_mismatch" in detail, detail
+        table = page["recordsTableContent"] or page["ritualMount"]
+        assert "✕ digest_mismatch" in table and "✓ verifies" not in table
+        assert "capsule_id does not match" not in page["ritualMount"]  # the body does match
+        assert "REVEALED · ✗ MISMATCH" in page["privlogContent"]
+
+
+@pytest.mark.parametrize("disclosures, detail", [
+    ({"agent_output": PAYLOAD}, NO_COMMITMENT),
+    ({"something_else": PAYLOAD}, NO_COMMITMENT),
+    ({"agent_output": PAYLOAD, "something_else": 1}, "not checked — 2 disclosed values have no committed "
+     "digest in their records, so they were not compared"),
+], ids=["no-digest", "unknown-member", "two"])
+def test_a_disclosure_with_no_committed_digest_is_not_checked(tmp_path, disclosures, detail):
+    for page in _both(tmp_path, _committing(agent_input_digest=PAYLOAD_DIGEST), disclosures):
+        assert _row(page, "Integrity") == ("skip", detail)
+
+
+def test_a_signed_record_with_a_differing_disclosure_is_left_out_of_the_summary(tmp_path):
+    for page in _both(tmp_path, SIGNED, {"agent_input": "another payload"}):
+        assert _row(page, "Integrity")[0] == "fail"
+        assert ("1 record discloses a value that does not match its committed digest and is not counted: "
+                + SIGNED["capsule_id"][:16]) in page["ritualMount"]
+
+
+def test_a_binding_whose_terms_differ_fails_integrity(tmp_path):
+    binding = {"buyer_capsule": SIGNED, "seller_capsule": OTHER,
+               "sealed_terms_hash": PAYLOAD_DIGEST, "terms": "another payload"}
+    for scripts, op in _pasted_on_both_pages(binding):
+        page = _open(tmp_path, scripts, ids=DETAIL_IDS, **op)
+        assert _row(page, "Integrity")[0] == "fail"
+
+
+@pytest.mark.parametrize("disclosed, green", [(PAYLOAD, True), ("another payload", False)],
+                         ids=["matching", "differing"])
+def test_the_anchor_banner_is_not_green_over_a_differing_disclosure(tmp_path, disclosed, green):
+    record = _committing(agent_input_digest=PAYLOAD_DIGEST)
+    page = _open(
+        tmp_path, CAPSULE, ids=DETAIL_IDS, capsuleId=record["capsule_id"],
+        fragment={"capsule": record, "disclosures": {"agent_input": disclosed}}, steps=[{"anchor": ANCHORED}])
+    assert (GREEN in page["anchorBanner"]) is green
+    assert ("DISCLOSED VALUE MISMATCH" in page["anchorBanner"]) is not green
+
+
+def test_the_records_tree_classifies_only_from_a_matching_disclosure(tmp_path):
+    summary = {"spec_version": "evaluation-summary/v1"}
+    digest = hashlib.sha256(json.dumps(summary, separators=(",", ":")).encode()).hexdigest()
+    record = _committing(agent_input_digest=digest)
+    for sent, expected in ((summary, "aggregate"), ({"spec_version": "evaluation-report/v1"}, "interaction"),
+                           ({"spec_version": 7}, "interaction")):
+        bundle = _bundle(record)
+        bundle["root"] = record["capsule_id"]
+        bundle["disclosures"] = {record["capsule_id"]: {"agent_input": sent}}
+        page = _open(tmp_path, HOSTED, ids=[*DETAIL_IDS, "parseErr"], bundle=bundle)
+        assert page["parseErr"] == ""
+        assert f"rt-{expected}" in page["recordsTableContent"]
