@@ -58,7 +58,8 @@ def _merge_extra_claims(claims: dict, extra: dict | None) -> None:
     if not extra:
         return
     for key, value in extra.items():
-        if not isinstance(key, (int, str)):
+        # Checked before the merge: True would silently replace claim 1.
+        if isinstance(key, bool) or not isinstance(key, (int, str)):
             raise CoseError(f"extra_cwt_claims key must be int or str, got {type(key).__name__}")
         claims[key] = value
 

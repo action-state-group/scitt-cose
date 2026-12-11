@@ -11,20 +11,30 @@ pin the Python side's specific, intended behaviour per finding.
 """
 from __future__ import annotations
 
+import io
+import json
+from pathlib import Path
+
 import cbor2
 import pytest
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import ed25519
 
 from scitt_cose import (
     build_receipt,
     build_signed_statement,
     merkle_root,
     parse_signed_statement,
+    sign_sign1,
     verify_receipt,
+    verify_sign1,
 )
 from scitt_cose.cose_sign1 import (
     HDR_ALG,
     MAX_MESSAGE_BYTES,
     CoseError,
+    _decoded_pairs,
+    _prescan,
     strict_decode,
 )
 from scitt_cose.merkle import (
@@ -279,3 +289,74 @@ def test_r3_tree_size_ceiling_band_rejected():
     # A correctly-sized path for 2^63-1 (above the ceiling) must still be rejected.
     assert root_from_inclusion_proof("de" * 32, 0, 2**63 - 1, ["00" * 32] * n) is None
     assert root_from_inclusion_proof("de" * 32, 0, (1 << 62) + 1, ["00" * 32] * n) is None
+
+
+# ---------------------------------------------------------------------------
+# Map keys that CBOR keeps apart and Python does not (1, true, 1.0) are
+# refused, and a header label or CWT claim key is an integer or text (#102).
+# ---------------------------------------------------------------------------
+
+KEY_CASES = json.loads((Path(__file__).parent / "fixtures" / "cbor-keys" / "cases.json").read_text())
+CASE_PEM = KEY_CASES["public_key_pem"].encode()
+CASE_PRIVATE = ed25519.Ed25519PrivateKey.from_private_bytes(bytes([7]) * 32).private_bytes(
+    serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()
+)
+
+
+@pytest.mark.parametrize("case", KEY_CASES["statements"], ids=lambda c: c["name"])
+def test_colliding_key_statement(case):
+    message = bytes.fromhex(case["hex"])
+    if case["valid"]:
+        verify_sign1(message, public_key_pem=CASE_PEM)
+        assert parse_signed_statement(message, public_key_pem=CASE_PEM)["signature_verified"] is True
+        return
+    with pytest.raises(CoseError):
+        strict_decode(message)
+    with pytest.raises(CoseError):
+        verify_sign1(message, public_key_pem=CASE_PEM)
+    keyed = parse_signed_statement(message, public_key_pem=CASE_PEM)
+    assert keyed["signature_verified"] is False and keyed["unverified"] is None
+    unkeyed = parse_signed_statement(message)
+    assert unkeyed["signature_verified"] is None and unkeyed["unverified"] is None
+
+
+@pytest.mark.parametrize("case", KEY_CASES["receipts"], ids=lambda c: c["name"])
+def test_colliding_key_receipt(case):
+    result = verify_receipt(
+        bytes.fromhex(case["hex"]), leaf_entry_hex=KEY_CASES["leaf_entry_hex"], log_public_key_pem=CASE_PEM
+    )
+    assert result.ok is case["valid"], result
+
+
+@pytest.mark.parametrize(
+    "encoded",
+    [
+        "a20100f500",  # {1: 0, true: 0}
+        "a20000f400",  # {0: 0, false: 0}
+        "a20100f93c0000",  # {1: 0, 1.0: 0}
+        "81a1616181a20100f500",  # nested in an array in a map in an array
+    ],
+)
+def test_the_pair_count_sees_a_collapse_by_itself(encoded):
+    """Independent of the length check, on whichever cbor2 is installed."""
+    raw = bytes.fromhex(encoded)
+    value = cbor2.CBORDecoder(io.BytesIO(raw)).decode()
+    assert _decoded_pairs(value) < _prescan(raw, "item", outer_tag=False)
+
+
+@pytest.mark.parametrize("header", ["protected", "unprotected"])
+@pytest.mark.parametrize("bad", [{True: 0}, {1.5: 0}, {b"k": 0}, {15: {True: "x"}}])
+def test_signing_refuses_the_key_before_the_signer_is_called(header, bad):
+    def signer(sig_structure, alg):
+        raise AssertionError("signed")
+
+    with pytest.raises(CoseError, match="not an integer or a text string"):
+        sign_sign1(b"p", alg="EdDSA", signer=signer, **{header: bad})
+
+
+def test_an_extra_claim_cannot_replace_the_issuer_as_true():
+    with pytest.raises(CoseError):
+        build_signed_statement(
+            b"p", alg="EdDSA", private_key_pem=CASE_PRIVATE, issuer="i", subject="s",
+            content_type="t", extra_cwt_claims={True: "evil"},
+        )

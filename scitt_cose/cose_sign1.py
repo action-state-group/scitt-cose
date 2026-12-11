@@ -311,6 +311,10 @@ def sign_sign1(
 
     protected = dict(protected or {})
     unprotected = dict(unprotected or {})
+    # On the caller's own keys: setting protected[1] below would write through
+    # a True key, which Python takes for 1.
+    _check_header_labels(protected, "protected header")
+    _check_header_labels(unprotected, "unprotected header")
     protected[HDR_ALG] = ALG_NAME_TO_CODE[alg]
 
     protected_bstr = cbor2.dumps(protected) if protected else b""
@@ -357,7 +361,45 @@ def _plain(v):
     return v
 
 
-def _prescan(raw: bytes, what: str, *, outer_tag: bool) -> None:
+#: CWT Claims header parameter (RFC 9597), whose map keys are claim keys.
+_HDR_CWT_CLAIMS = 15
+
+
+def _is_label(key) -> bool:
+    """An integer or a text string, the only header labels (RFC 9052 §3) and
+    claim keys (RFC 8392 §3). A bool is an int to Python but not to CBOR."""
+    return isinstance(key, (int, str)) and not isinstance(key, bool)
+
+
+def _check_header_labels(header, what: str) -> None:
+    """Refuse a header map, or the CWT claims map in it, with a key that is not
+    an integer or a text string: ``True`` would otherwise be read as label 1."""
+    if not hasattr(header, "items"):
+        return
+    if not all(map(_is_label, header)):
+        raise CoseError(f"{what} has a label that is not an integer or a text string")
+    claims = header.get(_HDR_CWT_CLAIMS)
+    if hasattr(claims, "items") and not all(map(_is_label, claims)):
+        raise CoseError(f"{what} has a CWT claim key that is not an integer or a text string")
+
+
+def _decoded_pairs(value) -> int:
+    """The number of map entries anywhere in a decoded value."""
+    pairs, pending = 0, [value]
+    while pending:
+        item = pending.pop()
+        if isinstance(item, cbor2.CBORTag):
+            pending.append(item.value)
+        elif hasattr(item, "items"):  # dict or cbor2>=6 frozendict
+            pairs += len(item)
+            for key, val in item.items():
+                pending += (key, val)
+        elif isinstance(item, (list, tuple)):
+            pending += item
+    return pairs
+
+
+def _prescan(raw: bytes, what: str, *, outer_tag: bool) -> int:
     """Walk the CBOR heads of ``raw`` and refuse, before cbor2 builds any value,
     what a small input could use to make the decoder or the later re-encoding
     allocate far more than the input holds: any tag (value-sharing and
@@ -367,8 +409,11 @@ def _prescan(raw: bytes, what: str, *, outer_tag: bool) -> None:
 
     Indefinite lengths, truncation and trailing bytes are refused here too,
     since the walk has to decide where the item ends.
+
+    Returns the number of map entries the input declares.
     """
     pos, owed = 0, 1  # owed: items still needed to complete the top item
+    pairs = 0
     while owed:
         if pos >= len(raw):
             raise CoseError(f"{what} is not valid CBOR (truncated)")
@@ -391,6 +436,7 @@ def _prescan(raw: bytes, what: str, *, outer_tag: bool) -> None:
             owed += argument
         elif major == 5:
             owed += 2 * argument
+            pairs += argument
         elif major == 6:
             if not (outer_tag and start == 0 and argument == COSE_SIGN1_TAG):
                 raise CoseError(
@@ -405,15 +451,18 @@ def _prescan(raw: bytes, what: str, *, outer_tag: bool) -> None:
         raise CoseError(
             f"trailing bytes after {what} ({len(raw) - pos} extra) — rejected as malleable"
         )
+    return pairs
 
 
 def _strict_decode_item(raw: bytes, what: str, *, outer_tag: bool = False):
     """Decode one self-contained CBOR item under deterministic-encoding rules,
     returning the decoded value. Rejects (CoseError): malformed CBOR, trailing
-    bytes, any tag (except, with ``outer_tag``, tag 18 on the top item), and any
-    non-deterministic encoding — indefinite length, non-minimal
-    integers/lengths, or duplicate map keys (at any depth) — by requiring the
-    input length to equal its own canonical re-encoding. :func:`_prescan`
+    bytes, any tag (except, with ``outer_tag``, tag 18 on the top item), map
+    keys that decode to one Python key (a repeated key, or keys CBOR keeps
+    apart such as ``1``, ``true`` and ``1.0``, at any depth), and any other
+    non-deterministic encoding — indefinite length or non-minimal
+    integers/lengths — by requiring the input length to equal its own
+    canonical re-encoding. :func:`_prescan`
     runs first, so what it refuses (tags, indefinite lengths, impossible
     lengths, trailing bytes) is never decoded.
 
@@ -423,11 +472,18 @@ def _strict_decode_item(raw: bytes, what: str, *, outer_tag: bool = False):
     deterministic ordering of the unprotected header). Only genuinely ambiguous
     or non-minimal encodings — which always change the length — are rejected.
     """
-    _prescan(raw, what, outer_tag=outer_tag)
+    declared = _prescan(raw, what, outer_tag=outer_tag)
     try:
         value = cbor2.CBORDecoder(io.BytesIO(raw)).decode()
     except Exception as exc:  # noqa: BLE001 - any parser error -> typed CoseError
         raise CoseError(f"{what} is not valid CBOR ({type(exc).__name__})") from exc
+    # A decoded dict keeps one of two keys Python finds equal, and drops the
+    # other without a word.
+    if _decoded_pairs(value) != declared:
+        raise CoseError(
+            f"non-deterministic {what} (duplicate keys, or keys that collide "
+            "once decoded) — rejected as malleable"
+        )
     try:
         recanonical = cbor2.dumps(value, canonical=True)
     except Exception as exc:  # noqa: BLE001
@@ -481,7 +537,10 @@ def strict_decode(data: bytes) -> cbor2.CBORTag:
     if isinstance(value.value, (list, tuple)) and len(value.value) == 4:
         prot = value.value[0]
         if isinstance(prot, (bytes, bytearray)) and prot:
-            _strict_decode_item(bytes(prot), "the protected header")
+            _check_header_labels(
+                _strict_decode_item(bytes(prot), "the protected header"), "protected header"
+            )
+        _check_header_labels(value.value[1], "unprotected header")
     return value
 
 
@@ -614,10 +673,6 @@ def verify_sign1(
             raise CoseError(f"protected header is not valid CBOR ({type(exc).__name__})") from exc
         if not isinstance(protected, dict):
             raise CoseError("decoded protected header is not a map")
-        # RFC 9052 labels are integers or text. A CBOR true key would
-        # otherwise answer a lookup of the alg label 1.
-        if any(type(k) not in (int, str) for k in protected):
-            raise CoseError("protected header has a label that is not an integer or a text string")
     else:
         protected = {}
 

@@ -39,6 +39,7 @@ import (
 	"flag"
 	"fmt"
 	"math"
+	"math/big"
 	"os"
 
 	"github.com/fxamacker/cbor/v2"
@@ -217,6 +218,11 @@ func verifyStatement(out *result, statementPath string, key keyFile, algName str
 	var msg cose.Sign1Message
 	if err := msg.UnmarshalCBOR(data); err != nil {
 		fail("decode COSE_Sign1: %v", err)
+	}
+	for _, header := range []map[any]any{rawProtectedMap(msg.Headers.RawProtected), msg.Headers.Unprotected} {
+		if err := checkClaimKeys(header); err != nil {
+			fail("decode COSE_Sign1: %v", err)
+		}
 	}
 
 	verifier, err := newKeyVerifier(algName, key)
@@ -992,6 +998,20 @@ func claimsMap(prot map[any]any) map[any]any {
 		return nil
 	}
 	return claims
+}
+
+// checkClaimKeys refuses a header whose CWT claims map has a key that is not
+// an integer or a text string (RFC 8392 §3). go-cose checks header labels but
+// not these.
+func checkClaimKeys(header map[any]any) error {
+	for key := range claimsMap(header) {
+		switch key.(type) {
+		case int, int64, uint64, string, big.Int, *big.Int:
+		default:
+			return fmt.Errorf("a CWT claim key that is not an integer or a text string (%T)", key)
+		}
+	}
+	return nil
 }
 
 // stringClaim reads a string CWT claim by integer label.
