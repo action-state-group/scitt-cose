@@ -150,25 +150,6 @@ def _line_offenders(line: str, pattern: re.Pattern[str], allow: tuple[str, ...])
     return hits
 
 
-_MARKDOWN_SOURCE_COMMENT_RE = re.compile(
-    r"<!--\s*##markdown-source:.*?-->", re.DOTALL
-)
-
-
-def _strip_generated_comments(text: str) -> str:
-    """Strip kramdown-rfc's compressed+base64 markdown-source echo.
-
-    xml2rfc/kramdown-rfc embeds the original .md source, gzip+base64
-    encoded, in a ``<!-- ##markdown-source: ... -->`` comment for
-    round-trip tooling. That blob is opaque binary data reflected through
-    base64's limited alphabet, so it can coincidentally spell a reserved
-    substring nowhere present in the actual .md source, which is scanned
-    directly and is already the authoritative text. Strip the blob before
-    matching so the gate can't fire on its own compression noise.
-    """
-    return _MARKDOWN_SOURCE_COMMENT_RE.sub("", text)
-
-
 def _git_tracked_files(root: Path) -> list[Path] | None:
     """Every tracked path, exactly. ``-z`` separates names with NUL and never
     quotes them: without it, a name holding a non-ASCII character, a newline
@@ -284,7 +265,6 @@ def scan(
         text = _read_regular_file(root, path)
         if text is None:
             continue
-        text = _strip_generated_comments(text)
         for i, line in enumerate(text.splitlines(), 1):
             hits = _line_offenders(line, pattern, allow)
             if not hits:
@@ -1466,32 +1446,20 @@ def _run_self_tests() -> None:
             f"two-occurrence test 3 failed: expected exactly one 'reserved', got {hits3!r}"
         )
 
-    # kramdown-rfc markdown-source comment: a reserved term that appears only
-    # inside the compressed/base64 echo must NOT be flagged; the same term in
-    # real content, outside the comment, still must be.
-    pattern2 = re.compile(r"reserved", re.IGNORECASE)
-    doc = (
-        "real content before\n"
-        "<!-- ##markdown-source:\n"
-        "b64noisereservedmorenoise\n"
-        "-->\n"
-        "reserved appears here in real content\n"
-    )
-    stripped = _strip_generated_comments(doc)
-    if "reservedmorenoise" in stripped:
-        errors.append(
-            "markdown-source comment test failed: blob text survived stripping"
-        )
-    hits4 = [
-        tok
-        for line in stripped.splitlines()
-        for tok in _line_offenders(line, pattern2, ())
-    ]
-    if hits4 != ["reserved"]:
-        errors.append(
-            f"markdown-source comment test failed: expected exactly one "
-            f"real-content 'reserved' hit after stripping, got {hits4!r}"
-        )
+    # A comment shaped like kramdown-rfc's markdown-source echo is scanned like
+    # any other text, in any file.
+    with tempfile.TemporaryDirectory() as td:
+        troot = Path(td)
+        (troot / "spec").mkdir()
+        names = ["doc.md", "spec/draft-x-00.xml"]
+        for name in names:
+            (troot / name).write_text(
+                "<!-- ##markdown-source:\nzzmadeupterm\n-->\n", encoding="utf-8"
+            )
+        found = sorted(scan(troot, re.compile("zzmadeupterm"), (), reveal=True))
+        expected = [f"{name}:2: 'zzmadeupterm'" for name in names]
+        if found != expected:
+            errors.append(f"comment test failed: expected {expected!r}, got {found!r}")
 
     # Redaction: the matched term must never appear in redacted output, and
     # must appear when the caller explicitly opts in. Run against a real tree
