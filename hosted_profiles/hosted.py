@@ -1787,7 +1787,7 @@ function loadCapsule(data){
   var renderer=PROFILE_RENDERERS[profile];
   if(!renderer){
     $("parseErr").textContent="Profile not recognised: "+profile;
-    $("graphContent").innerHTML="<p class='opaque-note'>Record not recognised. This page cannot show this record's details.</p>";
+    $("graphContent").innerHTML="<p class='opaque-note'>This page does not recognise this record's profile, so it cannot show its details.</p>";
     $("graphSection").style.display="block";
     return;
   }

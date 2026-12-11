@@ -271,7 +271,7 @@ def test_a_link_the_page_writes_carries_the_same_file(tmp_path, entry, name):
 # ---------- the record detail follows the selection (issue #158) ----------
 
 UNKNOWN = {"x": 1}  # no renderer
-NOTICE = "Record not recognised. This page cannot show this record's details."
+NOTICE = "This page does not recognise this record's profile, so it cannot show its details."
 RECEIPT_ROW = "tamper-evident-log"
 DETAIL = ["graphContent", "privlogContent", "regPanelMount", "chainPos"]
 SECTIONS = ["graphSection", "privlogSection", "regPanelSection"]
