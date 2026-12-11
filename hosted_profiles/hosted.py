@@ -3282,7 +3282,6 @@ async function loadBundle(data,fragmentB64u){
   _bundleData=data;
   _fragmentB64u=fragmentB64u||encodeFragment(data);
   var records=data.records||[];
-  var ckpt=data.checkpoint||{};
   var range=data.range||[0,-1];
   var ckpt=data.checkpoint||{};
   /* A v2 bundle's header shows its records alone: it need not carry a range or

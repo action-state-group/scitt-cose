@@ -12,8 +12,8 @@ All notable changes to this project will be documented in this file.
   needs a `capsule_id` like any other record. Links the pages write now keep each
   number as the input spelled it, including integers JavaScript would round.
 - **`/bundle` header** (#156). For an Evidence Bundle v2 it shows the record
-  count and any unsigned-records note, with no range or checkpoint number, no
-  longer `range 0–-1 · checkpoint #?`.
+  count, with any note of records without a verified producer signature, and no
+  range or checkpoint number, instead of `range 0–-1 · checkpoint #?`.
 - **`/bundle` Cross-check** (#155). It now compares the verification report the
   bundle carries only with what the page recomputes itself, each signed record's
   `capsule_id`, and counts only the records it compared. A record the report
