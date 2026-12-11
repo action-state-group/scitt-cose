@@ -39,6 +39,7 @@ from __future__ import annotations
 
 import base64
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -4414,14 +4415,24 @@ def render_bundle_page(*, offline: bool = False) -> str:
 """
 
 
+_B64_FIELDS = ("statement_b64", "receipt_b64")
+_B64_SHAPE = re.compile(r"(?:[A-Za-z0-9+/]*|[A-Za-z0-9_-]*)(={0,2})")
+
+
 def _b64(value: str) -> bytes:
-    # Accept standard or URL-safe base64, with or without padding.
-    s = value.strip()
-    pad = "=" * (-len(s) % 4)
-    try:
-        return base64.urlsafe_b64decode(s + pad)
-    except Exception:  # noqa: BLE001
-        return base64.b64decode(s + pad)
+    """Decode standard or URL-safe base64, with or without padding; ASCII
+    whitespace (wrapped lines) is ignored. Raises ``ValueError`` on anything
+    else, a mix of the two alphabets included: no character is ever dropped."""
+    s = re.sub(r"[ \t\r\n\f\v]+", "", value)
+    shape = _B64_SHAPE.fullmatch(s)
+    if not shape:
+        raise ValueError("not base64 (one alphabet, standard or URL-safe, then optional padding)")
+    if shape.group(1) and len(s) % 4:
+        raise ValueError("wrong base64 padding")
+    s = s.rstrip("=")
+    return base64.b64decode(
+        s.translate(str.maketrans("-_", "+/")) + "=" * (-len(s) % 4), validate=True
+    )
 
 
 def _tree_head_from_request(request: dict[str, Any]):
@@ -4470,8 +4481,27 @@ def verify_payload(request: dict[str, Any]) -> dict[str, Any]:
     statement_report: dict | None = None
     receipt_report: dict | None = None
 
-    has_statement = bool(request.get("statement_b64"))
-    has_receipt = bool(request.get("receipt_b64"))
+    # Both base64 fields are decoded here, before anything else is required, so
+    # a bad one is a malformed request (400), never a failed verification.
+    decoded: dict[str, bytes] = {}
+    for field in _B64_FIELDS:
+        value = request.get(field)
+        if value is None or value == "":
+            continue
+        try:
+            if not isinstance(value, str):
+                raise ValueError("not a string")
+            decoded[field] = _b64(value)
+        except ValueError as exc:
+            return {
+                "valid": False,
+                "bad_request": True,
+                "reasons": [f"{field}: {exc}"],
+                "capabilities": CAPABILITIES,
+            }
+
+    has_statement = "statement_b64" in decoded
+    has_receipt = "receipt_b64" in decoded
     if not has_statement and not has_receipt:
         # bad_request marks a malformed *transport* (HTTP wrappers answer 400);
         # 200 + valid:false is reserved for well-formed-but-failed verification.
@@ -4484,7 +4514,7 @@ def verify_payload(request: dict[str, Any]) -> dict[str, Any]:
 
     if has_statement:
         try:
-            stmt = _b64(request["statement_b64"])
+            stmt = decoded["statement_b64"]
             pub = request.get("statement_pubkey_pem")
             pub_bytes = pub.encode() if isinstance(pub, str) else pub
             # An ML-DSA statement this server's backend cannot verify is
@@ -4530,7 +4560,7 @@ def verify_payload(request: dict[str, Any]) -> dict[str, Any]:
             reasons.append(head_error)
         else:
             try:
-                receipt = _b64(request["receipt_b64"])
+                receipt = decoded["receipt_b64"]
                 log_bytes = log_pub.encode() if isinstance(log_pub, str) else log_pub
                 not_checked = ml_dsa_not_checked(receipt, payload="detached")
                 if not_checked:
