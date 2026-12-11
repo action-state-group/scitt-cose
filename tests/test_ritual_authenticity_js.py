@@ -302,18 +302,22 @@ def test_an_id_statement_binds_with_no_subtle_crypto(tmp_path):
     assert _authenticity(tmp_path, text, noSubtle=True) == VERIFIED
 
 
+def _label_value(label: bytes, content_type: str) -> bytes:
+    return label + cbor2.dumps(content_type)
+
+
 @pytestmark_node
-@pytest.mark.parametrize("second_label, after", [
-    (b"\x03", b""),  # label 3 again
-    (b"\xf9\x42\x00", b""),  # the float 3.0, which JavaScript reads as the same number
-    (b"\xfa\x40\x40\x00\x00", b""),
-    (b"\x04", b"\x00"),  # a sound map with a byte after it
+@pytest.mark.parametrize("protected", [
+    # {1: -8, 3: "text/plain", 3: "application/json"}
+    b"\xa3\x01\x27" + _label_value(b"\x03", "text/plain") + _label_value(b"\x03", "application/json"),
+    # the float 3.0 as the only content type: JavaScript reads it as label 3
+    b"\xa2\x01\x27" + _label_value(b"\xf9\x42\x00", "application/json"),
+    b"\xa2\x01\x27" + _label_value(b"\xfa\x40\x40\x00\x00", "application/json"),
+    # a sound map with a byte after it
+    b"\xa2\x01\x27" + _label_value(b"\x03", "application/json") + b"\x00",
 ], ids=["repeated-label", "float16-label", "float32-label", "trailing-bytes"])
-def test_a_protected_header_the_page_cannot_trust_refuses_the_statement(capsule_js_path, second_label, after):
+def test_a_protected_header_the_page_cannot_trust_refuses_the_statement(capsule_js_path, protected):
     record = _record()
-    # {1: -8, 3: "text/plain", <second label>: "application/json"}
-    protected = (b"\xa3\x01\x27\x03" + cbor2.dumps("text/plain") + second_label
-                 + cbor2.dumps("application/json") + after)
     payload = _canonical(record)
     signature = KEY.sign(cbor2.dumps(["Signature1", protected, b"", payload]))
     stmt = cbor2.dumps(cbor2.CBORTag(18, [protected, {}, payload, signature]))
