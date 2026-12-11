@@ -10,7 +10,8 @@ wrong.
 
 Supported algorithms (RFC 9053):
 
-* ``EdDSA`` — code point ``-8``; signature is the raw Ed25519 signature.
+* ``EdDSA`` — code point ``-8``; signature is the raw Ed25519 signature,
+  verified strictly (see :mod:`scitt_cose._ed25519`).
 * ``Ed25519`` — code point ``-19`` (RFC 9864 fully-specified Ed25519); the
   same key type and raw signature as ``EdDSA``, verified identically.
 * ``ES256`` / ``ES384`` — code points ``-7`` / ``-35``; COSE carries the
@@ -42,6 +43,8 @@ from cryptography.hazmat.primitives.asymmetric.utils import (
     decode_dss_signature,
     encode_dss_signature,
 )
+
+from . import _ed25519
 
 #: COSE_Sign1 CBOR tag (RFC 9052 §2).
 COSE_SIGN1_TAG = 18
@@ -660,7 +663,7 @@ def verify_sign1(
                 raise CoseError(
                     f"alg is {ALG_CODE_TO_NAME[alg]} ({alg}) but the public key is not Ed25519"
                 )
-            pubkey.verify(signature, tbs)
+            _ed25519.verify(pubkey, signature, tbs)
         elif alg in _ECDSA:
             # RFC 9053 §2.1 fixes the curve with the algorithm: ES256 is
             # ECDSA over P-256 and ES384 over P-384. A key on another curve

@@ -837,10 +837,11 @@ func parsePublicKey(path string, pemBytes []byte) any {
 func newVerifier(algName string, pub any) (cose.Verifier, error) {
 	switch algName {
 	case "EdDSA":
-		if _, ok := pub.(ed25519.PublicKey); !ok {
+		key, ok := pub.(ed25519.PublicKey)
+		if !ok {
 			return nil, fmt.Errorf("alg EdDSA requires an ed25519 public key, got %T", pub)
 		}
-		return newCoseVerifier(cose.AlgorithmEdDSA, pub)
+		return strictEd25519Verifier{publicKey: key}, nil
 	case "ES256", "ES384":
 		// RFC 9053 §2.1 fixes the curve with the algorithm. go-cose checks
 		// only that the key is ECDSA, so the curve is checked here.

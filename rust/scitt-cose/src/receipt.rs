@@ -618,7 +618,6 @@ fn verify_signature(
     match alg_code {
         ALG_EDDSA => {
             use ed25519_dalek::pkcs8::DecodePublicKey;
-            use ed25519_dalek::Verifier;
             let key = ed25519_dalek::VerifyingKey::from_public_key_pem(public_key_pem)
                 .map_err(|e| malformed(format!("could not load EdDSA public key: {e}")))?;
             let sig_bytes: [u8; 64] = sign1
@@ -626,9 +625,10 @@ fn verify_signature(
                 .as_slice()
                 .try_into()
                 .map_err(|_| malformed("EdDSA signature must be 64 raw bytes"))?;
-            let sig = ed25519_dalek::Signature::from_bytes(&sig_bytes);
-            key.verify(&tbs, &sig)
-                .map_err(|_| malformed("signature verification FAILED"))
+            if !crate::ed25519::verify(&key, &tbs, &sig_bytes) {
+                return Err(malformed("signature verification FAILED"));
+            }
+            Ok(())
         }
         ALG_ES256 => {
             use p256::pkcs8::DecodePublicKey;
