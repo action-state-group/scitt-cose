@@ -229,6 +229,16 @@ def test_a_page_recognises_a_mandate_exactly_when_python_does(tmp_path, name, en
     _assert_recognised(_open(tmp_path, scripts, **op(INPUTS[name])), expected)
 
 
+@pytest.mark.parametrize("record", [
+    # thousands of escapes in one string: a backtracking tokenizer overflows
+    '{"action_type":"act-large","note":"' + "\\\\" * 4_000_000 + '"}',
+    '{"eat_profile":"x","deep":' + "[" * 20_000 + "]" * 20_000 + "}",
+], ids=["large-string", "deep-nesting"])
+def test_a_large_or_deep_input_still_gets_its_integrity_result(tmp_path, record):
+    page = _open(tmp_path, HOSTED, dropped=_bundle_text(record))
+    _assert_recognised(page, False)
+
+
 @pytest.mark.parametrize("name", ["ear-A_good_fresh", "ear-a-big-integer"])
 @pytest.mark.parametrize("entry", ["capsule-paste", "capsule-chain-link", "bundle-paste", "bundle-dropped-json"])
 def test_a_link_the_page_writes_carries_the_same_file(tmp_path, entry, name):

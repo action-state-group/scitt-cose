@@ -767,8 +767,13 @@ var _MM_PINNED_DIGESTS=[
 var _jsonTwins=new WeakMap();
 function parsePageJson(text){
   var value=JSON.parse(text);
-  var twin=JSON.parse(text.replace(/"[^"\\]*(?:\\.[^"\\]*)*"|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g,
-    function(t){return t.charAt(0)==='"'?'"s'+t.slice(1):'"n'+t+'"';}));
+  /* one short token at a time: a regex matching a whole string overflows on a
+   * large one */
+  var inString=false;
+  var twin=JSON.parse(text.replace(/\\.|"|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g,function(t){
+    if(t==='"'){inString=!inString;return inString?'"s':t;}
+    return inString||t.charAt(0)==="\\"?t:'"n'+t+'"';
+  }));
   var todo=[[value,twin]];
   while(todo.length){
     var pair=todo.pop(),v=pair[0],t=pair[1];
@@ -780,12 +785,20 @@ function parsePageJson(text){
 }
 /* JSON.stringify, with each parsed number written as its source had it, so a
  * permalink carries the same file. */
-function pageStringify(v,twin){
-  if(typeof v==="number"&&typeof twin==="string")return twin.slice(1);
-  if(!v||typeof v!=="object")return JSON.stringify(v);
-  var t=_jsonTwins.get(v)||twin;
-  if(Array.isArray(v))return "["+v.map(function(x,i){return pageStringify(x,t&&t[i]);}).join(",")+"]";
-  return "{"+Object.keys(v).map(function(k){return JSON.stringify(k)+":"+pageStringify(v[k],t&&t["s"+k]);}).join(",")+"}";
+function pageStringify(value){
+  var mark="n"+Math.random().toString(36).slice(2); /* no input can hold it */
+  try{
+    return JSON.stringify(value,function(k,v){
+      var twin=typeof v==="number"&&_jsonTwins.get(this);
+      var source=twin&&twin[Array.isArray(this)?k:"s"+k].slice(1);
+      return source&&source!==String(v)?mark+source:v;
+    }).replace(new RegExp('"'+mark+'([-+.eE0-9]+)"',"g"),"$1");
+  }catch(ex){
+    if(!(ex instanceof RangeError))throw ex;
+    /* too deeply nested to walk with a replacer: the link keeps what
+     * JSON.parse read, so a rounded number is then not recognised */
+    return JSON.stringify(value);
+  }
 }
 /* A twin as Python writes it. Where the two escape a string differently
  * (non-ASCII, DEL), neither can spell a pinned file, which has no such string. */
@@ -799,7 +812,10 @@ function _canonicalTwin(t){
 function _mmIsPinnedAepOrEar(d){
   var t=_jsonTwins.get(d);
   if(!t||typeof d.eat_profile!=="string")return false;
-  var digest=AacCrypto.sha256(new TextEncoder().encode(_canonicalTwin(t)));
+  var canonical;
+  try{ canonical=_canonicalTwin(t); }
+  catch(ex){ return false; } /* nested too deep to walk: no pinned file is */
+  var digest=AacCrypto.sha256(new TextEncoder().encode(canonical));
   var hex=Array.from(digest,function(b){return(b+256).toString(16).slice(1);}).join("");
   return _MM_PINNED_DIGESTS.indexOf(hex)>=0;
 }
@@ -3260,7 +3276,8 @@ async function loadBundle(data,fragmentB64u){
   var ckpt=data.checkpoint||{};
   /* A v2 bundle need not carry a range or a tree size: show only what it has. */
   var v2=data.bundle_kind==="evidence-bundle/v2";
-  var range=v2?data.range:data.range||[0,-1];
+  var range=data.range||[0,-1];
+  if(v2)range=Array.isArray(data.range)&&data.range.length===2&&data.range.every(Number.isInteger)?data.range:null;
 
   $("emptyState")&&($("emptyState").style.display="none");
   $("pasteSection")&&($("pasteSection").style.display="none");
@@ -3269,7 +3286,7 @@ async function loadBundle(data,fragmentB64u){
   function header(without){
     summaryEl.textContent=records.length+" record"+(records.length===1?"":"s")+
       (without?" ("+without+" without a verified producer signature)":"")+
-      (Array.isArray(range)?" · range "+range[0]+"–"+range[1]:"")+
+      (range?" · range "+range[0]+"–"+range[1]:"")+
       (v2&&ckpt.tree_size==null?"":" · checkpoint #"+(ckpt.tree_size!=null?ckpt.tree_size:"?"));
   }
   if(summaryEl)header(0);

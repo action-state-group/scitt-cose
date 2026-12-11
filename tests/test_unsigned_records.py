@@ -138,10 +138,17 @@ def test_a_v2_header_shows_the_members_the_bundle_carries(tmp_path, members, tai
     assert page["bundleSummary"] == "1 record" + tail
 
 
+@pytest.mark.parametrize("range_", [[], [1], [1, None], {"0": 1, "1": 4}, "1-4"])
+def test_a_v2_header_shows_no_range_without_two_endpoints(tmp_path, range_):
+    page = _open(tmp_path, HOSTED, bundle={**FIXTURE, "range": range_})
+    assert page["bundleSummary"] == "1 record"
+
+
 @pytest.mark.parametrize("members,tail", [
+    ({"range": {"0": 1, "1": 4}}, " · range 1–4 · checkpoint #?"),
     ({"range": [1, 4], "checkpoint": {"tree_size": 9}}, " · range 1–4 · checkpoint #9"),
     ({}, " · range 0–-1 · checkpoint #?"),
-], ids=["complete", "bare"])
+], ids=["indexed-range", "complete", "bare"])
 def test_a_v1_header_reads_as_before(tmp_path, members, tail):
     page = _open(tmp_path, HOSTED, bundle={"records": [SIGNED], **members})
     assert page["bundleSummary"] == "1 record" + tail

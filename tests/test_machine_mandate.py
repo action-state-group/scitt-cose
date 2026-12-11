@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import subprocess
 from pathlib import Path
 
@@ -396,8 +397,9 @@ def test_capsule_js_has_machine_mandate_renderer():
     assert "detectProfile" in CAPSULE_JS
     assert "PROFILE_RENDERERS" in CAPSULE_JS
     assert "_mmIsPinnedAepOrEar" in CAPSULE_JS
-    for digest in mm._MM_PINNED_CANONICAL_DIGESTS:  # the page pins the same files
-        assert f'"{digest}"' in CAPSULE_JS
+    pinned = CAPSULE_JS.split("var _MM_PINNED_DIGESTS=[", 1)[1].split("];", 1)[0]
+    # the page pins the same files, and no other
+    assert set(re.findall(r'"([0-9a-f]{64})"', pinned)) == mm._MM_PINNED_CANONICAL_DIGESTS
     assert "eat_profile" in CAPSULE_JS
     assert "ear.status" in CAPSULE_JS
     assert "credential_claims" in CAPSULE_JS
