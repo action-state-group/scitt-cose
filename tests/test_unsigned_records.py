@@ -264,7 +264,8 @@ def test_a_partial_summary_says_its_claims_cover_the_counted_records(tmp_path):
     script = (
         "const vm=require('vm');const src=require('fs').readFileSync(0,'utf8');"
         "const from=src.indexOf('function describeBundle'),end='check of its own\\\"};\\n}',to=src.indexOf(end,from)+end.length;"
-        "const f=vm.runInNewContext('function unwrapEnvelope(c){return c}'+src.slice(from,to)+';describeBundle');"
+        "const view=src.slice(src.indexOf('var DRAWN_FIELDS'),src.indexOf('/* A bilateral binding states'));"
+        "const f=vm.runInNewContext('function unwrapEnvelope(c){return c}'+view+src.slice(from,to)+';describeBundle');"
         "console.log(f(JSON.parse(process.argv[1]),true).text)"
     )
     for page_js in (BUNDLE_JS, CAPSULE_JS):
@@ -487,10 +488,8 @@ def test_a_download_saves_the_bundle_shown_at_the_click(tmp_path):
     assert page["downloaded"] == "shell:" + page["copied"].split("#", 1)[1]
 
 
-# passes the entry checks and then cannot be checked, or cannot be drawn
+# passes the entry checks and then cannot be checked
 UNCHECKABLE = json.dumps({**FIXTURE, "bundle_kind": "x", "range": [{"toString": None}, 1]})
-UNDRAWABLE = json.dumps({**FIXTURE, "root": SIGNED["capsule_id"],
-                         "disclosures": {SIGNED["capsule_id"]: {"agent_input": {"spec_version": 7}}}})
 
 
 def test_an_input_refused_while_being_checked_leaves_the_load_in_flight_alone(tmp_path):
@@ -500,9 +499,9 @@ def test_an_input_refused_while_being_checked_leaves_the_load_in_flight_alone(tm
 
 
 def test_a_bundle_that_cannot_be_drawn_leaves_the_page_as_it_was(tmp_path):
-    page = _loads(tmp_path, {"paste": OLDER}, COPY, {"snapshot": True}, {"paste": UNDRAWABLE}, COPY)
+    page = _loads(tmp_path, {"paste": OLDER}, COPY, {"snapshot": True}, {"breakDraw": True}, {"paste": NEWER}, COPY)
     before = page["snapshots"][0]
-    assert page["parseErr"].startswith("Bundle not loaded")
+    assert page["parseErr"] == "Bundle not loaded: it holds a value this page cannot read."
     for key in (*[i for i in LOAD_IDS if i != "parseErr"], "url", "copied"):
         assert page[key] == before[key], key
 

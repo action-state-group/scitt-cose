@@ -883,3 +883,77 @@ def test_the_records_tree_classifies_only_from_a_matching_disclosure(tmp_path):
         page = _open(tmp_path, HOSTED, ids=[*DETAIL_IDS, "parseErr"], bundle=bundle)
         assert page["parseErr"] == ""
         assert f"rt-{expected}" in page["recordsTableContent"]
+
+
+# ---------- a malformed field never refuses the bundle (issue #171) ----------
+
+UNPRINTABLE = {"toString": None, "valueOf": None}  # JavaScript cannot make this a string
+WRONG = [None, 7, True, "x", [], [None], {}, UNPRINTABLE, [UNPRINTABLE]]
+# every field the pages read from a record
+FIELDS = [
+    "capsule_id", "format_version", "action_type", "action_id", "timestamp", "operator", "developer",
+    "signature", "key_id", "canonicalization_id", "verdict_class",
+    "signed_statement", "signed_statement.statement_b64", "signed_statement.pubkey_pem",
+    "chain", "chain.parent_capsule_id", "chain.relation",
+    "disposition", "disposition.decision", "disposition.approver", "disposition.human_disposed",
+    "disposition.verdict_class", "assurance", "assurance.attestation_mode", "assurance.effect_mode",
+    "model_attestation", "model_attestation.compute_attestation",
+    "model_attestation.compute_attestation.agent_input_digest",
+    "model_attestation.compute_attestation.agent_output_digest",
+    "model_attestation.compute_attestation.subject_digest",
+    "effect", "effect.response_digest", "effect.status", "effect.type",
+    "constraints", "constraints.0", "constraints.0.id", "constraints.0.evidence_digest",
+    "references", "references.0", "references.0.type", "references.0.digest",
+    "sealed_terms_hash", "terms", "buyer_capsule", "seller_capsule", "capsule", "disclosures",
+    "withheld_commitments", "vct", "eat_profile", "credential_claims",
+]
+
+
+def _malformed(path, value):
+    record = {**_unsigned("act-bad"), "constraints": [{"id": "c1", "evidence_digest": "a" * 64}],
+              "references": [{"type": "agent-action-capsule", "digest": "a" * 64}]}
+    record = json.loads(json.dumps(record))
+    *parents, last = path.split(".")
+    node = record
+    for part in parents:
+        node = node[int(part)] if isinstance(node, list) else node.setdefault(part, {})
+    node[int(last) if isinstance(node, list) else last] = value
+    return record
+
+
+def _assert_loaded(page):
+    assert page["parseErr"] == ""
+    table = page["recordsTableContent"] or page["ritualMount"]
+    assert "✓ verifies" in table  # the good record beside them keeps its own result
+    assert _row(page, "Integrity")[0] in ("pass", "fail", "skip")
+
+
+@pytest.mark.parametrize("path", FIELDS)
+def test_a_field_of_any_type_loads_on_both_pages(tmp_path, path):
+    records = [SIGNED, *(_malformed(path, value) for value in WRONG)]
+    bundle = {**_bundle(*records), "root": SIGNED["capsule_id"]}
+    ids = [*DETAIL_IDS, "parseErr"]
+    _assert_loaded(_open(tmp_path, HOSTED, ids=ids, steps=[_paste(bundle)]))
+    _assert_loaded(_open(tmp_path, CAPSULE, ids=ids, fragment=records))
+
+
+@pytest.mark.parametrize("disclosed", WRONG + [{"spec_version": v} for v in WRONG], ids=json.dumps)
+def test_a_disclosed_value_of_any_type_loads(tmp_path, disclosed):
+    other = _committing(agent_input_digest=PAYLOAD_DIGEST)
+    for table in (disclosed, {"agent_input": disclosed}):
+        bundle = {**_bundle(SIGNED, other), "root": other["capsule_id"],
+                  "disclosures": {other["capsule_id"]: table}}
+        page = _open(tmp_path, HOSTED, ids=[*DETAIL_IDS, "parseErr"], steps=[_paste(bundle)])
+        assert page["parseErr"] == ""
+        assert SIGNED["capsule_id"][:16] in page["recordsTableContent"]
+
+
+def test_the_summary_reads_a_signed_record_with_wrong_types(tmp_path):
+    """Only a signed record reaches the summary, and its signer chooses its
+    types. Both pages carry the same describeBundle; /bundle's is reachable."""
+    records = [{**SIGNED, key: UNPRINTABLE} for key in ("action_type", "timestamp", "operator")]
+    records += [{**SIGNED, key: {k: UNPRINTABLE}} for key, k in
+                (("disposition", "decision"), ("assurance", "attestation_mode"))]
+    call = f"document.getElementById('bundleSummary').textContent=describeBundle({json.dumps(records)},false).text;"
+    page = _open(tmp_path, (*HOSTED, call), ids=["bundleSummary"])
+    assert page["bundleSummary"].startswith("5 records")

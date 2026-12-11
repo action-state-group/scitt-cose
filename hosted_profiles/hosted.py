@@ -684,6 +684,24 @@ function displayable(item){
   if(c===item){r.signed_statement=item.signed_statement;return r;}
   return{capsule:r,disclosures:item.disclosures,signed_statement:item.signed_statement};
 }
+/* A record may put any JSON in any field. What the drawing code reads from it:
+ * each field below with the type named, or absent. Every check reads the record
+ * as given, never this copy: dropping a field would change its digest. */
+var DRAWN_FIELDS={capsule_id:"string",action_type:"string",timestamp:"string",operator:"string",
+  chain:{parent_capsule_id:"string"},
+  disposition:{decision:"string",verdict_class:"string",approver:"string",human_disposed:"boolean"},
+  assurance:{attestation_mode:"string",effect_mode:"string"},
+  model_attestation:{compute_attestation:{agent_input_digest:"string",agent_output_digest:"string"}},
+  references:[{type:"string",digest:"string"}]};
+function typed(value,shape){
+  if(typeof shape==="string")return typeof value===shape?value:undefined;
+  if(Array.isArray(shape))return Array.isArray(value)?value.map(function(x){return typed(x,shape[0])||{};}):undefined;
+  if(!value||typeof value!=="object"||Array.isArray(value))return undefined;
+  var out={};
+  Object.keys(shape).forEach(function(k){var t=typed(value[k],shape[k]);if(t!==undefined)out[k]=t;});
+  return out;
+}
+function drawn(record){return typed(record&&unwrapEnvelope(record),DRAWN_FIELDS)||{};}
 /* A bilateral binding states no capsule_id of its own: its integrity is that
  * of its two sides. The worst of the two results stands for it. */
 function isBinding(c){return!!c&&carriesNoCapsuleId(c)&&!!c.buyer_capsule&&!!c.seller_capsule;}
@@ -1225,7 +1243,7 @@ function readAac(data){
     var eff=cap.effect||{},resp=eff.response_digest||"";
     if(isH64(resp)){addArt(resp,"response","response",p+"effect.response_digest");addEdge(capId,resp,"effect_response");}
     (Array.isArray(cap.constraints)?cap.constraints:[]).forEach(function(c){
-      var ev=c.evidence_digest||"",cid=c.id||"constraint";
+      var ev=(c&&c.evidence_digest)||"",cid=c&&typeof c.id==="string"&&c.id||"constraint";
       if(isH64(ev)){addArt(ev,"wicket_manifest","manifest ["+cid+"]",p+"constraints["+cid+"].evidence_digest");addEdge(capId,ev,"commits_to");}
     });
     if(other)privlog.slice(first).forEach(function(e){e.unsupported=true;});
@@ -1762,7 +1780,7 @@ function checkWitness(w,total){
  * This states, in English, what the records say AND what they don't establish.
  * It never asserts more than the fields carry. */
 function describeBundle(capsules,partial){
-  var caps=capsules.map(unwrapEnvelope).filter(function(c){return c&&c.capsule_id;});
+  var caps=capsules.map(drawn).filter(function(c){return c.capsule_id;});
   if(!caps.length)return null;
   var n=caps.length,parts=[];
 
@@ -2062,8 +2080,8 @@ $("linkBtn").addEventListener("click",function(){
 /* ---------- bundle / chain navigation ---------- */
 var _bundle=null,_bundleIdx=0;
 
-function _capSummary(cap){
-  cap=unwrapEnvelope(displayable(cap));
+function _capSummary(record){
+  var cap=drawn(record);
   var d=cap.disposition||{};
   return{
     capsule_id:idOf(cap),
@@ -2895,7 +2913,7 @@ function readAac(data){
     var eff=cap.effect||{},resp=eff.response_digest||"";
     if(isH64(resp)){addArt(resp,"response","response",p+"effect.response_digest");addEdge(capId,resp,"effect_response");}
     (Array.isArray(cap.constraints)?cap.constraints:[]).forEach(function(c){
-      var ev=c.evidence_digest||"",cid=c.id||"constraint";
+      var ev=(c&&c.evidence_digest)||"",cid=c&&typeof c.id==="string"&&c.id||"constraint";
       if(isH64(ev)){addArt(ev,"wicket_manifest","manifest ["+cid+"]",p+"constraints["+cid+"].evidence_digest");addEdge(capId,ev,"commits_to");}
     });
     if(other)privlog.slice(first).forEach(function(e){e.unsupported=true;});
@@ -3179,7 +3197,7 @@ async function crossCheckSelfReport(bundle,records,integrity,grades){
  * This states, in English, what the records say AND what they don't establish.
  * It never asserts more than the fields carry. */
 function describeBundle(capsules,partial){
-  var caps=capsules.map(unwrapEnvelope).filter(function(c){return c&&c.capsule_id;});
+  var caps=capsules.map(drawn).filter(function(c){return c.capsule_id;});
   if(!caps.length)return null;
   var n=caps.length,parts=[];
 
@@ -3401,6 +3419,7 @@ function renderRecordsTable(records,integrity,bundle,grades){
   var notes=annotateRecords(records,integrity);
   // Render the records as a PROVENANCE TREE from the bundle root, following each
   // record's references[] (acted_on) and chain parent, rather than a flat list.
+  var views=records.map(drawn);
   var byId=Object.create(null),noteFor=Object.create(null);
   var rowNotes=records.map(function(cap,i){
     var idr=integrity&&integrity[i];
@@ -3410,15 +3429,16 @@ function renderRecordsTable(records,integrity,bundle,grades){
   /* Two records may state one id: each keeps its own note. */
   var copies=Object.create(null);
   records.forEach(function(cap,i){
-    (copies[idOf(cap)]=copies[idOf(cap)]||[]).push(i);
+    var id=idOf(views[i]);
+    (copies[id]=copies[id]||[]).push(i);
   });
   Object.keys(copies).forEach(function(id){
     var own=copies[id];
     /* the tree's type and references come from a copy that is its id's content */
     var sound=own.filter(function(i){return[MISMATCH_NOTE,INVALID_NOTE,FORMAT_NOTE,UNCHECKED_NOTE,NO_ID_NOTE].indexOf(rowNotes[i])<0;});
-    byId[id]=records[sound.length?sound[0]:own[0]];
+    byId[id]=views[sound.length?sound[0]:own[0]];
     noteFor[id]=own.length===1?rowNotes[own[0]]:
-      own.map(function(i){return "record "+(i+1)+" "+safe(records[i].action_type||"")+": "+rowNotes[i];}).join("; ");
+      own.map(function(i){return "record "+(i+1)+" "+safe(views[i].action_type||"")+": "+rowNotes[i];}).join("; ");
   });
   var disc=(bundle&&bundle.disclosures)||{};
   function kindOf(id){
@@ -3429,7 +3449,7 @@ function renderRecordsTable(records,integrity,bundle,grades){
   }
   function children(id){
     var c=byId[id];if(!c)return [];var kids=[];
-    (Array.isArray(c.references)?c.references:[]).forEach(function(r){if(r&&typeof r.digest==="string"&&r.type==="agent-action-capsule")kids.push(r.digest);});
+    (c.references||[]).forEach(function(r){if(r.digest&&r.type==="agent-action-capsule")kids.push(r.digest);});
     if(c.chain&&c.chain.parent_capsule_id)kids.push(c.chain.parent_capsule_id);
     return kids;
   }
@@ -3446,7 +3466,7 @@ function renderRecordsTable(records,integrity,bundle,grades){
   }
   function flat(indexes){
     return "<ul class='records-tree'>"+indexes.map(function(i){
-      var cap=records[i];
+      var cap=views[i];
       return "<li><code>"+safe(idOf(cap).slice(0,16))+"…</code> <span class='rt-at'>"+safe(cap.action_type||"")+"</span> <span class='rt-note'>"+rowNotes[i]+"</span></li>";
     }).join("")+"</ul>";
   }
@@ -3455,7 +3475,7 @@ function renderRecordsTable(records,integrity,bundle,grades){
   if(root&&byId[root]){
     var seen=Object.create(null);
     var html="<ul class='records-tree'>"+node(root,seen)+"</ul>";
-    var outside=all.filter(function(i){return !seen[idOf(records[i])];});
+    var outside=all.filter(function(i){return !seen[idOf(views[i])];});
     if(outside.length)html+="<p class='rt-cycle'>Not reached from the root:</p>"+flat(outside);
     el.innerHTML=html;
   }else{
@@ -3562,6 +3582,7 @@ function permalinkBase(){
   return location.origin+location.pathname;
 }
 
+var UNREADABLE_BUNDLE="it holds a value this page cannot read.";
 function refuseBundle(why){
   var err=$("parseErr");
   if(!err)return;
@@ -3600,7 +3621,8 @@ async function loadBundle(data,fragmentB64u,ticket){
       (v2?"":" · range "+range[0]+"–"+range[1]+
       " · checkpoint #"+(ckpt.tree_size!=null?ckpt.tree_size:"?"));
   }catch(ex){
-    if(seq===_inputSeq)refuseBundle(ex.message);
+    console.error("bundle not checked",ex);
+    if(seq===_inputSeq)refuseBundle(UNREADABLE_BUNDLE);
     return;
   }
   if(seq<_acceptedSeq)return;
@@ -3619,7 +3641,8 @@ async function loadBundle(data,fragmentB64u,ticket){
   }catch(ex){
     mounts.forEach(function(m,i){m.innerHTML=before[i];});
     if(section)section.style.display=shown;
-    if(seq===_inputSeq)refuseBundle(ex.message);
+    console.error("bundle not drawn",ex);
+    if(seq===_inputSeq)refuseBundle(UNREADABLE_BUNDLE);
     return;
   }
   _acceptedSeq=seq;
