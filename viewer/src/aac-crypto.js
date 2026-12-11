@@ -4,6 +4,7 @@ import { computeCapsuleId, verifyClass1 } from "../node_modules/@action-state-gr
 import { decodeFragment, encodeFragment, verifyBundle } from "../node_modules/@action-state-group/agent-action-capsule/dist/bundle.js";
 import { verifyDisclosureEnvelope } from "../node_modules/@action-state-group/agent-action-capsule/dist/disclosure-envelope.js";
 import { jcs, jsonDigest, probeEd25519 } from "../node_modules/@action-state-group/agent-action-capsule/dist/json.js";
+import { sha256 } from "../node_modules/@action-state-group/agent-action-capsule/dist/sha256.js";
 import { verifyRecordSignature } from "../node_modules/@action-state-group/agent-action-capsule/dist/producer-envelope-verification.js";
 
 const text = new TextDecoder("utf-8", { fatal: true });
@@ -20,6 +21,7 @@ globalThis.AacCrypto = Object.freeze({
   encodeFragment,
   decodeFragment,
   jsonDigest,
+  sha256,
   canonicalPayloadText(value) {
     return text.decode(jcs(value));
   },

@@ -6,6 +6,14 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- **Machine-Mandate files** (#156). `/v/<id>` and `/bundle` now recognise the
+  three pinned AEP and EAR files only by the whole file, as the Python
+  `is_machine_mandate` does, not by one or two of their fields. A changed copy
+  needs a `capsule_id` like any other record. Links the pages write now keep each
+  number as the input spelled it, including integers JavaScript would round.
+- **`/bundle` header** (#156). For an Evidence Bundle v2 it shows a range and a
+  checkpoint number only when the bundle has them, no longer
+  `range 0–-1 · checkpoint #?`.
 - **`/bundle` Cross-check** (#155). It now compares the verification report the
   bundle carries only with what the page recomputes itself, each signed record's
   `capsule_id`, and counts only the records it compared. A record the report

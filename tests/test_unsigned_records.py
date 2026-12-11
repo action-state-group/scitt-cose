@@ -106,7 +106,7 @@ def test_the_fixture_ids_are_the_pages_own(tmp_path):
 def test_all_signed_bundle_counts_every_record(tmp_path):
     page = _open(tmp_path, HOSTED, bundle=FIXTURE)
     assert "without a verified producer signature" not in page["bundleSummary"]
-    assert page["bundleSummary"].startswith("1 record · ")
+    assert page["bundleSummary"] == "1 record"
     assert _summary(page).startswith("1 record, ") and "not counted" not in _summary(page)
     assert "counted here" not in _summary(page)
     assert _notes(page) == ["✓ verifies"]
@@ -117,7 +117,7 @@ def test_all_signed_bundle_counts_every_record(tmp_path):
 def test_mixed_bundle_names_the_unsigned_record_and_leaves_it_out(tmp_path):
     unsigned = _unsigned()
     page = _open(tmp_path, HOSTED, bundle=_bundle(SIGNED, unsigned))
-    assert page["bundleSummary"].startswith("2 records (1 without a verified producer signature) · ")
+    assert page["bundleSummary"] == "2 records (1 without a verified producer signature)"
     text = _summary(page)
     assert text.startswith("1 record, ")
     assert "Every record counted here is self-attested" in text
@@ -126,6 +126,25 @@ def test_mixed_bundle_names_the_unsigned_record_and_leaves_it_out(tmp_path):
     assert "Not reached from the root" in page["recordsTableContent"]
     assert _notes(page) == ["✓ verifies", "– unsigned, not verified evidence"]
     assert _row(page, "Producer signatures") == ("skip", "1 of 2 records has no producer signature")
+
+
+@pytest.mark.parametrize("members,tail", [
+    ({"range": [1, 4]}, " · range 1–4"),
+    ({"checkpoint": {**FIXTURE["checkpoint"], "tree_size": 9}}, " · checkpoint #9"),
+    ({"range": [1, 4], "checkpoint": {**FIXTURE["checkpoint"], "tree_size": 9}}, " · range 1–4 · checkpoint #9"),
+], ids=["range", "tree-size", "both"])
+def test_a_v2_header_shows_the_members_the_bundle_carries(tmp_path, members, tail):
+    page = _open(tmp_path, HOSTED, bundle={**FIXTURE, **members})
+    assert page["bundleSummary"] == "1 record" + tail
+
+
+@pytest.mark.parametrize("members,tail", [
+    ({"range": [1, 4], "checkpoint": {"tree_size": 9}}, " · range 1–4 · checkpoint #9"),
+    ({}, " · range 0–-1 · checkpoint #?"),
+], ids=["complete", "bare"])
+def test_a_v1_header_reads_as_before(tmp_path, members, tail):
+    page = _open(tmp_path, HOSTED, bundle={"records": [SIGNED], **members})
+    assert page["bundleSummary"] == "1 record" + tail
 
 
 def test_all_unsigned_bundle_counts_nothing(tmp_path):

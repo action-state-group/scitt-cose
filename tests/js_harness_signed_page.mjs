@@ -7,7 +7,11 @@
 // {"bundle": <bundle> | "records": [...] | "fragment": <any>, "noEd25519": bool,
 //  "ids": [...], "capsuleId": "<the /v/ URL id>", "steps": [{"paste": "<json>"} |
 //  {"anchor": <anchor-status answer>} | {"holdRender": true} | {"release": true}]}. Steps act after the page has loaded,
-//  as a reader does: paste and click Load, or let the anchor call answer.
+//  as a reader does: paste and click Load, click a copy-link button
+//  ({"click": "<id>"}), or let the anchor call answer.
+// "hash" is a fragment taken as written and "dropped" a file's text handed over
+// by the landing page. The output's "url" is the address the page last wrote,
+// "copied" the link last copied.
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
 
@@ -47,7 +51,18 @@ globalThis.document = {
   createElement: element,
 };
 globalThis.location = { hash: "", pathname: op.bundle ? "/bundle" : "/v/x", search: "", origin: "http://verify.example", protocol: "http:" };
-globalThis.history = { replaceState: () => {} };
+let url = "", copied = "";
+// as in a browser, replaceState moves location.hash with the address
+globalThis.history = { replaceState: (state, title, to) => {
+  url = to;
+  if (to.includes("#")) location.hash = to.slice(to.indexOf("#"));
+} };
+Object.defineProperty(globalThis, "navigator", { configurable: true,
+  value: { clipboard: { writeText: async (text) => { copied = text; } } } });
+if (op.dropped !== undefined) {
+  let held = op.dropped;
+  globalThis.sessionStorage = { getItem: () => held, removeItem: () => { held = null; }, setItem: () => {} };
+}
 let answerAnchor = null;
 globalThis.fetch = op.capsuleId
   ? () => new Promise((resolve) => { answerAnchor = (body) => resolve({ json: async () => body }); })
@@ -63,6 +78,7 @@ const fragment = op.records ?? op.fragment;
 if (!op.embedded && (op.bundle || fragment !== undefined)) location.hash = op.bundle
   ? "#" + AacCrypto.encodeFragment(op.bundle)
   : "#" + Buffer.from(JSON.stringify(fragment)).toString("base64");
+if (op.hash !== undefined) location.hash = "#" + op.hash;
 scripts.slice(next).forEach(load);
 
 // The page renders asynchronously: done when what it wrote stops changing.
@@ -97,6 +113,8 @@ for (const step of op.steps || []) {
     document.getElementById("capsuleJson").value = step.paste;
     document.getElementById("bundleJson").value = step.paste;
     document.getElementById("loadBtn").listeners.click();
+  } else if ("click" in step) {
+    document.getElementById(step.click).listeners.click();
   } else {
     answerAnchor(step.anchor);
   }
@@ -107,4 +125,5 @@ const shown = (id) => (elements[id]?.innerHTML || "") || (elements[id]?.textCont
 process.stdout.write(JSON.stringify({
   ...Object.fromEntries(op.ids.map((id) => [id, shown(id)])),
   ritualDisplay: elements.ritualSection?.style.display || "",
+  url, copied,
 }));

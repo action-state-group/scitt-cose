@@ -20,7 +20,7 @@ if (start < 0 || end < 0) {
   throw new Error("could not locate the ritual-function region in CAPSULE_JS");
 }
 // The mandate test sits above that region; evaluateRitual's Integrity asks it.
-const mandate = capsuleSrc.slice(capsuleSrc.indexOf("function _mmIsPinnedAepOrEar("),
+const mandate = capsuleSrc.slice(capsuleSrc.indexOf("var _MM_PINNED_DIGESTS="),
   capsuleSrc.indexOf("function detectProfile("));
 const js = mandate + capsuleSrc.slice(start, end);
 

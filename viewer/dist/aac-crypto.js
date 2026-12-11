@@ -10106,6 +10106,7 @@ ${body}
     encodeFragment,
     decodeFragment,
     jsonDigest,
+    sha256,
     canonicalPayloadText(value) {
       return text.decode(jcs(value));
     }

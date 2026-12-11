@@ -4,6 +4,7 @@ record that has no usable capsule_id (issue #152)."""
 
 from __future__ import annotations
 
+import base64
 import json
 from pathlib import Path
 
@@ -19,6 +20,7 @@ from test_unsigned_records import (  # noqa: F401
 )
 
 from hosted_profiles.hosted import AAC_CRYPTO_JS, CAPSULE_JS
+from hosted_profiles.machine_mandate import is_machine_mandate
 
 CAPSULE = (AAC_CRYPTO_JS, CAPSULE_JS)
 URL_ID = SIGNED["capsule_id"]
@@ -160,9 +162,86 @@ def test_an_altered_record_and_an_unusable_one_are_both_named(tmp_path):
     *MANDATES,
 ])
 def test_inputs_that_carry_no_capsule_id_by_design_still_pass(tmp_path, record):
-    page = _open(tmp_path, CAPSULE, records=[record])
+    page = _open(tmp_path, CAPSULE, steps=[_paste(record)])
     assert _row(page, "Integrity")[0] == "pass"
-    if "submods" in record:
-        return  # a veraison EAR holds integers /bundle's canonical form refuses to carry
-    page = _open(tmp_path, HOSTED, bundle=_bundle(SIGNED, record))
+    page = _open(tmp_path, HOSTED, steps=[_paste(_bundle(SIGNED, record))])
     assert _row(page, "Integrity")[0] == "pass"
+
+
+MM_FILES = {p.stem: p.read_text() for p in sorted((Path(__file__).parent / "fixtures" / "mm").glob("*.json"))}
+BIG = "2312897626142815700"  # an EAR's firmware-version: JavaScript rounds it and its neighbours alike
+
+
+def _edit(name, old, new):
+    assert MM_FILES[name].count(old) == 1
+    return MM_FILES[name].replace(old, new)
+
+
+# each is one pinned file with one value changed
+ALTERED = {
+    "aep-iss": _edit("demo.aep", "aep-demo/veraison-presentation", "someone-else"),
+    "aep-integer-as-float": _edit("demo.aep", "1782878400", "1782878400.0"),
+    "ear-a-big-integer": _edit("ear-A_good_fresh", BIG, BIG[:-1] + "1"),
+    "ear-b-big-integer": _edit("ear-B_outcome_swapped", BIG, BIG[:-1] + "1"),
+}
+INPUTS = {**MM_FILES, **ALTERED}
+
+
+def _bundle_text(record_text):
+    """A bundle holding SIGNED and the record, its source text untouched."""
+    return json.dumps(_bundle(SIGNED, "@@")).replace('"@@"', record_text)
+
+
+def _b64(text):
+    return base64.b64encode(text.encode()).decode()
+
+
+def _b64u(text):
+    return base64.urlsafe_b64encode(text.encode()).decode().rstrip("=")
+
+
+# every way input reaches a page: (scripts, how to hand it the record's text)
+ENTRIES = {
+    "capsule-paste": (CAPSULE, lambda t: {"steps": [{"paste": t}]}),
+    "capsule-link": (CAPSULE, lambda t: {"hash": _b64(t)}),
+    "capsule-chain-link": (CAPSULE, lambda t: {"hash": _b64(f"[{json.dumps(SIGNED)},{t}]")}),
+    "bundle-paste": (HOSTED, lambda t: {"steps": [{"paste": _bundle_text(t)}]}),
+    "bundle-link": (HOSTED, lambda t: {"hash": _b64u(_bundle_text(t))}),
+    "bundle-dropped-json": (HOSTED, lambda t: {"dropped": _bundle_text(t)}),
+    "bundle-dropped-page": (HOSTED, lambda t: {"dropped": f"<script>window.__BUNDLE__ = {_bundle_text(t)};</script>"}),
+}
+
+
+def _assert_recognised(page, expected):
+    status, detail = _row(page, "Integrity")
+    if expected:
+        assert status == "pass", detail
+    else:
+        assert status == "fail" and UNUSABLE in detail, detail
+
+
+@pytest.mark.parametrize("entry", ENTRIES)
+@pytest.mark.parametrize("name", INPUTS)
+def test_a_page_recognises_a_mandate_exactly_when_python_does(tmp_path, name, entry):
+    expected = is_machine_mandate(json.loads(INPUTS[name]))
+    assert expected == (name in MM_FILES)
+    scripts, op = ENTRIES[entry]
+    _assert_recognised(_open(tmp_path, scripts, **op(INPUTS[name])), expected)
+
+
+@pytest.mark.parametrize("name", ["ear-A_good_fresh", "ear-a-big-integer"])
+@pytest.mark.parametrize("entry", ["capsule-paste", "capsule-chain-link", "bundle-paste", "bundle-dropped-json"])
+def test_a_link_the_page_writes_carries_the_same_file(tmp_path, entry, name):
+    scripts, op = ENTRIES[entry]
+    op = op(INPUTS[name])
+    button = "copyLinkBtn" if scripts is HOSTED else "linkBtn"
+    page = _open(tmp_path, scripts, **{**op, "steps": [*op.get("steps", []), {"click": button}]})
+    if entry == "capsule-paste" and name in ALTERED:
+        assert page["url"] == ""  # an unrecognised input gets no link at all
+        return
+    links = [page["copied"]]
+    if entry != "capsule-chain-link":  # that page leaves the address it was opened with
+        links.append(page["url"])
+    for link in links:
+        reopened = _open(tmp_path, scripts, hash=link.split("#", 1)[1])
+        _assert_recognised(reopened, name in MM_FILES)
