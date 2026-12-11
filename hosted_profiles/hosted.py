@@ -2827,9 +2827,9 @@ async function crossCheckSelfReport(bundle,records,integrity,grades){
   });
   function count(n){return n+" record"+(n===1?"":"s");}
   var marks="the report carried in this bundle marks ";
-  var apart=failing?count(failing)+" as failing, not compared because the report checks more than this page does":"";
-  if(differed)return{status:"fail",detail:marks+count(differed)+" ok, but this page's recomputed capsule_id does not match"+(apart?"; it marks "+apart:"")};
-  if(matched)return{status:"pass",detail:marks+count(matched)+" ok, and this page's recomputed capsule_id matches"+(apart?"; it marks "+apart:"")};
+  var apart=failing?count(failing)+" as failing, not compared here: the report's verdict covers checks this page does not run":"";
+  if(differed)return{status:"fail",detail:marks+count(differed)+" ok that this page's recomputed capsule_id does not match"+(apart?"; it marks "+apart:"")};
+  if(matched)return{status:"pass",detail:marks+count(matched)+" ok, and this page's recomputed capsule_id matches"+(matched>1?" for each of them":"")+(apart?"; it marks "+apart:"")};
   return{status:"skip",detail:apart?marks+apart:"no signed record here could be compared with the report carried in this bundle"};
 }
 

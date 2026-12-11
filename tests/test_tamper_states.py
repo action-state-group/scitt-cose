@@ -21,6 +21,7 @@ import pytest
 from hosted_profiles import aac
 
 VECTORS_DIR = Path(__file__).resolve().parents[1] / "test-vectors" / "tamper-states"
+MM_DIR = Path(__file__).resolve().parent / "fixtures" / "mm"
 
 
 def _load(name: str) -> tuple[list[dict], dict | None, dict, dict]:
@@ -311,6 +312,8 @@ def test_digest_mismatch_detail_also_names_an_unusable_capsule_id():
 @pytest.mark.parametrize("record", [
     {"buyer_capsule": {"capsule_id": "b" * 64}, "seller_capsule": {"capsule_id": "c" * 64}},
     {"vct": "https://vocab.tyche.institute/vct/machine-mandate"},
+    *(json.loads(p.read_text()) for p in sorted(MM_DIR.glob("*.json"))
+      if p.name == "demo.aep.json" or p.name.startswith("ear-")),
 ])
 def test_inputs_that_carry_no_capsule_id_by_design_still_pass(record):
     views = [aac.parse_capsule(record)]

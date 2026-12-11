@@ -462,6 +462,12 @@ def test_cross_check_passes_and_counts_only_what_it_compared(js_paths):
 
 
 @pytestmark_node
+def test_cross_check_words_a_plural_match_per_record(js_paths):
+    got = _cross_check(js_paths, [SIGNED, SIGNED], _report(SIGNED, True))
+    assert got["detail"].endswith("marks 2 records ok, and this page's recomputed capsule_id matches for each of them")
+
+
+@pytestmark_node
 def test_cross_check_does_not_compare_a_record_reported_failing(js_paths):
     # e.g. the report found a missing parent, which this page does not recompute
     got = _cross_check(js_paths, [SIGNED], _report(SIGNED, False))
@@ -482,7 +488,7 @@ def test_cross_check_a_failure_still_names_the_records_reported_failing(js_paths
     report = {**_report(SWAPPED, True), **_report(SIGNED, False)}
     got = _cross_check(js_paths, [SWAPPED, SIGNED], report)
     assert got["status"] == "fail"
-    assert "marks 1 record ok, but" in got["detail"] and "1 record as failing" in got["detail"]
+    assert "marks 1 record ok that" in got["detail"] and "1 record as failing" in got["detail"]
 
 
 @pytestmark_node

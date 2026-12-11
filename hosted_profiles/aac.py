@@ -76,8 +76,8 @@ def _usable_id(cap: dict) -> str | None:
 
 def _lacks_usable_id(cap: dict) -> bool:
     """True when a record should have a usable id and does not. A binding whose
-    two sides both have one, and a Machine-Mandate, carry none by design.
-    Mirrors the pages' ``lacksUsableId()``."""
+    two sides both have one, and a Machine-Mandate (``is_machine_mandate``),
+    carry none by design, as in the pages' ``lacksUsableId()``."""
     if _usable_id(cap):
         return False
     c = _unwrap(cap)
