@@ -19,6 +19,7 @@ Acceptance cases (see the task brief):
 """
 from __future__ import annotations
 
+import base64
 import json
 import shutil
 import subprocess
@@ -28,7 +29,10 @@ from http.server import HTTPServer
 from pathlib import Path
 from urllib.request import Request, urlopen
 
+import cbor2
 import pytest
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 from test_unsigned_records import _capsule_id
 
 from hosted_profiles import hosted
@@ -906,3 +910,96 @@ def test_no_inlined_script_closes_early():
     for body in (AAC_CRYPTO_JS, MMR_JS, WITNESS_CHECK_JS, WITNESS_LIST_JS, BUNDLE_JS):
         assert not re.search(r"</script", body, re.I)
 
+
+
+# ---------- the pages verify Ed25519 as strictly as the other verifiers (issue #169) ----------
+# without the browser's own Ed25519
+
+ED25519_SHARED = json.loads((HERE / "fixtures" / "ed25519" / "ed25519-vectors.json").read_text())
+ED25519_ENTRY = json.loads((HERE / "fixtures" / "ed25519" / "entry-cases.json").read_text())
+
+
+def _pem(raw: bytes) -> str:
+    # the DER is written by hand: a library may refuse to load a key under test
+    der = bytes.fromhex("302a300506032b6570032100") + raw
+    return f"-----BEGIN PUBLIC KEY-----\n{base64.b64encode(der).decode()}\n-----END PUBLIC KEY-----\n"
+
+
+def _kid(cose_hex: str) -> bytes:
+    return cbor2.loads(cbor2.loads(bytes.fromhex(cose_hex)).value[0])[4]
+
+
+def _statement_check():
+    """CAPSULE_JS's statement check and the helpers it needs."""
+    start = CAPSULE_JS.index("/* ---------- minimal COSE_Sign1")
+    return CAPSULE_JS[start:CAPSULE_JS.index("async function checkAuthenticity(")]
+
+
+@pytest.fixture(scope="module")
+def ed25519_run(tmp_path_factory):
+    tmp = tmp_path_factory.mktemp("ed25519")
+    paths = []
+    for i, body in enumerate((AAC_CRYPTO_JS, MMR_JS, WITNESS_CHECK_JS, _statement_check())):
+        path = tmp / f"script{i}.js"
+        path.write_text(body)
+        paths.append(str(path))
+    listing = tmp / "scripts.json"
+    listing.write_text(json.dumps(paths))
+
+    def go(**op):
+        result = subprocess.run(
+            ["node", str(HERE / "js_harness_ed25519.mjs"), str(listing)],
+            input=json.dumps(op), capture_output=True, text=True, timeout=120,
+        )
+        assert result.returncode == 0, result.stderr
+        got = json.loads(result.stdout)
+        assert got["ed25519Calls"] == 0  # WebCrypto's Ed25519 is never asked
+        return got
+
+    return go
+
+
+@pytestmark_node
+def test_every_shared_signature_case(ed25519_run):
+    cases = ED25519_SHARED["ed25519_cases"]
+    got = ed25519_run(raw=cases)["raw"]
+    assert {c["name"]: g for c, g in zip(cases, got)} == {c["name"]: c["valid"] for c in cases}
+
+
+@pytestmark_node
+def test_the_witness_check_takes_every_shared_checkpoint_case(ed25519_run):
+    cases = ED25519_SHARED["cose_cases"]
+    got = ed25519_run(checkpoints=cases)["checkpoints"]
+    for case, checkpoint in zip(cases, got):
+        if case["valid"]:
+            assert checkpoint["status"] == "pass", (case["name"], checkpoint)
+        else:
+            assert checkpoint["status"] == "fail" and "signature does not verify" in checkpoint["reason"], (
+                case["name"], checkpoint)
+
+
+@pytestmark_node
+def test_the_statement_check_takes_every_shared_checkpoint_case(ed25519_run):
+    cases = ED25519_SHARED["cose_cases"]
+    got = ed25519_run(statements=[{"cose_hex": c["cose_hex"], "pubkey_pem": _pem(_kid(c["cose_hex"]))} for c in cases])
+    assert {c["name"]: g for c, g in zip(cases, got["statements"])} == {c["name"]: c["valid"] for c in cases}
+
+
+@pytestmark_node
+def test_the_statement_check_refuses_a_forged_statement(ed25519_run):
+    identity = _pem(bytes.fromhex(ED25519_ENTRY["identity_key_hex"]))
+    case = next(c for c in ED25519_ENTRY["statements"] if c["alg"] in ("EdDSA", "Ed25519", -8, -19))
+    got = ed25519_run(statements=[
+        {"cose_hex": case["honest_hex"], "pubkey_pem": ED25519_ENTRY["honest_key_pem"]},
+        {"cose_hex": case["forged_hex"], "pubkey_pem": identity},
+    ])
+    assert got["statements"] == [True, False]
+
+
+@pytestmark_node
+def test_a_key_that_is_not_ed25519_is_refused(ed25519_run):
+    key = Ed25519PublicKey.from_public_bytes(_kid(ED25519_SHARED["cose_cases"][0]["cose_hex"]))
+    pem = key.public_bytes(serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo).decode()
+    broken = pem.replace("MCowBQYDK2Vw", "MCowBQYDK2Vu")  # X25519's identifier
+    got = ed25519_run(statements=[{"cose_hex": ED25519_SHARED["cose_cases"][0]["cose_hex"], "pubkey_pem": broken}])
+    assert got["statements"] == ["not an Ed25519 public key"]

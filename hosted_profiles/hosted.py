@@ -1656,8 +1656,15 @@ async function verifyStatementEd25519(statementBytes,pubkeyPem){
   }
   if(alg!==COSE_ALG_EDDSA&&alg!==COSE_ALG_ED25519)throw new Error("unsupported alg (browser check only verifies Ed25519: EdDSA/-8 or -19)");
   var tbs=_sigStructureBytes(protectedBstr,payloadSlot);
-  var key=await crypto.subtle.importKey("spki",_pemToDer(pubkeyPem),{name:"Ed25519"},false,["verify"]);
-  return crypto.subtle.verify({name:"Ed25519"},key,signature,tbs);
+  return AacCrypto.verifyEd25519(_rawEd25519Key(pubkeyPem),tbs,signature);
+}
+/* The 32 key bytes of an Ed25519 SubjectPublicKeyInfo (RFC 8410), whose twelve
+ * bytes before them are fixed. */
+function _rawEd25519Key(pem){
+  var der=_pemToDer(pem);
+  var prefix=[48,42,48,5,6,3,43,101,112,3,33,0];
+  if(der.length!==44||!prefix.every(function(b,i){return der[i]===b;}))throw new Error("not an Ed25519 public key");
+  return der.subarray(12);
 }
 
 /* Authenticity is three-valued, mirroring what Sequence does above: a

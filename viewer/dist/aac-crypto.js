@@ -10095,6 +10095,7 @@ ${body}
   });
 
   // src/aac-crypto.js
+  init_chunk_L6ZLKNEI();
   var text = new TextDecoder("utf-8", { fatal: true });
   globalThis.AacCrypto = Object.freeze({
     computeCapsuleId,
@@ -10107,6 +10108,7 @@ ${body}
     decodeFragment,
     jsonDigest,
     sha256,
+    verifyEd25519,
     canonicalPayloadText(value) {
       return text.decode(jcs(value));
     }

@@ -329,9 +329,13 @@ def test_only_the_altered_copy_of_an_id_is_marked_altered(tmp_path):
     assert _summary(page).startswith("1 record, ")
 
 
-@pytest.mark.parametrize("runtime", ["noEd25519", "noSubtle"])
-def test_a_browser_that_cannot_verify_says_not_checked_on_the_witness_card(tmp_path, runtime):
-    page = _open(tmp_path, HOSTED, bundle=FIXTURE, ids=[*IDS, "witnessMount"], **{runtime: True})
+def test_the_witness_card_needs_no_ed25519_from_the_browser(tmp_path):
+    page = _open(tmp_path, HOSTED, bundle=FIXTURE, ids=[*IDS, "witnessMount"], noEd25519=True)
+    assert "Signed only" in page["witnessMount"] and "FAILED" not in page["witnessMount"]
+
+
+def test_a_browser_that_cannot_verify_says_not_checked_on_the_witness_card(tmp_path):
+    page = _open(tmp_path, HOSTED, bundle=FIXTURE, ids=[*IDS, "witnessMount"], noSubtle=True)
     assert "Checkpoint signature not checked" in page["witnessMount"]
     assert "FAILED" not in page["witnessMount"] and "does not verify" not in page["witnessMount"]
 

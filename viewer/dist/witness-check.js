@@ -1742,10 +1742,9 @@
   }
   async function ed25519Verify(key32, message, signature) {
     try {
-      const key = await crypto.subtle.importKey("raw", key32, { name: "Ed25519" }, false, ["verify"]);
-      return await crypto.subtle.verify("Ed25519", key, signature, message);
+      return globalThis.AacCrypto.verifyEd25519(key32, message, signature);
     } catch (e) {
-      return e && e.name === "NotSupportedError" ? null : false;
+      return null;
     }
   }
   var sigStructure = (protectedBstr, payload) => canonicalCbor(["Signature1", protectedBstr, new Uint8Array, payload]);

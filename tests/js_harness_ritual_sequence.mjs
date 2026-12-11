@@ -11,7 +11,6 @@ function isH64(s){return typeof s==="string"&&/^[0-9a-f]{64}$/.test(s);}
 function unwrapEnvelope(c){return (c&&c.capsule&&typeof c.capsule==="object")?c.capsule:c;}
 function sh(x){return String(x||"").slice(0,8);}
 function parseAac(){return{privlog:[]};}
-function _capMismatched(){return false;}
 `;
 const mod = await import("data:text/javascript," + encodeURIComponent(stub + js + "\nexport {evaluateRitual, checkWitness, describeBundle};"));
 const {evaluateRitual, checkWitness, describeBundle} = mod;
