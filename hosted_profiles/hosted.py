@@ -670,6 +670,11 @@ function unsupportedFormat(c){
 /* A record of another format may put any type in any field, so the page draws
  * only these, and only when they are strings. */
 function displayable(item){
+  if(item&&item.buyer_capsule&&item.seller_capsule){
+    var buyer=displayable(item.buyer_capsule),seller=displayable(item.seller_capsule);
+    if(buyer===item.buyer_capsule&&seller===item.seller_capsule)return item;
+    return Object.assign({},item,{buyer_capsule:buyer,seller_capsule:seller});
+  }
   var c=item&&unwrapEnvelope(item);
   if(!c||unsupportedFormat(c)===null)return item;
   var strings=function(o,keys){var out={};keys.forEach(function(k){if(o&&typeof o[k]==="string")out[k]=o[k];});return out;};
@@ -678,6 +683,15 @@ function displayable(item){
   r.model_attestation={compute_attestation:strings((c.model_attestation||{}).compute_attestation,["agent_input_digest","agent_output_digest"])};
   if(c===item){r.signed_statement=item.signed_statement;return r;}
   return{capsule:r,disclosures:item.disclosures,signed_statement:item.signed_statement};
+}
+/* The unsupported format of a record, or of either side of a binding. */
+function uncheckedFormat(c){
+  var f=unsupportedFormat(c);
+  if(f===null&&c&&c.buyer_capsule&&c.seller_capsule){
+    f=unsupportedFormat(c.buyer_capsule);
+    if(f===null)f=unsupportedFormat(c.seller_capsule);
+  }
+  return f;
 }
 function formatDetail(versions){
   var n=versions.length,named=versions.filter(function(v,i){return versions.indexOf(v)===i;});
@@ -940,7 +954,7 @@ async function computeCapsuleId(capsule){
 async function verifyCapsuleId(cap){
   var c=unwrapEnvelope(cap);
   var stated=(c&&c.capsule_id)||"";
-  var format=unsupportedFormat(c);
+  var format=uncheckedFormat(c);
   if(format!==null)return{ok:null,stated:stated,recomputed:null,unsupported:format};
   if(!isH64(stated))return{ok:null,stated:stated,recomputed:null};
   if(typeof crypto==="undefined"||!crypto.subtle)return{ok:null,stated:stated,recomputed:null,unchecked:true};
@@ -1836,7 +1850,7 @@ async function renderRitual(bundle,witness){
       +"<p class='finding-text'>"+safe(f.text)+"</p>"
       +"<div class='finding-meta'>"+safe(f.meta)+"</div></div>";
   }
-  var gaps=findChainGaps(bundle),gapAt={};
+  var gaps=checkedGaps(findChainGaps(bundle),integrity),gapAt={};
   gaps.forEach(function(g){gapAt[g.afterIdx]=g;});
   var notes=annotateRecords(bundle,integrity);
   var rh="<table class='records-table'><thead><tr><th>#</th><th>record</th><th>note</th></tr></thead><tbody>";
@@ -2692,7 +2706,7 @@ async function computeCapsuleId(capsule){
 async function verifyCapsuleId(cap){
   var c=unwrapEnvelope(cap);
   var stated=(c&&c.capsule_id)||"";
-  var format=unsupportedFormat(c);
+  var format=uncheckedFormat(c);
   if(format!==null)return{ok:null,stated:stated,recomputed:null,unsupported:format};
   if(!isH64(stated))return{ok:null,stated:stated,recomputed:null};
   if(typeof crypto==="undefined"||!crypto.subtle)return{ok:null,stated:stated,recomputed:null,unchecked:true};
@@ -3332,7 +3346,7 @@ function renderRecordsTable(records,integrity,bundle,grades){
   }
   function children(id){
     var c=byId[id];if(!c)return [];var kids=[];
-    (c.references||[]).forEach(function(r){if(r&&r.digest&&r.type==="agent-action-capsule")kids.push(r.digest);});
+    (Array.isArray(c.references)?c.references:[]).forEach(function(r){if(r&&r.digest&&r.type==="agent-action-capsule")kids.push(r.digest);});
     if(c.chain&&c.chain.parent_capsule_id)kids.push(c.chain.parent_capsule_id);
     return kids;
   }

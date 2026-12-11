@@ -633,3 +633,28 @@ def test_cross_check_does_not_call_a_capital_id_another_digest(tmp_path):
     record = {**SIGNED, "capsule_id": URL_ID.upper()}
     bundle = {**_bundle(record), "verification": {record["capsule_id"]: {"ok": True}}}
     assert _row(_open(tmp_path, HOSTED, bundle=bundle), "Cross-check")[0] == "skip"
+
+
+def test_non_array_references_on_format_4_still_get_a_verdict(tmp_path):
+    record = {**SIGNED, "references": {"a": 1}}
+    page = _open(tmp_path, HOSTED, ids=[*DETAIL_IDS, "parseErr"], bundle={**_bundle(record), "root": URL_ID})
+    assert page["parseErr"] == ""
+    assert _row(page, "Integrity")[0] == "fail"
+    assert URL_ID[:16] in page["recordsTableContent"]
+
+
+def test_an_old_member_of_a_binding_does_not_stop_the_page(tmp_path):
+    buyer = {**OLD, "constraints": {"a": 1}}
+    binding = {"buyer_capsule": buyer, "seller_capsule": OTHER}
+    page = _open(tmp_path, CAPSULE, ids=["parseErr", "graphContent", "ritualMount"], fragment=binding)
+    assert page["parseErr"] == ""
+    assert URL_ID in page["graphContent"]
+    assert _row(page, "Integrity") == ("skip", OLD_DETAIL)
+    assert "ritual-pass" not in page["ritualMount"] and "digest_mismatch" not in page["ritualMount"]
+
+
+def test_the_records_table_draws_no_gap_that_sequence_did_not_check(tmp_path):
+    child = {**OTHER, "format_version": "2", "chain": {"parent_capsule_id": "d" * 64}}
+    page = _open(tmp_path, CAPSULE, records=[SIGNED, child])
+    assert _row(page, "Sequence")[0] == "skip"
+    assert "chain_gap" not in page["ritualMount"]
