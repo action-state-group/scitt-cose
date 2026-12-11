@@ -6,6 +6,14 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- **Unrecognised record** (#158). On `/v/<id>`, selecting a record the page
+  does not recognise now says so and removes the digest graph, privilege log and
+  regulatory context of the record selected before, instead of leaving them on
+  screen. A late render or anchor answer no longer writes to another record, and
+  the transparency-log rows appear only for the URL's own record.
+- **`/bundle` input** (#159). A bundle whose `records` is missing or is not a
+  list is now refused with a load error, instead of showing text from the input
+  as its record count.
 - **Machine-Mandate files** (#156). `/v/<id>` and `/bundle` now recognise the
   three pinned AEP and EAR files only by the whole file, as the Python
   `is_machine_mandate` does, not by one or two of their fields. An edited copy is
