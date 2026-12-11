@@ -684,14 +684,20 @@ function displayable(item){
   if(c===item){r.signed_statement=item.signed_statement;return r;}
   return{capsule:r,disclosures:item.disclosures,signed_statement:item.signed_statement};
 }
-/* The unsupported format of a record, or of either side of a binding. */
-function uncheckedFormat(c){
-  var f=unsupportedFormat(c);
-  if(f===null&&c&&c.buyer_capsule&&c.seller_capsule){
-    f=unsupportedFormat(c.buyer_capsule);
-    if(f===null)f=unsupportedFormat(c.seller_capsule);
-  }
-  return f;
+/* A bilateral binding states no capsule_id of its own: its integrity is that
+ * of its two sides. The worst of the two results stands for it. */
+function isBinding(c){return!!c&&carriesNoCapsuleId(c)&&!!c.buyer_capsule&&!!c.seller_capsule;}
+var ID_ONLY_DETAIL="not checked — a side of this binding carries only its capsule_id, so there is no body to compare";
+function idOnlySide(side){
+  return Object.keys(side).length===1?{ok:null,stated:side.capsule_id,recomputed:null,unchecked:true,idOnly:true}:null;
+}
+function bindingResult(sides){
+  var worst=sides.filter(bodyDiffers)[0]
+    ||sides.filter(function(r){return r.ok===false;})[0]
+    ||sides.filter(function(r){return r.unsupported!=null;})[0]
+    ||sides.filter(function(r){return r.ok!==true;})[0]
+    ||sides[0];
+  return Object.assign({binding:true},worst);
 }
 function formatDetail(versions){
   var n=versions.length,named=versions.filter(function(v,i){return versions.indexOf(v)===i;});
@@ -725,7 +731,8 @@ function notComparedStage(integrity){
   var results=integrity||[];
   var versions=results.filter(function(r){return r&&r.unsupported!=null;}).map(function(r){return r.unsupported;});
   if(versions.length)return{name:"Integrity",status:"skip",detail:formatDetail(versions)};
-  if(results.some(function(r){return r&&r.unchecked;}))return{name:"Integrity",status:"skip",detail:UNCHECKED_DETAIL};
+  var unchecked=results.filter(function(r){return r&&r.unchecked;});
+  if(unchecked.length)return{name:"Integrity",status:"skip",detail:unchecked.every(function(r){return r.idOnly;})?ID_ONLY_DETAIL:UNCHECKED_DETAIL};
   return null;
 }
 
@@ -953,8 +960,11 @@ async function computeCapsuleId(capsule){
 
 async function verifyCapsuleId(cap){
   var c=unwrapEnvelope(cap);
+  if(isBinding(c))return bindingResult(await Promise.all([c.buyer_capsule,c.seller_capsule].map(function(side){
+    return idOnlySide(side)||verifyCapsuleId(side);
+  })));
   var stated=(c&&c.capsule_id)||"";
-  var format=uncheckedFormat(c);
+  var format=unsupportedFormat(c);
   if(format!==null)return{ok:null,stated:stated,recomputed:null,unsupported:format};
   if(!isH64(stated))return{ok:null,stated:stated,recomputed:null};
   if(typeof crypto==="undefined"||!crypto.subtle)return{ok:null,stated:stated,recomputed:null,unchecked:true};
@@ -1091,7 +1101,7 @@ function parseAac(data){
                     ctx:aoRev?_actxR:_actxW,_revPayload:aoRev?aoPre:null});addEdge(capId,ao,"attests_over");}
     var eff=cap.effect||{},resp=eff.response_digest||"";
     if(isH64(resp)){addArt(resp,"response","response",p+"effect.response_digest");addEdge(capId,resp,"effect_response");}
-    (cap.constraints||[]).forEach(function(c){
+    (Array.isArray(cap.constraints)?cap.constraints:[]).forEach(function(c){
       var ev=c.evidence_digest||"",cid=c.id||"constraint";
       if(isH64(ev)){addArt(ev,"wicket_manifest","manifest ["+cid+"]",p+"constraints["+cid+"].evidence_digest");addEdge(capId,ev,"commits_to");}
     });
@@ -1298,7 +1308,7 @@ function renderRegPanel(data,hasReceipt){
   function checkSd(cap){
     var _ca=cap&&((cap.model_attestation||{}).compute_attestation)||{};
     return cap&&(cap.withheld_commitments
-      ||(cap.constraints&&cap.constraints.some(function(c){return c.evidence_digest;}))
+      ||(Array.isArray(cap.constraints)&&cap.constraints.some(function(c){return c.evidence_digest;}))
       ||isH64(_ca.agent_input_digest)||isH64(_ca.agent_output_digest));
   }
   if((envCap&&envCap.sealed_terms_hash&&!envCap.terms)||checkSd(envCap)||checkSd(envCap&&envCap.buyer_capsule)||checkSd(envCap&&envCap.seller_capsule))
@@ -1720,10 +1730,10 @@ async function evaluateRitual(capsules,witness,integrity,grades){
      * below still gets the raw (possibly enveloped) item, since it needs the
      * sibling "disclosures" key to check revealed-payload digests itself. */
     var cu=unwrapEnvelope(c);
-    if(!isH64(cu.capsule_id))return;
     var idr=integrity&&integrity[i];
+    if(!isH64(cu.capsule_id)&&!(idr&&idr.binding))return;
     if(idr&&idr.ok===false){
-      alteredIds[cu.capsule_id]=true;
+      alteredIds[cu.capsule_id||idr.stated]=true;
       /* a body that differs is reported ahead of a record that is only invalid */
       if(!firstMismatch||(firstMismatch.invalid&&!idr.invalid)){firstMismatch=idr;firstMismatchIsBody=true;}
     }
@@ -2705,8 +2715,11 @@ async function computeCapsuleId(capsule){
 
 async function verifyCapsuleId(cap){
   var c=unwrapEnvelope(cap);
+  if(isBinding(c))return bindingResult(await Promise.all([c.buyer_capsule,c.seller_capsule].map(function(side){
+    return idOnlySide(side)||verifyCapsuleId(side);
+  })));
   var stated=(c&&c.capsule_id)||"";
-  var format=uncheckedFormat(c);
+  var format=unsupportedFormat(c);
   if(format!==null)return{ok:null,stated:stated,recomputed:null,unsupported:format};
   if(!isH64(stated))return{ok:null,stated:stated,recomputed:null};
   if(typeof crypto==="undefined"||!crypto.subtle)return{ok:null,stated:stated,recomputed:null,unchecked:true};
@@ -2772,7 +2785,7 @@ function parseAac(data){
                     ctx:aoRev?_actxR:_actxW,_revPayload:aoRev?aoPre:null});addEdge(capId,ao,"attests_over");}
     var eff=cap.effect||{},resp=eff.response_digest||"";
     if(isH64(resp)){addArt(resp,"response","response",p+"effect.response_digest");addEdge(capId,resp,"effect_response");}
-    (cap.constraints||[]).forEach(function(c){
+    (Array.isArray(cap.constraints)?cap.constraints:[]).forEach(function(c){
       var ev=c.evidence_digest||"",cid=c.id||"constraint";
       if(isH64(ev)){addArt(ev,"wicket_manifest","manifest ["+cid+"]",p+"constraints["+cid+"].evidence_digest");addEdge(capId,ev,"commits_to");}
     });
@@ -3160,10 +3173,10 @@ async function evaluateBundleRitual(records,completeness,crossCheck,integrity,di
   disclosures=disclosures||{};
   for(var idx=0;idx<records.length;idx++){
     var c=records[idx];
-    if(!isH64(c.capsule_id))continue;
     var idr=integrity&&integrity[idx];
+    if(!isH64(c.capsule_id)&&!(idr&&idr.binding))continue;
     if(idr&&idr.ok===false){
-      alteredIds[c.capsule_id]=true;
+      alteredIds[c.capsule_id||idr.stated]=true;
       if(!firstMismatch||(firstMismatch.invalid&&!idr.invalid)){firstMismatch=idr;firstMismatchIsBody=true;}
     }
     var g=await verifyCapsuleDigests(c,disclosures[c.capsule_id]);
@@ -3346,7 +3359,7 @@ function renderRecordsTable(records,integrity,bundle,grades){
   }
   function children(id){
     var c=byId[id];if(!c)return [];var kids=[];
-    (Array.isArray(c.references)?c.references:[]).forEach(function(r){if(r&&r.digest&&r.type==="agent-action-capsule")kids.push(r.digest);});
+    (Array.isArray(c.references)?c.references:[]).forEach(function(r){if(r&&typeof r.digest==="string"&&r.type==="agent-action-capsule")kids.push(r.digest);});
     if(c.chain&&c.chain.parent_capsule_id)kids.push(c.chain.parent_capsule_id);
     return kids;
   }

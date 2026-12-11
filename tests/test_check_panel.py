@@ -158,8 +158,15 @@ def test_an_altered_record_and_an_unusable_one_are_both_named(tmp_path):
     assert detail.startswith("capsule_id does not match") and f"record 2: {UNUSABLE}" in detail
 
 
+def test_a_binding_of_bare_ids_is_not_checked(tmp_path):
+    record = {"buyer_capsule": {"capsule_id": "b" * 64}, "seller_capsule": {"capsule_id": "c" * 64}}
+    for page in (_open(tmp_path, CAPSULE, steps=[_paste(record)]),
+                 _open(tmp_path, HOSTED, steps=[_paste(_bundle(SIGNED, record))])):
+        assert _row(page, "Integrity") == (
+            "skip", "not checked — a side of this binding carries only its capsule_id, so there is no body to compare")
+
+
 @pytest.mark.parametrize("record", [
-    {"buyer_capsule": {"capsule_id": "b" * 64}, "seller_capsule": {"capsule_id": "c" * 64}},
     {"vct": "https://vocab.tyche.institute/vct/machine-mandate"},
     *MANDATES,
 ])
@@ -658,3 +665,48 @@ def test_the_records_table_draws_no_gap_that_sequence_did_not_check(tmp_path):
     page = _open(tmp_path, CAPSULE, records=[SIGNED, child])
     assert _row(page, "Sequence")[0] == "skip"
     assert "chain_gap" not in page["ritualMount"]
+
+
+def _both_pages(*records):
+    return ((CAPSULE, {"records": list(records)}), (HOSTED, {"bundle": _bundle(*records)}))
+
+
+@pytest.mark.parametrize("seller,status,note", [
+    (OTHER, "pass", None),
+    ({**OTHER, "action_type": "act-altered"}, "fail", "digest_mismatch"),
+    ({**OTHER, "format_version": "2"}, "skip", "unsupported format, not checked"),
+], ids=["sound", "altered-side", "old-side"])
+def test_a_binding_is_judged_on_its_two_sides(tmp_path, seller, status, note):
+    binding = {"buyer_capsule": SIGNED, "seller_capsule": seller}
+    for scripts, op in _both_pages(binding):
+        page = _open(tmp_path, scripts, **op)
+        assert _row(page, "Integrity")[0] == status
+        table = page["recordsTableContent"] or page["ritualMount"]
+        if note:
+            assert note in table
+        if status != "fail":
+            assert "digest_mismatch" not in table
+
+
+def test_a_binding_is_not_green_when_nothing_can_be_compared(tmp_path):
+    page = _open(tmp_path, CAPSULE, records=[{"buyer_capsule": SIGNED, "seller_capsule": OTHER}], noSubtle=True)
+    assert _row(page, "Integrity")[0] == "skip"
+    assert "digest_mismatch" not in page["ritualMount"]
+
+
+@pytest.mark.parametrize("record", [
+    {**SIGNED, "constraints": {"a": 1}},
+    {"buyer_capsule": SIGNED, "seller_capsule": {**OTHER, "constraints": {"a": 1}}},
+], ids=["record", "binding-side"])
+def test_constraints_that_are_no_list_still_get_a_verdict(tmp_path, record):
+    for scripts, op in ((CAPSULE, {"fragment": record}), (HOSTED, {"bundle": _bundle(record)})):
+        page = _open(tmp_path, scripts, ids=[*DETAIL_IDS, "graphContent", "parseErr"], **op)
+        assert page["parseErr"] == ""
+        assert _row(page, "Integrity")[0] == "fail"  # the body was changed
+
+
+def test_a_reference_digest_that_is_no_string_still_gets_a_verdict(tmp_path):
+    record = {**SIGNED, "references": [{"type": "agent-action-capsule", "digest": 7}]}
+    page = _open(tmp_path, HOSTED, ids=[*DETAIL_IDS, "parseErr"], bundle={**_bundle(record), "root": URL_ID})
+    assert page["parseErr"] == ""
+    assert _row(page, "Integrity")[0] == "fail"
