@@ -393,8 +393,9 @@ def test_completeness_pass_with_genuine_certificate(js_paths):
     got = _run_js(js_paths, {"fn": "checkCompleteness", "bundle": bundle})
     assert got["status"] == "pass", got
     assert "records 3–5" in got["detail"]
-    assert "are present, unaltered, and bound to checkpoint" in got["detail"]
-    assert "this does not show that no other records exist" in got["detail"]
+    assert "are in the log by capsule_id, bound to checkpoint" in got["detail"]
+    assert "unaltered" not in got["detail"]
+    assert "this row alone does not show that no other records exist" in got["detail"]
 
 
 @pytestmark_node

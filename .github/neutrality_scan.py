@@ -50,6 +50,7 @@ NEUTRALITY_REVEAL truthy, on a local run); 2 = misconfig.
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
@@ -1412,6 +1413,24 @@ def _check_workflow_deps_step(workflow: Path) -> list[str]:
     return []
 
 
+@contextlib.contextmanager
+def _without_repository_env():
+    """Drop git's repository-local variables (GIT_DIR, GIT_INDEX_FILE, ...) for
+    the block. The self-test runs git in temporary directories, and an exported
+    GIT_DIR would send those commands to the caller's own repository."""
+    try:
+        listed = subprocess.run(
+            ["git", "rev-parse", "--local-env-vars"], capture_output=True, text=True, check=False
+        ).stdout.split()
+    except OSError:  # no git: the self-test's git cases are skipped too
+        listed = []
+    saved = {name: os.environ.pop(name) for name in listed if name in os.environ}
+    try:
+        yield
+    finally:
+        os.environ.update(saved)
+
+
 def _run_self_tests() -> None:
     """Anton two-occurrence test: span-based allow-phrase exemption.
 
@@ -1820,7 +1839,8 @@ def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
 
     if argv and argv[0] == "--self-test":
-        _run_self_tests()
+        with _without_repository_env():
+            _run_self_tests()
         return 0
     if argv and argv[0].split("=", 1)[0] == "--deps":
         return _deps_main(argv)

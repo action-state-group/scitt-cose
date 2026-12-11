@@ -39,6 +39,7 @@ import (
 	"flag"
 	"fmt"
 	"math"
+	"math/big"
 	"os"
 
 	"github.com/fxamacker/cbor/v2"
@@ -217,6 +218,11 @@ func verifyStatement(out *result, statementPath string, key keyFile, algName str
 	var msg cose.Sign1Message
 	if err := msg.UnmarshalCBOR(data); err != nil {
 		fail("decode COSE_Sign1: %v", err)
+	}
+	for _, header := range []map[any]any{rawProtectedMap(msg.Headers.RawProtected), msg.Headers.Unprotected} {
+		if err := checkClaimKeys(header); err != nil {
+			fail("decode COSE_Sign1: %v", err)
+		}
 	}
 
 	verifier, err := newKeyVerifier(algName, key)
@@ -837,10 +843,11 @@ func parsePublicKey(path string, pemBytes []byte) any {
 func newVerifier(algName string, pub any) (cose.Verifier, error) {
 	switch algName {
 	case "EdDSA":
-		if _, ok := pub.(ed25519.PublicKey); !ok {
+		key, ok := pub.(ed25519.PublicKey)
+		if !ok {
 			return nil, fmt.Errorf("alg EdDSA requires an ed25519 public key, got %T", pub)
 		}
-		return newCoseVerifier(cose.AlgorithmEdDSA, pub)
+		return strictEd25519Verifier{publicKey: key}, nil
 	case "ES256", "ES384":
 		// RFC 9053 §2.1 fixes the curve with the algorithm. go-cose checks
 		// only that the key is ECDSA, so the curve is checked here.
@@ -991,6 +998,20 @@ func claimsMap(prot map[any]any) map[any]any {
 		return nil
 	}
 	return claims
+}
+
+// checkClaimKeys refuses a header whose CWT claims map has a key that is not
+// an integer or a text string (RFC 8392 §3). go-cose checks header labels but
+// not these.
+func checkClaimKeys(header map[any]any) error {
+	for key := range claimsMap(header) {
+		switch key.(type) {
+		case int, int64, uint64, string, big.Int, *big.Int:
+		default:
+			return fmt.Errorf("a CWT claim key that is not an integer or a text string (%T)", key)
+		}
+	}
+	return nil
 }
 
 // stringClaim reads a string CWT claim by integer label.

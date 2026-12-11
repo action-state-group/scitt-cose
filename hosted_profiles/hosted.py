@@ -39,6 +39,7 @@ from __future__ import annotations
 
 import base64
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -646,14 +647,155 @@ async function gradeProducerSignatures(records){
     var c=unwrapEnvelope(record);
     var r;
     try{ r=await AacCrypto.verifyRecordSignature(c); }catch(ex){ return "unchecked"; }
-    if(r.verdict==="authored")return "signed";
     if(r.verdict==="unclaimed")return "unsigned";
+    /* the library's verdict is about format "4" content */
+    if(unsupportedFormat(c)!==null)return "unchecked";
+    if(r.verdict==="authored")return "signed";
     /* "invalid" says nothing about the signature when this page could not
      * check it: no Ed25519 here, or no key for the record (ML-DSA). */
     if(r.verdict==="invalid"&&canCheck&&!r.messages.some(function(m){return m.indexOf("(envelope_key_unresolved)")>=0;}))
       return "invalid";
     return "unchecked";
   }));
+}
+
+/* ---------- what this page can check ----------
+ * Only a format_version "4" body can be compared with its capsule_id here. A
+ * record naming another format is not checked: never a match, never a
+ * mismatch. */
+var SUPPORTED_FORMAT="4";
+function unsupportedFormat(c){
+  return c&&typeof c.format_version==="string"&&c.format_version!==SUPPORTED_FORMAT?c.format_version:null;
+}
+/* A record of another format may put any type in any field, so the page draws
+ * only these, and only when they are strings. */
+function displayable(item){
+  if(item&&item.buyer_capsule&&item.seller_capsule){
+    var buyer=displayable(item.buyer_capsule),seller=displayable(item.seller_capsule);
+    if(buyer===item.buyer_capsule&&seller===item.seller_capsule)return item;
+    return Object.assign({},item,{buyer_capsule:buyer,seller_capsule:seller});
+  }
+  var c=item&&unwrapEnvelope(item);
+  if(!c||unsupportedFormat(c)===null)return item;
+  var strings=function(o,keys){var out={};keys.forEach(function(k){if(o&&typeof o[k]==="string")out[k]=o[k];});return out;};
+  var r=strings(c,["capsule_id","format_version","action_type","timestamp","signature","key_id"]);
+  r.chain=strings(c.chain,["parent_capsule_id"]);
+  r.model_attestation={compute_attestation:strings((c.model_attestation||{}).compute_attestation,["agent_input_digest","agent_output_digest"])};
+  if(c===item){r.signed_statement=item.signed_statement;return r;}
+  return{capsule:r,disclosures:item.disclosures,signed_statement:item.signed_statement};
+}
+/* A bilateral binding states no capsule_id of its own: its integrity is that
+ * of its two sides. The worst of the two results stands for it. */
+function isBinding(c){return!!c&&carriesNoCapsuleId(c)&&!!c.buyer_capsule&&!!c.seller_capsule;}
+var ID_ONLY_DETAIL="not checked — a side of this two-party record carries only its capsule_id, so there is no body to compare";
+function idOnlySide(side){
+  return Object.keys(side).length===1?{ok:null,stated:side.capsule_id,recomputed:null,unchecked:true,idOnly:true}:null;
+}
+function bindingResult(sides){
+  var worst=sides.filter(bodyDiffers)[0]
+    ||sides.filter(function(r){return r.ok===false;})[0]
+    ||sides.filter(function(r){return r.unsupported!=null;})[0]
+    ||sides.filter(function(r){return r.ok!==true;})[0]
+    ||sides[0];
+  return Object.assign({binding:true},worst);
+}
+function formatDetail(versions){
+  var n=versions.length,named=versions.filter(function(v,i){return versions.indexOf(v)===i;});
+  return "not checked — "+n+" record"+(n===1?" uses":"s use")+" a format this page does not support (format_version "
+    +named.map(function(v){return '"'+v+'"';}).join(", ")+")";
+}
+var UNCHECKED_DETAIL="not checked — this browser cannot compute the digest";
+/* A format "4" record that is invalid, which is not the same as altered. */
+function invalidDetail(idr){
+  return 'record is not a valid format_version "4" record: '+idr.invalid+". "+
+    (idr.recomputed?"Its body matches its capsule_id":"Its capsule_id could not be recomputed")+", but the record is invalid.";
+}
+/* Whether the body was compared and differs. */
+function bodyDiffers(idr){return!!idr&&idr.ok===false&&!idr.invalid;}
+var MISMATCH_NOTE="✕ digest_mismatch, not verified evidence";
+var FORMAT_NOTE="– unsupported format, not checked";
+var UNCHECKED_NOTE="– capsule_id not checked, not verified evidence";
+var INVALID_NOTE="✕ not a valid record, not verified evidence";
+/* The records-table note an integrity result calls for, or null. */
+function integrityNote(idr){
+  if(!idr||idr.ok===true)return null;
+  if(idr.unsupported!=null)return FORMAT_NOTE;
+  if(idr.unchecked)return UNCHECKED_NOTE;
+  return idr.invalid?INVALID_NOTE:MISMATCH_NOTE;
+}
+/* The Integrity row when nothing failed but not every record was compared. */
+function checkedGaps(gaps,integrity){
+  return gaps.filter(function(g){var r=integrity&&integrity[g.afterIdx];return!r||(r.unsupported==null&&!r.unchecked);});
+}
+function notComparedStage(integrity){
+  var results=integrity||[];
+  var versions=results.filter(function(r){return r&&r.unsupported!=null;}).map(function(r){return r.unsupported;});
+  if(versions.length)return{name:"Integrity",status:"skip",detail:formatDetail(versions)};
+  var unchecked=results.filter(function(r){return r&&r.unchecked;});
+  if(unchecked.length)return{name:"Integrity",status:"skip",detail:unchecked.every(function(r){return r.idOnly;})?ID_ONLY_DETAIL:UNCHECKED_DETAIL};
+  return null;
+}
+
+/* ---------- authoritative digest verification (async — crypto.subtle) ----------
+ * parseAac's privlog entries carry matchOk:null until a REVEALED field's
+ * payload is actually hashed and compared against its committed digest.
+ * This is the single, awaited source of truth for that comparison — both
+ * the displayed privilege log (buildBundlePrivlog) and the verdict logic
+ * (crossCheckSelfReport, evaluateBundleRitual's Integrity stage) call this
+ * rather than each re-deriving (or worse, silently skipping) it. A prior
+ * version of this file computed the digest only inside the DOM-rendering
+ * path — after the ritual/cross-check verdicts had already been decided —
+ * so a genuine digest mismatch could never flip either verdict. Fixed here:
+ * a verification check that can't reject anything isn't a check. */
+/* Total: input the library throws on is "not checked", never a match, never a
+ * mismatch, and never takes the rest of the page with it. */
+async function verifyCapsuleDigests(cap,disclosures){
+  try{
+    return await compareRecord(cap,disclosures);
+  }catch(ex){
+    console.error("record check failed",ex);
+    return{privlog:[],failed:true};
+  }
+}
+/* Whether any part of a record's check could not be run. */
+function notRun(g){return!!g.failed||g.privlog.some(function(e){return e.uncomputed;});}
+async function compareRecord(cap,disclosures){
+  if(isBinding(cap)){
+    /* each side's disclosure is compared with that side; the terms are the binding's own */
+    var own=cap.disclosures||{};
+    var terms=await compareDisclosed(parseAac({buyer_capsule:{capsule_id:cap.buyer_capsule.capsule_id},
+      seller_capsule:{capsule_id:cap.seller_capsule.capsule_id},sealed_terms_hash:cap.sealed_terms_hash,terms:cap.terms}),cap,null);
+    var buyer=await verifyCapsuleDigests(cap.buyer_capsule,own.buyer);
+    var seller=await verifyCapsuleDigests(cap.seller_capsule,own.seller);
+    return{privlog:terms.privlog.concat(buyer.privlog,seller.privlog),failed:!!(terms.failed||buyer.failed||seller.failed)};
+  }
+  return compareDisclosed(parseAac(disclosures?{capsule:cap,disclosures:disclosures}:cap),cap,disclosures);
+}
+async function compareDisclosed(g,cap,disclosures){
+  if(typeof crypto==="undefined"||!crypto.subtle)return g;  // no WebCrypto: leave matchOk null (skip, not a fabricated pass)
+  var de3=null;
+  try{
+    var envelope=await AacCrypto.verifyDisclosureEnvelope({capsule:cap,disclosures:disclosures||{}});
+    de3={};
+    envelope.disclosureFindings.forEach(function(f){de3[f.member]=f.code;});
+  }catch(ex){console.error("disclosure check failed",ex);}
+  for(var i=0;i<g.privlog.length;i++){
+    var e=g.privlog[i];
+    if(e.withheld||e._revPayload==null||e.unsupported)continue;
+    var member=e.id==="agent input"?"agent_input":e.id==="agent output"?"agent_output":null;
+    if(member){
+      if(!de3){e.uncomputed=true;continue;}
+      e.matchOk=(de3[member]==="disclosure_match");
+      e._recomputedDigest=e.matchOk?e.digest:null;
+      continue;
+    }
+    try{
+      var hex=await AacCrypto.jsonDigest(e._revPayload);
+      e.matchOk=(hex===e.digest);
+      e._recomputedDigest=hex;
+    }catch(ex){e.uncomputed=true;console.error("digest not computed",ex);}
+  }
+  return g;
 }
 
 var SIGNATURE_ROW={
@@ -694,6 +836,9 @@ var NOT_COUNTED={
   invalid:["has a producer signature that does not verify","have a producer signature that does not verify"],
   unchecked:["has a producer signature this page could not check","have a producer signature this page could not check"],
   mismatch:["does not match its capsule_id","do not match their capsule_id"],
+  format:["uses a format this page does not support","use a format this page does not support"],
+  invalid_record:["is not a valid record","are not valid records"],
+  uncompared:["could not be compared with its capsule_id","could not be compared with their capsule_id"],
   no_id:["has no usable capsule_id","have no usable capsule_id"]
 };
 
@@ -703,8 +848,8 @@ function summarizeBundle(records,grades,integrity){
   var counted=[],left={};
   records.forEach(function(record,i){
     var idr=integrity&&integrity[i];
-    var group=grades[i]!=="signed"?grades[i]:(idr&&idr.ok!==true)?
-      (lacksUsableId(unwrapEnvelope(record))?"no_id":"mismatch"):null;
+    var group=idr&&idr.unsupported!=null?"format":grades[i]!=="signed"?grades[i]:(idr&&idr.ok!==true)?
+      (lacksUsableId(unwrapEnvelope(record))?"no_id":idr.unchecked?"uncompared":idr.invalid?"invalid_record":"mismatch"):null;
     if(!group){counted.push(record);return;}
     var id=unwrapEnvelope(record).capsule_id;
     (left[group]=left[group]||[]).push(isH64(id)?id.slice(0,16):"record "+(i+1));
@@ -716,7 +861,7 @@ function summarizeBundle(records,grades,integrity){
   });
   var summary=describeBundle(counted,lines.length>0);
   if(!lines.length)return summary;
-  var unverified=grades.indexOf("signed")<0;
+  var unverified=grades.indexOf("signed")<0&&!(left.format&&left.format.length===records.length);
   if(!summary)summary={code:"summary",label:"What these records say",
     text:!unverified?(records.length===1?"This record is not counted.":"No record here is counted."):
       records.length===1?"This record has no verified producer signature, so it is not counted.":
@@ -877,15 +1022,28 @@ async function computeCapsuleId(capsule){
 
 async function verifyCapsuleId(cap){
   var c=unwrapEnvelope(cap);
+  if(isBinding(c))return bindingResult(await Promise.all([c.buyer_capsule,c.seller_capsule].map(function(side){
+    return idOnlySide(side)||verifyCapsuleId(side);
+  })));
   var stated=(c&&c.capsule_id)||"";
+  var format=unsupportedFormat(c);
+  if(format!==null)return{ok:null,stated:stated,recomputed:null,unsupported:format};
   if(!isH64(stated))return{ok:null,stated:stated,recomputed:null};
-  if(typeof crypto==="undefined"||!crypto.subtle)return{ok:null,stated:stated,recomputed:null};
+  if(typeof crypto==="undefined"||!crypto.subtle)return{ok:null,stated:stated,recomputed:null,unchecked:true};
+  var recomputed=null;
   try{
+    recomputed=await computeCapsuleId(c);
+    if(recomputed!==stated){
+      if(recomputed===stated.toLowerCase())return{ok:false,stated:stated,recomputed:recomputed,invalid:"capsule_id is not lowercase hex"};
+      return{ok:false,stated:stated,recomputed:recomputed};
+    }
     var class1=await AacCrypto.verifyClass1(c);
-    var recomputed=await computeCapsuleId(c);
-    return{ok:class1.ok&&recomputed===stated,stated:stated,recomputed:recomputed};
+    if(class1.ok)return{ok:true,stated:stated,recomputed:recomputed};
+    var why=(class1.findings||[]).filter(function(f){return f.severity==="error";})
+      .map(function(f){return f.detail||f.code;})[0];
+    return{ok:false,stated:stated,recomputed:recomputed,invalid:why||"it fails the record checks"};
   }catch(ex){
-    return{ok:false,stated:stated,recomputed:null,error:ex.message};
+    return{ok:false,stated:stated,recomputed:recomputed,invalid:ex.message};
   }
 }
 
@@ -961,6 +1119,14 @@ function rungInfo(rung){return RUNG_INFO[rung]||RUNG_INFO.standalone;}
 
 /* ---------- AAC graph parser ---------- */
 function parseAac(data){
+  try{
+    return readAac(data);
+  }catch(ex){
+    console.error("record not read",ex);
+    return{nodes:[],edges:[],privlog:[],unk:[],isB:false,failed:true};
+  }
+}
+function readAac(data){
   var nodes=[],edges=[],privlog=[],unk=[],seen={};
   var isB=!!(data.buyer_capsule&&data.seller_capsule);
 
@@ -994,6 +1160,7 @@ function parseAac(data){
     if(isH64(subj)){addArt(subj,"subject","subject",p+"compute_attestation.subject_digest");addEdge(capId,subj,"attests_over");}
     var _actxW=p+"compute_attestation — payload not carried in the record";
     var _actxR="payload carried in fragment; recomputed against committed digest";
+    var other=unsupportedFormat(cap)!==null,first=privlog.length;
     var ai=ca.agent_input_digest||"",aiPre=disclosures.agent_input,aiRev=aiPre!=null;
     if(isH64(ai)&&addN(ai,"agent_input","agent input "+sh(ai),!aiRev,aiRev?aiPre:null)){
       privlog.push({id:"agent input",type:"agent_input",digest:ai,withheld:!aiRev,isKnown:true,matchOk:null,
@@ -1004,10 +1171,11 @@ function parseAac(data){
                     ctx:aoRev?_actxR:_actxW,_revPayload:aoRev?aoPre:null});addEdge(capId,ao,"attests_over");}
     var eff=cap.effect||{},resp=eff.response_digest||"";
     if(isH64(resp)){addArt(resp,"response","response",p+"effect.response_digest");addEdge(capId,resp,"effect_response");}
-    (cap.constraints||[]).forEach(function(c){
+    (Array.isArray(cap.constraints)?cap.constraints:[]).forEach(function(c){
       var ev=c.evidence_digest||"",cid=c.id||"constraint";
       if(isH64(ev)){addArt(ev,"wicket_manifest","manifest ["+cid+"]",p+"constraints["+cid+"].evidence_digest");addEdge(capId,ev,"commits_to");}
     });
+    if(other)privlog.slice(first).forEach(function(e){e.unsupported=true;});
   }
 
   if(isB){
@@ -1072,7 +1240,7 @@ function renderPrivlog(g){
     var st=e.withheld?"<span class='pl-withheld'>WITHHELD</span>":
             e.matchOk===true?"<span class='pl-match'>REVEALED · ✓ match</span>":
             e.matchOk===false?"<span class='pl-mismatch'>REVEALED · ✗ MISMATCH</span>":
-            "<span class='pl-revealed'>REVEALED</span>";
+            "<span class='pl-revealed'>REVEALED"+(e.unsupported&&!e.withheld?" · not checked: unsupported record format":e.uncomputed?" · not checked":"")+"</span>";
     h+="<tr data-dig='"+safe(e.digest)+"'><td>"+safe(e.id)+"</td><td>"+safe(e.type)+(e.isKnown?"":' <em class="opaque-badge">OPAQUE</em>')+"</td>";
     h+="<td><code>"+safe(e.digest.slice(0,16))+"…</code></td><td class='pl-st'>"+st+"</td>";
     h+="<td class='pl-payload'>"+payloadCellHtml(e,null)+"</td><td class='pl-ctx'>"+safe(e.ctx)+"</td></tr>";
@@ -1086,8 +1254,8 @@ function renderPrivlog(g){
    * (not just a local var) so the payload cell can gate on it once resolved. */
   if(crypto&&crypto.subtle){
     g.privlog.forEach(function(e){
-      if(!e._revPayload||e.withheld||e._de3)return;
-      AacCrypto.jsonDigest(e._revPayload).then(function(hex){
+      if(!e._revPayload||e.withheld||e._de3||e.unsupported)return;
+      new Promise(function(done){done(AacCrypto.jsonDigest(e._revPayload));}).then(function(hex){
         if(seq!==_detailSeq)return;
         e.matchOk=(hex===e.digest);
         var row=el.querySelector("tr[data-dig='"+e.digest+"']");
@@ -1097,7 +1265,7 @@ function renderPrivlog(g){
                                        "<span class='pl-mismatch'>REVEALED · ✗ MISMATCH</span>";
         var payloadCell=row.querySelector("td.pl-payload");
         if(payloadCell)payloadCell.innerHTML=payloadCellHtml(e,hex);
-      });
+      }).catch(function(ex){console.error("digest not computed",ex);});
     });
   }
 }
@@ -1105,13 +1273,24 @@ function renderPrivlog(g){
 async function renderAac(data){
   var seq=_detailSeq;
   var g=parseAac(data);
-  var envelope=await AacCrypto.verifyDisclosureEnvelope(data&&data.capsule?data:{capsule:data,disclosures:{}});
+  if(isBinding(data)){
+    var checked=await verifyCapsuleDigests(data);
+    if(seq!==_detailSeq)return;
+    checked.privlog.forEach(function(e){e._de3=true;});
+    renderGraph(g);renderPrivlog({privlog:checked.privlog,unk:g.unk});
+    return;
+  }
+  var findings=null;
+  try{
+    var envelope=await AacCrypto.verifyDisclosureEnvelope(data&&data.capsule?data:{capsule:data,disclosures:{}});
+    findings={};
+    envelope.disclosureFindings.forEach(function(f){findings[f.member]=f.code;});
+  }catch(ex){console.error("disclosure check failed",ex);}
   if(seq!==_detailSeq)return;
-  var findings={};
-  envelope.disclosureFindings.forEach(function(f){findings[f.member]=f.code;});
   g.privlog.forEach(function(e){
     var member=e.id==="agent input"?"agent_input":e.id==="agent output"?"agent_output":null;
-    if(member&&!e.withheld){e.matchOk=(findings[member]==="disclosure_match");e._de3=true;}
+    if(member&&!e.withheld&&!findings){e.uncomputed=true;e._de3=true;return;}
+    if(member&&!e.withheld&&!e.unsupported){e.matchOk=(findings[member]==="disclosure_match");e._de3=true;}
   });
   renderGraph(g);renderPrivlog(g);
 }
@@ -1210,7 +1389,7 @@ function renderRegPanel(data,hasReceipt){
   function checkSd(cap){
     var _ca=cap&&((cap.model_attestation||{}).compute_attestation)||{};
     return cap&&(cap.withheld_commitments
-      ||(cap.constraints&&cap.constraints.some(function(c){return c.evidence_digest;}))
+      ||(Array.isArray(cap.constraints)&&cap.constraints.some(function(c){return c&&c.evidence_digest;}))
       ||isH64(_ca.agent_input_digest)||isH64(_ca.agent_output_digest));
   }
   if((envCap&&envCap.sealed_terms_hash&&!envCap.terms)||checkSd(envCap)||checkSd(envCap&&envCap.buyer_capsule)||checkSd(envCap&&envCap.seller_capsule))
@@ -1274,7 +1453,7 @@ function annotateRecords(capsules,integrity){
     var cid=idOf(caps[i]);
     if(!isH64(cid))return;
     var idr=integrity&&integrity[i];
-    if((idr&&idr.ok===false)||_capMismatched(c))alteredIds[cid]=true;
+    if(bodyDiffers(idr)||_capMismatched(c))alteredIds[cid]=true;
   });
   var byId={};
   caps.forEach(function(c){if(isH64(c.capsule_id))byId[c.capsule_id]=c;});
@@ -1627,24 +1806,31 @@ function describeBundle(capsules,partial){
 async function evaluateRitual(capsules,witness,integrity,grades){
   var stages=[],finding=null;
   var alteredIds={},firstMismatch=null,firstMismatchIsBody=false;
-  capsules.forEach(function(c,i){
+  for(var i=0;i<capsules.length;i++){
+    var c=capsules[i];
     /* Unwrap for the capsule_id/alteration bookkeeping only — parseAac(c)
      * below still gets the raw (possibly enveloped) item, since it needs the
      * sibling "disclosures" key to check revealed-payload digests itself. */
     var cu=unwrapEnvelope(c);
-    if(!isH64(cu.capsule_id))return;
     var idr=integrity&&integrity[i];
+    if(!isH64(cu.capsule_id)&&!(idr&&idr.binding))continue;
     if(idr&&idr.ok===false){
-      alteredIds[cu.capsule_id]=true;
-      if(!firstMismatch){firstMismatch=idr;firstMismatchIsBody=true;}
+      alteredIds[cu.capsule_id||idr.stated]=true;
+      /* a body that differs is reported ahead of a record that is only invalid */
+      if(!firstMismatch||(firstMismatch.invalid&&!idr.invalid)){firstMismatch=idr;firstMismatchIsBody=true;}
     }
-    var g=parseAac(c);
+    var g=idr&&idr.binding?await verifyCapsuleDigests(cu):parseAac(c);
+    if(notRun(g)&&integrity&&idr&&idr.ok!==false)integrity[i]={ok:null,stated:idr.stated,recomputed:null,unchecked:true,binding:idr.binding};
     var bad=g.privlog.filter(function(e){return e.matchOk===false;});
-    if(bad.length){alteredIds[cu.capsule_id]=true;if(!firstMismatch){firstMismatch=bad[0];firstMismatchIsBody=false;}}
-  });
+    if(bad.length){alteredIds[cu.capsule_id||"record "+(i+1)]=true;if(!firstMismatch){firstMismatch=bad[0];firstMismatchIsBody=false;}}
+  }
   var unusable=unusableIdDetail(capsules);
   if(Object.keys(alteredIds).length){
-    if(firstMismatchIsBody){
+    if(firstMismatchIsBody&&firstMismatch.invalid){
+      stages.push({name:"Integrity",status:"fail",detail:invalidDetail(firstMismatch)});
+      finding={code:"record_invalid",label:"The finding",text:invalidDetail(firstMismatch),
+        meta:"failed stage: record_invalid · stated capsule_id "+firstMismatch.stated};
+    }else if(firstMismatchIsBody){
       stages.push({name:"Integrity",status:"fail",
         detail:"capsule_id does not match the recomputed digest of its own body — stated "+sh(firstMismatch.stated)+", recomputed "+(firstMismatch.recomputed?sh(firstMismatch.recomputed):"(could not be computed)")});
       finding={code:"capsule_id_mismatch",label:"The finding",
@@ -1659,7 +1845,7 @@ async function evaluateRitual(capsules,witness,integrity,grades){
     }
   }else{
     stages.push(unusable?{name:"Integrity",status:"fail",detail:unusable}:
-      {name:"Integrity",status:"pass",detail:"every record matches its fingerprint"});
+      notComparedStage(integrity)||{name:"Integrity",status:"pass",detail:"every record matches its fingerprint"});
   }
   if(unusable&&Object.keys(alteredIds).length)stages[0].detail+=" · "+unusable;
 
@@ -1679,7 +1865,7 @@ async function evaluateRitual(capsules,witness,integrity,grades){
   });
   var _expectedLinks=Math.max(0,_capsForSeq.length-1);
 
-  var gaps=findChainGaps(capsules);
+  var gaps=checkedGaps(findChainGaps(capsules),integrity);
   if(_capsForSeq.length<2){
     stages.push({name:"Sequence",status:"skip",
       detail:"single record — nothing to sequence"});
@@ -1704,6 +1890,8 @@ async function evaluateRitual(capsules,witness,integrity,grades){
   }else if(_declared<_expectedLinks){
     stages.push({name:"Sequence",status:"skip",
       detail:"partial — "+_declared+" of "+_expectedLinks+" expected links declared; the undeclared positions are not attested as adjacent"});
+  }else if(notComparedStage(integrity)){
+    stages.push({name:"Sequence",status:"skip",detail:"not checked — the links are declared by records this page could not check"});
   }else{
     stages.push({name:"Sequence",status:"pass",detail:"unbroken — every record names the one before it"});
   }
@@ -1722,10 +1910,9 @@ var _renderSeq=0,_anchorWitness=null;
 async function renderRitual(bundle,witness){
   var mount=$("ritualMount");if(!mount||!bundle||!bundle.length)return;
   var seq=++_renderSeq;
+  bundle=bundle.map(displayable);
   var integrity=null;
-  if(typeof crypto!=="undefined"&&crypto.subtle){
-    integrity=await Promise.all(bundle.map(verifyCapsuleId));
-  }
+  integrity=await Promise.all(bundle.map(verifyCapsuleId));
   var grades=await gradeProducerSignatures(bundle);
   if(_anchorWitness){
     /* It is evidence only about the URL's record, shown with its own body. */
@@ -1756,7 +1943,7 @@ async function renderRitual(bundle,witness){
       +"<p class='finding-text'>"+safe(f.text)+"</p>"
       +"<div class='finding-meta'>"+safe(f.meta)+"</div></div>";
   }
-  var gaps=findChainGaps(bundle),gapAt={};
+  var gaps=checkedGaps(findChainGaps(bundle),integrity),gapAt={};
   gaps.forEach(function(g){gapAt[g.afterIdx]=g;});
   var notes=annotateRecords(bundle,integrity);
   var rh="<table class='records-table'><thead><tr><th>#</th><th>record</th><th>note</th></tr></thead><tbody>";
@@ -1766,9 +1953,9 @@ async function renderRitual(bundle,witness){
       rh+="<tr class='rec-row rec-gap'><td>—</td><td>gap — record "+(gp.beforeIdx+1)+" → record "+(i+1)+", missing parent <code>"+safe(gp.missingParent.slice(0,8))+"…</code></td><td>⌗ chain_gap</td></tr>";
     }
     var n=notes[i],s=_capSummary(cap),idr=integrity&&integrity[i];
-    var altered=(idr&&idr.ok!==true)||_capMismatched(cap);
-    var noteText=lacksUsableId(unwrapEnvelope(cap))?NO_ID_NOTE:
-      altered?"✕ digest_mismatch, not verified evidence":rowNote(grades[i],n.citesAltered);
+    var own=_capMismatched(cap)?MISMATCH_NOTE:integrityNote(idr);
+    var altered=own===MISMATCH_NOTE||own===INVALID_NOTE;
+    var noteText=lacksUsableId(unwrapEnvelope(cap))?NO_ID_NOTE:own||rowNote(grades[i],n.citesAltered);
     rh+="<tr class='rec-row"+(altered?" rec-altered":(n.citesAltered?" rec-flagged":""))+"'>"
       +"<td>"+(i+1)+"</td><td><code>"+safe(s.capsule_id.slice(0,12))+"…</code> "+safe(s.action_type)+"</td>"
       +"<td>"+noteText+"</td></tr>";
@@ -1791,8 +1978,8 @@ function loadCapsule(data){
     $("graphSection").style.display="block";
     return;
   }
-  renderer(data);
-  renderRegPanel(data,false);
+  renderer(displayable(data));
+  renderRegPanel(displayable(data),false);
   applyReceipt();
   try{
     var frag=btoa(unescape(encodeURIComponent(pageStringify(data))));
@@ -1867,7 +2054,7 @@ $("linkBtn").addEventListener("click",function(){
 var _bundle=null,_bundleIdx=0;
 
 function _capSummary(cap){
-  cap=unwrapEnvelope(cap);
+  cap=unwrapEnvelope(displayable(cap));
   var d=cap.disposition||{};
   return{
     capsule_id:idOf(cap),
@@ -1987,10 +2174,24 @@ function drawAnchorBanner(){
   if(inclusion){inclusion.style.display="none";document.title=_pageTitle;}
   return Promise.all(own.map(verifyCapsuleId)).then(function(results){
     if(seq!==_bannerSeq)return;
-    var bad=results.filter(function(r){return r.ok===false;})[0];
+    var bad=results.filter(bodyDiffers)[0]||results.filter(function(r){return r.ok===false;})[0];
+    if(bad&&bad.invalid){
+      _showBanner("anchor-fail","<span class='anchor-fail'>✕ INVALID RECORD</span> — "+safe(invalidDetail(bad))
+        +"<div class='anchor-fail-detail'>stated&nbsp;&nbsp;<code>"+safe(bad.stated)+"</code></div>");
+      return;
+    }
     if(bad){
       _showBanner("anchor-fail","<span class='anchor-fail'>✕ CAPSULE ID MISMATCH</span> — this body does not hash to its stated <code>capsule_id</code>"
         +"<div class='anchor-fail-detail'>stated&nbsp;&nbsp;<code>"+safe(bad.stated)+"</code><br>recomputed <code>"+safe(bad.recomputed||"(could not be computed)")+"</code></div>");
+      return;
+    }
+    var other=results.filter(function(r){return r.unsupported!=null;})[0];
+    if(other&&!results.some(function(r){return r.ok===true;})){
+      /* single-quoted: this part of the script is not a raw Python string */
+      _showBanner("anchor-offline","<span class='anchor-offline'>Not checked: unsupported record format.</span> "
+        +'This page checks format_version "'+SUPPORTED_FORMAT+'" only; this record is format_version "'+safe(other.unsupported)
+        +'", so its body was not compared with its <code>capsule_id</code>.'
+        +(!s.error&&s.anchored?" Log index <code>"+safe(s.log_index)+"</code> holds the id in this address.":""));
       return;
     }
     if(s.error){
@@ -2597,19 +2798,40 @@ async function computeCapsuleId(capsule){
 
 async function verifyCapsuleId(cap){
   var c=unwrapEnvelope(cap);
+  if(isBinding(c))return bindingResult(await Promise.all([c.buyer_capsule,c.seller_capsule].map(function(side){
+    return idOnlySide(side)||verifyCapsuleId(side);
+  })));
   var stated=(c&&c.capsule_id)||"";
+  var format=unsupportedFormat(c);
+  if(format!==null)return{ok:null,stated:stated,recomputed:null,unsupported:format};
   if(!isH64(stated))return{ok:null,stated:stated,recomputed:null};
-  if(typeof crypto==="undefined"||!crypto.subtle)return{ok:null,stated:stated,recomputed:null};
+  if(typeof crypto==="undefined"||!crypto.subtle)return{ok:null,stated:stated,recomputed:null,unchecked:true};
+  var recomputed=null;
   try{
+    recomputed=await computeCapsuleId(c);
+    if(recomputed!==stated){
+      if(recomputed===stated.toLowerCase())return{ok:false,stated:stated,recomputed:recomputed,invalid:"capsule_id is not lowercase hex"};
+      return{ok:false,stated:stated,recomputed:recomputed};
+    }
     var class1=await AacCrypto.verifyClass1(c);
-    var recomputed=await computeCapsuleId(c);
-    return{ok:class1.ok&&recomputed===stated,stated:stated,recomputed:recomputed};
+    if(class1.ok)return{ok:true,stated:stated,recomputed:recomputed};
+    var why=(class1.findings||[]).filter(function(f){return f.severity==="error";})
+      .map(function(f){return f.detail||f.code;})[0];
+    return{ok:false,stated:stated,recomputed:recomputed,invalid:why||"it fails the record checks"};
   }catch(ex){
-    return{ok:false,stated:stated,recomputed:null,error:ex.message};
+    return{ok:false,stated:stated,recomputed:recomputed,invalid:ex.message};
   }
 }
 
 function parseAac(data){
+  try{
+    return readAac(data);
+  }catch(ex){
+    console.error("record not read",ex);
+    return{nodes:[],edges:[],privlog:[],unk:[],isB:false,failed:true};
+  }
+}
+function readAac(data){
   var nodes=[],edges=[],privlog=[],unk=[],seen={};
   var isB=!!(data.buyer_capsule&&data.seller_capsule);
 
@@ -2643,6 +2865,7 @@ function parseAac(data){
     if(isH64(subj)){addArt(subj,"subject","subject",p+"compute_attestation.subject_digest");addEdge(capId,subj,"attests_over");}
     var _actxW=p+"compute_attestation — payload not carried in the record";
     var _actxR="payload carried in fragment; recomputed against committed digest";
+    var other=unsupportedFormat(cap)!==null,first=privlog.length;
     var ai=ca.agent_input_digest||"",aiPre=disclosures.agent_input,aiRev=aiPre!=null;
     if(isH64(ai)&&addN(ai,"agent_input","agent input "+sh(ai),!aiRev,aiRev?aiPre:null)){
       privlog.push({id:"agent input",type:"agent_input",digest:ai,withheld:!aiRev,isKnown:true,matchOk:null,
@@ -2653,10 +2876,11 @@ function parseAac(data){
                     ctx:aoRev?_actxR:_actxW,_revPayload:aoRev?aoPre:null});addEdge(capId,ao,"attests_over");}
     var eff=cap.effect||{},resp=eff.response_digest||"";
     if(isH64(resp)){addArt(resp,"response","response",p+"effect.response_digest");addEdge(capId,resp,"effect_response");}
-    (cap.constraints||[]).forEach(function(c){
+    (Array.isArray(cap.constraints)?cap.constraints:[]).forEach(function(c){
       var ev=c.evidence_digest||"",cid=c.id||"constraint";
       if(isH64(ev)){addArt(ev,"wicket_manifest","manifest ["+cid+"]",p+"constraints["+cid+"].evidence_digest");addEdge(capId,ev,"commits_to");}
     });
+    if(other)privlog.slice(first).forEach(function(e){e.unsupported=true;});
   }
 
   if(isB){
@@ -2718,7 +2942,7 @@ function annotateRecords(capsules,integrity){
     var cid=idOf(caps[i]);
     if(!isH64(cid))return;
     var idr=integrity&&integrity[i];
-    if((idr&&idr.ok===false)||_capMismatched(c))alteredIds[cid]=true;
+    if(bodyDiffers(idr)||_capMismatched(c))alteredIds[cid]=true;
   });
   var byId={};
   caps.forEach(function(c){if(isH64(c.capsule_id))byId[c.capsule_id]=c;});
@@ -2828,6 +3052,24 @@ async function checkCompleteness(bundle){
   if(bundle&&bundle.bundle_kind==="evidence-bundle/v2"){
     var verified=await AacCrypto.verifyBundle(bundle);
     var interval=verified.intervalCoverage, members=verified.perRecordMembership, graph=verified.graphClosure;
+    /* The library evaluates these over format "4" records only: it drops any
+     * other, so its failures here may be no more than that. A membership
+     * finding that names a format "4" record, and no other, still stands. */
+    var listed=(Array.isArray(bundle.records)?bundle.records:[]).filter(function(r){return r&&typeof r==="object";});
+    var others=listed.filter(function(r){return unsupportedFormat(r)!==null;});
+    if(others.length){
+      var names=function(f){return function(r){return isH64(r.capsule_id)&&String(f).indexOf(r.capsule_id)>=0;};};
+      var stands=(members.findings||[]).filter(function(f){
+        return members.status==="fail"&&listed.some(function(r){return unsupportedFormat(r)===null&&names(f)(r);})&&!others.some(names(f));
+      });
+      /* these are decided on the certificate and checkpoint alone */
+      [].concat(interval.findings||[],members.findings||[]).forEach(function(f){
+        if(/^(completeness_certificate_invalid|range_proof_invalid|checkpoint_authentication_invalid)$/.test(f)&&stands.indexOf(f)<0)stands.push(f);
+      });
+      if(stands.length)return{status:"fail",detail:"evidence-bundle completeness verification failed: "+stands.join(", ")};
+      return{status:"skip",detail:formatDetail(others.map(unsupportedFormat))+
+        ", so graph closure, interval coverage and per-record membership were not evaluated"};
+    }
     /* The records match the checkpoint's root, but this check did not
      * authenticate the checkpoint (the signature check is the "Signed
      * checkpoint" row below): never "verified" on that alone. */
@@ -2850,10 +3092,11 @@ async function checkCompleteness(bundle){
   var cc=bundle.completeness_certificate;
   var records=bundle.records||[];
   if(!records.length)return{status:"skip",detail:"empty bundle — nothing to certify"};
+  var uncompared=records.map(function(r){return unsupportedFormat(unwrapEnvelope(r));}).filter(function(v){return v!==null;});
   if(!cc){
     return{status:"skip",detail:"no range membership certificate in this bundle — the claimed record "+
-      "range and checkpoint are producer-asserted only, not cryptographically proven here. "+
-      "Every capsule that IS present still verifies on its own (see Integrity, above)."};
+      "range and checkpoint are producer-asserted only, not cryptographically proven here."+
+      " Whether each record present matches its capsule_id is checked under Integrity, above."};
   }
   try{
     var rp=cc.range_proof;
@@ -2866,7 +3109,7 @@ async function checkCompleteness(bundle){
     var okRange=await MMR.verifyRange(cc.range_root,rp.from_seq,rp.to_seq,bodyDigests,rp);
     if(!okRange){
       return{status:"fail",detail:"range proof did not verify — this bundle's claimed records "+
-        rp.from_seq+"–"+rp.to_seq+" are not provably present and unaltered under its cited root"};
+        rp.from_seq+"–"+rp.to_seq+" are not provably present under its cited root"};
     }
     if(cc.consistency_proof){
       var okC=await MMR.verifyConsistency(cc.range_root,rp.size,cc.checkpoint_root,cc.checkpoint_size,cc.consistency_proof);
@@ -2875,46 +3118,15 @@ async function checkCompleteness(bundle){
           "does not provably extend this range's root"};
       }
     }
+    if(uncompared.length)return{status:"skip",detail:"the range proof holds for the capsule_ids listed here; "+
+      formatDetail(uncompared)+", so their bodies were not compared"};
     var ckpt=bundle.checkpoint||{};
-    return{status:"pass",detail:"records "+rp.from_seq+"–"+rp.to_seq+" are present, unaltered, and bound to checkpoint "+
+    return{status:"pass",detail:"records "+rp.from_seq+"–"+rp.to_seq+" are in the log by capsule_id, bound to checkpoint "+
       cc.range_root.slice(0,12)+"…"+(cc.consistency_proof?(" · extends to checkpoint #"+(ckpt.tree_size!=null?ckpt.tree_size:cc.checkpoint_size)):"")+
-      " — this does not show that no other records exist"};
+      "; this row alone does not show that no other records exist, and their bodies are checked under Integrity"};
   }catch(e){
     return{status:"fail",detail:"range membership certificate malformed or unverifiable: "+e.message};
   }
-}
-
-/* ---------- authoritative digest verification (async — crypto.subtle) ----------
- * parseAac's privlog entries carry matchOk:null until a REVEALED field's
- * payload is actually hashed and compared against its committed digest.
- * This is the single, awaited source of truth for that comparison — both
- * the displayed privilege log (buildBundlePrivlog) and the verdict logic
- * (crossCheckSelfReport, evaluateBundleRitual's Integrity stage) call this
- * rather than each re-deriving (or worse, silently skipping) it. A prior
- * version of this file computed the digest only inside the DOM-rendering
- * path — after the ritual/cross-check verdicts had already been decided —
- * so a genuine digest mismatch could never flip either verdict. Fixed here:
- * a verification check that can't reject anything isn't a check. */
-async function verifyCapsuleDigests(cap,disclosures){
-  var g=parseAac(disclosures?{capsule:cap,disclosures:disclosures}:cap);
-  if(typeof crypto==="undefined"||!crypto.subtle)return g;  // no WebCrypto: leave matchOk null (skip, not a fabricated pass)
-  var envelope=await AacCrypto.verifyDisclosureEnvelope({capsule:cap,disclosures:disclosures||{}});
-  var de3={};
-  envelope.disclosureFindings.forEach(function(f){de3[f.member]=f.code;});
-  for(var i=0;i<g.privlog.length;i++){
-    var e=g.privlog[i];
-    if(e.withheld||e._revPayload==null)continue;
-    var member=e.id==="agent input"?"agent_input":e.id==="agent output"?"agent_output":null;
-    if(member){
-      e.matchOk=(de3[member]==="disclosure_match");
-      e._recomputedDigest=e.matchOk?e.digest:null;
-      continue;
-    }
-    var hex=await AacCrypto.jsonDigest(e._revPayload);
-    e.matchOk=(hex===e.digest);
-    e._recomputedDigest=hex;
-  }
-  return g;
 }
 
 /* ---------- cross-check against the verification report the bundle carries ----------
@@ -2932,7 +3144,8 @@ async function crossCheckSelfReport(bundle,records,integrity,grades){
   var matched=0,differed=0,failing=0;
   records.forEach(function(record,i){
     var c=unwrapEnvelope(record),cid=c&&c.capsule_id,idr=integrity[i];
-    if(grades[i]!=="signed"||!isH64(cid)||!idr||!idr.recomputed)return;
+    /* an id in capitals is invalid, not another digest */
+    if(grades[i]!=="signed"||!isH64(cid)||!idr||!idr.recomputed||(idr.invalid&&idr.recomputed!==idr.stated))return;
     var entry=report[cid];
     if(!entry||typeof entry.ok!=="boolean")return;
     if(!entry.ok)failing++;
@@ -3018,19 +3231,24 @@ async function evaluateBundleRitual(records,completeness,crossCheck,integrity,di
   disclosures=disclosures||{};
   for(var idx=0;idx<records.length;idx++){
     var c=records[idx];
-    if(!isH64(c.capsule_id))continue;
     var idr=integrity&&integrity[idx];
+    if(!isH64(c.capsule_id)&&!(idr&&idr.binding))continue;
     if(idr&&idr.ok===false){
-      alteredIds[c.capsule_id]=true;
-      if(!firstMismatch){firstMismatch=idr;firstMismatchIsBody=true;}
+      alteredIds[c.capsule_id||idr.stated]=true;
+      if(!firstMismatch||(firstMismatch.invalid&&!idr.invalid)){firstMismatch=idr;firstMismatchIsBody=true;}
     }
     var g=await verifyCapsuleDigests(c,disclosures[c.capsule_id]);
+    if(notRun(g)&&integrity&&idr&&idr.ok!==false)integrity[idx]={ok:null,stated:idr.stated,recomputed:null,unchecked:true,binding:idr.binding};
     var bad=g.privlog.filter(function(e){return e.matchOk===false;});
-    if(bad.length){alteredIds[c.capsule_id]=true;if(!firstMismatch){firstMismatch=bad[0];firstMismatchIsBody=false;}}
+    if(bad.length){alteredIds[c.capsule_id||"record "+(idx+1)]=true;if(!firstMismatch){firstMismatch=bad[0];firstMismatchIsBody=false;}}
   }
   var unusable=unusableIdDetail(records);
   if(Object.keys(alteredIds).length){
-    if(firstMismatchIsBody){
+    if(firstMismatchIsBody&&firstMismatch.invalid){
+      stages.push({name:"Integrity",status:"fail",detail:invalidDetail(firstMismatch)});
+      finding={code:"record_invalid",label:"The finding",text:invalidDetail(firstMismatch),
+        meta:"failed stage: record_invalid · stated capsule_id "+firstMismatch.stated};
+    }else if(firstMismatchIsBody){
       stages.push({name:"Integrity",status:"fail",
         detail:"capsule_id does not match the recomputed digest of its own body — stated "+sh(firstMismatch.stated)+", recomputed "+(firstMismatch.recomputed?sh(firstMismatch.recomputed):"(could not be computed)")});
       finding={label:"The finding",
@@ -3045,7 +3263,7 @@ async function evaluateBundleRitual(records,completeness,crossCheck,integrity,di
     }
   }else{
     stages.push(unusable?{name:"Integrity",status:"fail",detail:unusable}:
-      {name:"Integrity",status:"pass",detail:"every record matches its fingerprint"});
+      notComparedStage(integrity)||{name:"Integrity",status:"pass",detail:"every record matches its fingerprint"});
   }
   if(unusable&&Object.keys(alteredIds).length)stages[0].detail+=" · "+unusable;
 
@@ -3061,7 +3279,7 @@ async function evaluateBundleRitual(records,completeness,crossCheck,integrity,di
   });
   var _expectedLinks=Math.max(0,_capsForSeq.length-1);
 
-  var gaps=findChainGaps(records);
+  var gaps=checkedGaps(findChainGaps(records),integrity);
   if(_capsForSeq.length<2){
     stages.push({name:"Sequence",status:"skip",detail:"single record — nothing to sequence"});
   }else if(_declared===0){
@@ -3079,6 +3297,8 @@ async function evaluateBundleRitual(records,completeness,crossCheck,integrity,di
   }else if(_declared<_expectedLinks){
     stages.push({name:"Sequence",status:"skip",
       detail:"partial — "+_declared+" of "+_expectedLinks+" expected links declared; the undeclared positions are not attested as adjacent"});
+  }else if(notComparedStage(integrity)){
+    stages.push({name:"Sequence",status:"skip",detail:"not checked — the links are declared by records this page could not check"});
   }else{
     stages.push({name:"Sequence",status:"pass",detail:"unbroken — every record names the one before it"});
   }
@@ -3153,7 +3373,7 @@ function renderPrivlog(rows){
     var st=e.withheld?"<span class='pl-withheld'>WITHHELD</span>":
             e.matchOk===true?"<span class='pl-match'>REVEALED · ✓ match</span>":
             e.matchOk===false?"<span class='pl-mismatch'>REVEALED · ✗ MISMATCH</span>":
-            "<span class='pl-revealed'>REVEALED</span>";
+            "<span class='pl-revealed'>REVEALED"+(e.unsupported?" · not checked: unsupported record format":e.uncomputed?" · not checked":"")+"</span>";
     h+="<tr data-idx='"+idx+"' data-dig='"+safe(e.digest)+"'><td>"+(r.record_index+1)+"</td><td>"+safe(e.id)+"</td>"+
       "<td>"+safe(e.type)+(e.isKnown?"":' <em class="opaque-badge">OPAQUE</em>')+"</td>"+
       "<td><code>"+safe(e.digest.slice(0,16))+"…</code></td><td class='pl-st'>"+st+"</td>"+
@@ -3176,8 +3396,7 @@ function renderRecordsTable(records,integrity,bundle,grades){
   var rowNotes=records.map(function(cap,i){
     var idr=integrity&&integrity[i];
     if(lacksUsableId(unwrapEnvelope(cap)))return NO_ID_NOTE;
-    if((idr&&idr.ok!==true)||_capMismatched(cap))return "✕ digest_mismatch, not verified evidence";
-    return rowNote(grades[i],notes[i].citesAltered);
+    return (_capMismatched(cap)?MISMATCH_NOTE:integrityNote(idr))||rowNote(grades[i],notes[i].citesAltered);
   });
   /* Two records may state one id: each keeps its own note. */
   var copies=Object.create(null);
@@ -3187,7 +3406,7 @@ function renderRecordsTable(records,integrity,bundle,grades){
   Object.keys(copies).forEach(function(id){
     var own=copies[id];
     /* the tree's type and references come from a copy that is its id's content */
-    var sound=own.filter(function(i){return rowNotes[i]!=="✕ digest_mismatch, not verified evidence"&&rowNotes[i]!==NO_ID_NOTE;});
+    var sound=own.filter(function(i){return[MISMATCH_NOTE,INVALID_NOTE,FORMAT_NOTE,UNCHECKED_NOTE,NO_ID_NOTE].indexOf(rowNotes[i])<0;});
     byId[id]=records[sound.length?sound[0]:own[0]];
     noteFor[id]=own.length===1?rowNotes[own[0]]:
       own.map(function(i){return "record "+(i+1)+" "+safe(records[i].action_type||"")+": "+rowNotes[i];}).join("; ");
@@ -3199,7 +3418,7 @@ function renderRecordsTable(records,integrity,bundle,grades){
   }
   function children(id){
     var c=byId[id];if(!c)return [];var kids=[];
-    (c.references||[]).forEach(function(r){if(r&&r.digest&&r.type==="agent-action-capsule")kids.push(r.digest);});
+    (Array.isArray(c.references)?c.references:[]).forEach(function(r){if(r&&typeof r.digest==="string"&&r.type==="agent-action-capsule")kids.push(r.digest);});
     if(c.chain&&c.chain.parent_capsule_id)kids.push(c.chain.parent_capsule_id);
     return kids;
   }
@@ -3349,7 +3568,7 @@ async function loadBundle(data,fragmentB64u,ticket){
   var fragment=fragmentB64u||encodeFragment(data);
   var seq=ticket||++_inputSeq;
   if(err)err.textContent="";
-  var records=data.records;
+  var records=data.records.map(displayable);
   var range=data.range||[0,-1];
   var ckpt=data.checkpoint||{};
   /* A v2 bundle's header shows its records alone: it need not carry a range or
@@ -4414,14 +4633,26 @@ def render_bundle_page(*, offline: bool = False) -> str:
 """
 
 
+_B64_FIELDS = ("statement_b64", "receipt_b64")
+_B64_SHAPE = re.compile(r"(?:[A-Za-z0-9+/]*|[A-Za-z0-9_-]*)(={0,2})")
+
+
 def _b64(value: str) -> bytes:
-    # Accept standard or URL-safe base64, with or without padding.
-    s = value.strip()
-    pad = "=" * (-len(s) % 4)
-    try:
-        return base64.urlsafe_b64decode(s + pad)
-    except Exception:  # noqa: BLE001
-        return base64.b64decode(s + pad)
+    """Decode standard or URL-safe base64, with or without padding; ASCII
+    whitespace (wrapped lines) is ignored. Raises ``ValueError`` on anything
+    else, a mix of the two alphabets included: no character is ever dropped."""
+    s = re.sub(r"[ \t\r\n\f\v]+", "", value)
+    if not s:
+        raise ValueError("empty")
+    shape = _B64_SHAPE.fullmatch(s)
+    if not shape:
+        raise ValueError("not base64 (one alphabet, standard or URL-safe, then optional padding)")
+    if shape.group(1) and len(s) % 4:
+        raise ValueError("wrong base64 padding")
+    s = s.rstrip("=")
+    return base64.b64decode(
+        s.translate(str.maketrans("-_", "+/")) + "=" * (-len(s) % 4), validate=True
+    )
 
 
 def _tree_head_from_request(request: dict[str, Any]):
@@ -4470,8 +4701,27 @@ def verify_payload(request: dict[str, Any]) -> dict[str, Any]:
     statement_report: dict | None = None
     receipt_report: dict | None = None
 
-    has_statement = bool(request.get("statement_b64"))
-    has_receipt = bool(request.get("receipt_b64"))
+    # Both base64 fields are decoded here, before anything else is required, so
+    # a bad one is a malformed request (400), never a failed verification.
+    decoded: dict[str, bytes] = {}
+    for field in _B64_FIELDS:
+        value = request.get(field)
+        if value is None or value == "":
+            continue
+        try:
+            if not isinstance(value, str):
+                raise ValueError("not a string")
+            decoded[field] = _b64(value)
+        except ValueError as exc:
+            return {
+                "valid": False,
+                "bad_request": True,
+                "reasons": [f"{field}: {exc}"],
+                "capabilities": CAPABILITIES,
+            }
+
+    has_statement = "statement_b64" in decoded
+    has_receipt = "receipt_b64" in decoded
     if not has_statement and not has_receipt:
         # bad_request marks a malformed *transport* (HTTP wrappers answer 400);
         # 200 + valid:false is reserved for well-formed-but-failed verification.
@@ -4484,7 +4734,7 @@ def verify_payload(request: dict[str, Any]) -> dict[str, Any]:
 
     if has_statement:
         try:
-            stmt = _b64(request["statement_b64"])
+            stmt = decoded["statement_b64"]
             pub = request.get("statement_pubkey_pem")
             pub_bytes = pub.encode() if isinstance(pub, str) else pub
             # An ML-DSA statement this server's backend cannot verify is
@@ -4530,7 +4780,7 @@ def verify_payload(request: dict[str, Any]) -> dict[str, Any]:
             reasons.append(head_error)
         else:
             try:
-                receipt = _b64(request["receipt_b64"])
+                receipt = decoded["receipt_b64"]
                 log_bytes = log_pub.encode() if isinstance(log_pub, str) else log_pub
                 not_checked = ml_dsa_not_checked(receipt, payload="detached")
                 if not_checked:

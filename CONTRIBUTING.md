@@ -43,6 +43,15 @@ whole agreement.
 
 ## Developing
 
+Before every push, run the one local check:
+
+```bash
+scripts/check.sh
+```
+
+[AGENTS.md](AGENTS.md#check-everything) says what it runs and needs. While
+working, run the tests of the tree you changed:
+
 ```bash
 pip install -e ".[dev,serve]"
 python3 -m pytest -q                  # unit + conformance suite
@@ -59,8 +68,7 @@ this package); the test suite builds it automatically when `go` is on PATH. Set
 - Keep changes focused; one concern per PR.
 - Add or extend tests — including **negative** (MUST-reject) tests for any
   verification-path change.
-- All commits signed off (`-s`), CI green (pytest with `SCITT_REQUIRE_GO=1`,
-  ruff, Go build).
+- `scripts/check.sh` passes, all commits are signed off (`-s`) and CI is green.
 - License headers: new source files start with
   `# SPDX-License-Identifier: Apache-2.0`.
 

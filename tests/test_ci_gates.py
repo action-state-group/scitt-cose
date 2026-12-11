@@ -156,3 +156,28 @@ def test_oracle_fails_without_pycose_when_required(tmp_path):
     r = _oracle_without_pycose(tmp_path, require=True)
     assert r.returncode != 0
     assert "SCITT_REQUIRE_PYCOSE=1" in r.stdout
+
+
+@needs_git
+@pytest.mark.skipif(sys.version_info < (3, 11), reason="the neutrality self-test needs Python 3.11")
+@pytest.mark.parametrize("variable,inside", [("GIT_DIR", ".git"), ("GIT_INDEX_FILE", ".git/index")])
+def test_the_neutrality_self_test_leaves_the_callers_repository_alone(tmp_path, variable, inside):
+    local = subprocess.run(
+        ["git", "rev-parse", "--local-env-vars"], capture_output=True, text=True, check=True
+    ).stdout.split()
+    # also for this test's own setup, which must not touch a real repository
+    clean = {k: v for k, v in os.environ.items() if k not in local}
+    decoy = tmp_path / "decoy"
+    decoy.mkdir()
+    (decoy / "kept.txt").write_text("kept\n")
+    for command in (["init", "-q"], ["add", "-A"]):
+        subprocess.run(["git", *command], cwd=decoy, env=clean, check=True)
+    before = (decoy / ".git" / "config").read_bytes(), (decoy / ".git" / "index").read_bytes()
+
+    result = subprocess.run(
+        [sys.executable, str(ROOT / ".github" / "neutrality_scan.py"), "--self-test"],
+        cwd=ROOT, env={**clean, variable: str(decoy / inside)}, capture_output=True, text=True,
+    )
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert ((decoy / ".git" / "config").read_bytes(), (decoy / ".git" / "index").read_bytes()) == before

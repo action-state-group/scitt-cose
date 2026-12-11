@@ -73,7 +73,7 @@ def fixtures():
 
 
 def _requests(fx):
-    """A spread of requests covering valid/invalid statement + receipt + junk."""
+    """A spread of requests covering valid/invalid statement + receipt + nothing."""
     pub = fx["pub"].decode()
     return [
         {"statement_b64": _b64(fx["stmt"]), "statement_pubkey_pem": pub},
@@ -89,7 +89,6 @@ def _requests(fx):
             "log_pubkey_pem": pub,
             "leaf_entry_hex": fx["entries"][3],
         },
-        {"statement_b64": "!!!not base64!!!", "statement_pubkey_pem": pub},
         {},  # nothing supplied
     ]
 
@@ -312,3 +311,92 @@ def test_hosted_ccf_receipt_with_a_tree_head_fails_closed():
     assert out["valid"] is False
     assert out["receipt"]["failed_at"] == "tree_head"
     assert out["receipt"]["position_authenticated"] is False
+
+
+# ---------------------------------------------------------------------------
+# base64 transport (#141): either alphabet, never silently different bytes
+# ---------------------------------------------------------------------------
+
+#: Bytes whose encoding uses both characters the two alphabets differ in.
+_BOTH = bytes([0xFB, 0xEF, 0xBE, 0xFF, 0xFF, 0xFE]) * 20
+
+
+def _std(data):
+    return base64.b64encode(data).decode()
+
+
+def _url(data):
+    return base64.urlsafe_b64encode(data).decode()
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        _std(_BOTH),
+        _url(_BOTH),
+        _std(_BOTH + b"a").rstrip("="),
+        _url(_BOTH + b"ab").rstrip("="),
+        "  " + "\r\n".join(_std(_BOTH)[i:i + 16] for i in range(0, len(_std(_BOTH)), 16)) + "\n",
+    ],
+)
+def test_b64_decodes_each_alphabet_exactly(text):
+    from hosted_profiles.hosted import _b64 as decode
+
+    assert decode(text).startswith(_BOTH)
+
+
+def test_b64_alphabets_really_differ_here():
+    assert set("+/") <= set(_std(_BOTH)) and set("-_") <= set(_url(_BOTH))
+
+
+_BAD_B64 = ["!!!not base64!!!", " \n ", "ab+_", "ab-/", "abcd=", "ab=cd", "a", "abc==", "ab===", 7, ["YQ=="], False]
+
+
+def _bad_requests(fx):
+    pub = fx["pub"].decode()
+    good = _std(fx["stmt"])
+    for bad in _BAD_B64:
+        yield "statement_b64", {"statement_b64": bad, "statement_pubkey_pem": pub}
+        # refused before the missing log key and leaf are noticed
+        yield "receipt_b64", {"statement_b64": good, "receipt_b64": bad}
+
+
+def test_bad_base64_is_a_bad_request_naming_the_field(fixtures):
+    for field, req in _bad_requests(fixtures):
+        verdict = verify_payload(req)
+        assert verdict["bad_request"] is True and verdict["valid"] is False, req
+        assert verdict["reasons"][0].startswith(f"{field}: "), (req, verdict)
+
+
+@pytest.mark.parametrize("encode", [_std, _url])
+def test_both_alphabets_verify_over_asgi(fixtures, encode):
+    body = json.dumps(
+        {"statement_b64": encode(fixtures["stmt"]), "statement_pubkey_pem": fixtures["pub"].decode()}
+    ).encode()
+    status, verdict = _drive_asgi(make_asgi_app(), "POST", "/verify", body)
+    assert status == 200 and verdict["valid"] is True, verdict
+
+
+def test_bad_base64_is_400_over_asgi_and_a_failed_verification_is_200(fixtures):
+    app = make_asgi_app(verify_rpm=1000)
+    for field, req in _bad_requests(fixtures):
+        status, verdict = _drive_asgi(app, "POST", "/verify", json.dumps(req).encode())
+        assert status == 400 and verdict["reasons"][0].startswith(f"{field}: "), (req, verdict)
+    status, verdict = _drive_asgi(app, "POST", "/verify", json.dumps({"statement_b64": "YWJj"}).encode())
+    assert status == 200 and verdict["valid"] is False, verdict
+
+
+def test_bad_base64_is_400_over_http(fixtures):
+    httpd = HTTPServer(("127.0.0.1", 0), make_handler())
+    host, port = httpd.server_address
+    body = json.dumps({"statement_b64": "ab+_"}).encode()
+    t = threading.Thread(target=httpd.handle_request)
+    t.start()
+    try:
+        with pytest.raises(HTTPError) as err:
+            urlopen(Request(f"http://{host}:{port}/verify", data=body, method="POST"), timeout=10)
+        assert err.value.code == 400
+        assert json.loads(err.value.read())["reasons"][0].startswith("statement_b64: ")
+    finally:
+        t.join(timeout=10)
+        httpd.server_close()
