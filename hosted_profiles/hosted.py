@@ -783,39 +783,48 @@ function parsePageJson(text){
   }
   return value;
 }
+/* Compact JSON of a parsed value. A loop, not recursion, so no depth of
+ * nesting stops it. keysOf orders an object's keys, nameOf spells one, and
+ * leaf spells any other value. */
+function _writeJson(root,keysOf,nameOf,leaf){
+  var out=[],todo=[{v:root}];
+  while(todo.length){
+    var next=todo.pop();
+    if(typeof next==="string"){out.push(next);continue;}
+    var v=next.v;
+    if(!v||typeof v!=="object"){out.push(leaf(v,next.holder,next.key));continue;}
+    var list=Array.isArray(v),keys=list?Object.keys(v):keysOf(v);
+    todo.push(list?"]":"}");
+    for(var i=keys.length-1;i>=0;i--){
+      todo.push({v:v[keys[i]],holder:v,key:keys[i]});
+      if(!list)todo.push(JSON.stringify(nameOf(keys[i]))+":");
+      if(i)todo.push(",");
+    }
+    todo.push(list?"[":"{");
+  }
+  return out.join("");
+}
 /* JSON.stringify, with each parsed number written as its source had it, so a
  * permalink carries the same file. */
 function pageStringify(value){
-  var mark="n"+Math.random().toString(36).slice(2); /* no input can hold it */
-  try{
-    return JSON.stringify(value,function(k,v){
-      var twin=typeof v==="number"&&_jsonTwins.get(this);
-      var source=twin&&twin[Array.isArray(this)?k:"s"+k].slice(1);
-      return source&&source!==String(v)?mark+source:v;
-    }).replace(new RegExp('"'+mark+'([-+.eE0-9]+)"',"g"),"$1");
-  }catch(ex){
-    if(!(ex instanceof RangeError))throw ex;
-    /* too deeply nested to walk with a replacer: the link keeps what
-     * JSON.parse read, so a rounded number is then not recognised */
-    return JSON.stringify(value);
-  }
+  return _writeJson(value,Object.keys,String,function(v,holder,key){
+    var twin=typeof v==="number"&&holder&&_jsonTwins.get(holder);
+    return twin?twin[Array.isArray(holder)?key:"s"+key].slice(1):JSON.stringify(v);
+  });
 }
 /* A twin as Python writes it. Where the two escape a string differently
  * (non-ASCII, DEL), neither can spell a pinned file, which has no such string. */
-function _canonicalTwin(t){
-  if(typeof t==="string")return t.charAt(0)!=="n"?JSON.stringify(t.slice(1)):t==="n-0"?"0":t.slice(1);
-  if(!t||typeof t!=="object")return JSON.stringify(t);
-  if(Array.isArray(t))return "["+t.map(_canonicalTwin).join(",")+"]";
-  return "{"+Object.keys(t).sort().map(function(k){return JSON.stringify(k.slice(1))+":"+_canonicalTwin(t[k]);}).join(",")+"}";
+function _canonicalTwin(twin){
+  return _writeJson(twin,function(o){return Object.keys(o).sort();},function(k){return k.slice(1);},function(t){
+    if(typeof t!=="string")return JSON.stringify(t);
+    return t.charAt(0)!=="n"?JSON.stringify(t.slice(1)):t==="n-0"?"0":t.slice(1);
+  });
 }
 /* An object parsePageJson did not read has no twin and is never recognised. */
 function _mmIsPinnedAepOrEar(d){
   var t=_jsonTwins.get(d);
   if(!t||typeof d.eat_profile!=="string")return false;
-  var canonical;
-  try{ canonical=_canonicalTwin(t); }
-  catch(ex){ return false; } /* nested too deep to walk: no pinned file is */
-  var digest=AacCrypto.sha256(new TextEncoder().encode(canonical));
+  var digest=AacCrypto.sha256(new TextEncoder().encode(_canonicalTwin(t)));
   var hex=Array.from(digest,function(b){return(b+256).toString(16).slice(1);}).join("");
   return _MM_PINNED_DIGESTS.indexOf(hex)>=0;
 }
@@ -3277,7 +3286,12 @@ async function loadBundle(data,fragmentB64u){
   /* A v2 bundle need not carry a range or a tree size: show only what it has. */
   var v2=data.bundle_kind==="evidence-bundle/v2";
   var range=data.range||[0,-1];
-  if(v2)range=Array.isArray(data.range)&&data.range.length===2&&data.range.every(Number.isInteger)?data.range:null;
+  var treeSize=ckpt.tree_size;
+  if(v2){
+    /* an integer JavaScript would round is not shown at all */
+    range=Array.isArray(data.range)&&data.range.length===2&&data.range.every(Number.isSafeInteger)?data.range:null;
+    if(!Number.isSafeInteger(treeSize))treeSize=null;
+  }
 
   $("emptyState")&&($("emptyState").style.display="none");
   $("pasteSection")&&($("pasteSection").style.display="none");
@@ -3287,7 +3301,7 @@ async function loadBundle(data,fragmentB64u){
     summaryEl.textContent=records.length+" record"+(records.length===1?"":"s")+
       (without?" ("+without+" without a verified producer signature)":"")+
       (range?" · range "+range[0]+"–"+range[1]:"")+
-      (v2&&ckpt.tree_size==null?"":" · checkpoint #"+(ckpt.tree_size!=null?ckpt.tree_size:"?"));
+      (v2&&treeSize==null?"":" · checkpoint #"+(treeSize!=null?treeSize:"?"));
   }
   if(summaryEl)header(0);
   var permalinkEl=$("permalinkText");

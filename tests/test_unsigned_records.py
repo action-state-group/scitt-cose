@@ -144,6 +144,13 @@ def test_a_v2_header_shows_no_range_without_two_endpoints(tmp_path, range_):
     assert page["bundleSummary"] == "1 record"
 
 
+def test_a_v2_header_shows_no_number_javascript_would_round(tmp_path):
+    big = 2**53 + 1
+    bundle = {**FIXTURE, "range": [1, big], "checkpoint": {**FIXTURE["checkpoint"], "tree_size": big}}
+    page = _open(tmp_path, HOSTED, steps=[{"paste": json.dumps(bundle)}])
+    assert page["bundleSummary"] == "1 record"
+
+
 @pytest.mark.parametrize("members,tail", [
     ({"range": {"0": 1, "1": 4}}, " · range 1–4 · checkpoint #?"),
     ({"range": [1, 4], "checkpoint": {"tree_size": 9}}, " · range 1–4 · checkpoint #9"),

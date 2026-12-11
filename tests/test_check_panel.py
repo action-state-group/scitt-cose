@@ -240,6 +240,16 @@ def test_a_large_or_deep_input_still_gets_its_integrity_result(tmp_path, record)
 
 
 @pytest.mark.parametrize("name", ["ear-A_good_fresh", "ear-a-big-integer"])
+def test_a_link_keeps_the_same_file_beside_a_deeply_nested_record(tmp_path, name):
+    deep = '{"deep":' + "[" * 20_000 + "]" * 20_000 + "}"
+    first = _open(tmp_path, HOSTED, dropped=_bundle_text(f"{INPUTS[name]},{deep}"))
+    reopened = _open(tmp_path, HOSTED, hash=first["url"].split("#", 1)[1])
+    detail = _row(reopened, "Integrity")[1]
+    # record 3 is the deep one; record 2 is named only if it was altered
+    assert detail.startswith("record 3:" if name in MM_FILES else "records 2, 3:"), detail
+
+
+@pytest.mark.parametrize("name", ["ear-A_good_fresh", "ear-a-big-integer"])
 @pytest.mark.parametrize("entry", ["capsule-paste", "capsule-chain-link", "bundle-paste", "bundle-dropped-json"])
 def test_a_link_the_page_writes_carries_the_same_file(tmp_path, entry, name):
     scripts, op = ENTRIES[entry]
