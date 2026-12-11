@@ -198,7 +198,8 @@ def test_raw_oss_bundle_renders_with_no_special_casing(real_bundle, js_paths):
     assert "provably complete" in completeness["detail"], completeness
 
     cross_check = _run_js(js_paths, {"fn": "crossCheckSelfReport", "bundle": bundle, "records": bundle["records"]})
-    assert cross_check["status"] == "pass"  # real free-tier records genuinely agree with their own self-report
+    # "skip" when the records carry no producer signature: only signed ones are compared
+    assert cross_check["status"] != "fail", cross_check
 
     ritual = _run_js(js_paths, {
         "fn": "evaluateBundleRitual", "records": bundle["records"],

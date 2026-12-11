@@ -16,6 +16,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
+
 from hosted_profiles import aac
 
 VECTORS_DIR = Path(__file__).resolve().parents[1] / "test-vectors" / "tamper-states"
@@ -259,3 +261,48 @@ def test_authenticity_self_asserted_verifying_signature_is_skip_not_pass():
 def test_authenticity_skip_when_no_signature_present():
     stage = aac._check_authenticity([{"capsule_id": "a1" * 32}])
     assert stage.status == "skip"
+
+
+# ---------------------------------------------------------------------------
+# A capsule_id that is not 64 hex characters
+# ---------------------------------------------------------------------------
+
+_GOOD_ID = "a" * 64
+
+
+def _unusable(shape, value):
+    cap = {"chain": {}} if value is _MISSING else {"capsule_id": value, "chain": {}}
+    return {"capsule": cap, "disclosures": {}} if shape == "envelope" else cap
+
+
+_MISSING = object()
+
+
+@pytest.mark.parametrize("shape", ["bare", "envelope"])
+@pytest.mark.parametrize("value", [_MISSING, "bad", "", None, 7, [], {}])
+def test_unusable_capsule_id_fails_integrity_and_never_verifies(shape, value):
+    bundle = [{"capsule_id": _GOOD_ID, "chain": {}}, _unusable(shape, value)]
+    views = [aac.parse_capsule(c) for c in bundle]
+
+    stage = _stage(aac.evaluate_ritual(bundle, views).stages, "Integrity")
+    assert stage.status == "fail"
+    assert stage.detail == (
+        "record 2: capsule_id is missing or not 64 hex characters, so its fingerprint cannot be checked"
+    )
+    assert [n.note for n in aac.annotate_records(bundle, views)] == ["verifies", "no usable capsule_id"]
+
+
+def test_unusable_capsule_id_beside_a_chain_gap_reports_both():
+    bundle = [{"capsule_id": 7, "chain": {}}, {"capsule_id": _GOOD_ID, "chain": {"parent_capsule_id": "b" * 64}}]
+    views = [aac.parse_capsule(c) for c in bundle]
+    stages = aac.evaluate_ritual(bundle, views).stages
+    assert _stage(stages, "Integrity").status == "fail"
+    assert _stage(stages, "Sequence").status == "fail"
+
+
+def test_digest_mismatch_detail_also_names_an_unusable_capsule_id():
+    bundle, _, _, _ = _load("digest_mismatch")
+    bundle = [*bundle, {"capsule_id": "bad"}]
+    summary, _ = _run(bundle, None, _load("digest_mismatch")[3])
+    detail = _stage(summary.stages, "Integrity").detail
+    assert "digest_mismatch" in detail and f"record {len(bundle)}: capsule_id" in detail

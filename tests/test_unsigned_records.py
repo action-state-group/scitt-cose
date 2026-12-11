@@ -218,7 +218,7 @@ def test_a_partial_summary_says_its_claims_cover_the_counted_records(tmp_path):
     accepted = {**_unsigned(), "disposition": {"decision": "accept"}, "assurance": {"attestation_mode": "self_attested"}}
     script = (
         "const vm=require('vm');const src=require('fs').readFileSync(0,'utf8');"
-        "const from=src.indexOf('function describeBundle'),end='did not check\\\"};\\n}',to=src.indexOf(end,from)+end.length;"
+        "const from=src.indexOf('function describeBundle'),end='check of its own\\\"};\\n}',to=src.indexOf(end,from)+end.length;"
         "const f=vm.runInNewContext('function unwrapEnvelope(c){return c}'+src.slice(from,to)+';describeBundle');"
         "console.log(f(JSON.parse(process.argv[1]),true).text)"
     )

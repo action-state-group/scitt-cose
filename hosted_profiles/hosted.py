@@ -721,7 +721,7 @@ function summarizeBundle(records,grades,integrity){
     text:!unverified?(records.length===1?"This record is not counted.":"No record here is counted."):
       records.length===1?"This record has no verified producer signature, so it is not counted.":
       "No record here has a verified producer signature, so none is counted.",
-    meta:"plain-language summary of the fields carried; it makes no claim the ritual did not check"};
+    meta:"plain-language summary of the fields carried; it adds no check of its own"};
   summary.text=summary.text+" "+lines.join(" ");
   return summary;
 }
@@ -1529,7 +1529,7 @@ function describeBundle(capsules,partial){
     +(withheld===n?"these records":"all of these records")+", so their contents cannot be read here, only matched if someone later discloses them.");
 
   return{code:"summary",label:"What these records say",text:parts.join(" "),
-    meta:"plain-language summary of the fields carried; it makes no claim the ritual did not check"};
+    meta:"plain-language summary of the fields carried; it adds no check of its own"};
 }
 
 @@SIGNATURE_JS@@
@@ -2803,35 +2803,34 @@ async function verifyCapsuleDigests(cap,disclosures){
   return g;
 }
 
-/* ---------- cross-check against the bundle's own self-reported verification ----------
- * capsule-ledger's `capsule bundle` already runs each capsule through its own
- * structural verifier (agent_action_capsule.verify) and embeds the verdict
- * in bundle.verification[capsule_id] -- but a recipient should never just
- * trust a producer's self-report. This cross-checks it against OUR OWN
- * independent digest recompute (verifyCapsuleDigests, above) and flags any
- * disagreement as its own finding, rather than silently preferring either
- * source. */
-async function crossCheckSelfReport(bundle,records){
-  var selfReport=bundle.verification||{};
-  var bundleDisclosures=bundle.disclosures||{};
-  var disagreements=[];
-  for(var idx=0;idx<records.length;idx++){
-    var cap=records[idx];
-    var cid=cap.capsule_id;
-    if(!isH64(cid))continue;
-    var g=await verifyCapsuleDigests(cap,bundleDisclosures[cid]);
-    var ours=!g.privlog.some(function(e){return e.matchOk===false;});
-    var reported=selfReport[cid];
-    if(reported&&typeof reported.ok==="boolean"&&reported.ok!==ours){
-      disagreements.push({capsule_id:cid,ours:ours,reported:reported.ok});
-    }
-  }
-  if(!disagreements.length){
-    var n=Object.keys(selfReport).length;
-    return{status:"pass",detail:n?("producer self-report agrees with independent recompute for all "+n+" record(s)"):"no producer self-report present; independent recompute is the only signal (see Integrity)"};
-  }
-  return{status:"fail",detail:disagreements.length+" record(s) where the producer's self-reported verdict "+
-    "disagrees with this viewer's own independent recompute — trust the recompute, investigate the bundle"};
+/* ---------- cross-check against the verification report the bundle carries ----------
+ * `capsule bundle` embeds a verdict per record in bundle.verification[id]. No
+ * signature covers it, so it is the bundle's report, not the producer's. The one
+ * check it shares with this page is the capsule_id recompute (disclosures are
+ * Integrity's job), so only that is compared, and only for a signed record. An
+ * ok:false verdict also covers things this page does not recompute (a missing
+ * parent, say), so it is counted apart and decides nothing. */
+async function crossCheckSelfReport(bundle,records,integrity,grades){
+  var report=bundle.verification||{};
+  if(!Object.keys(report).length)return{status:"skip",detail:"this bundle carries no verification report to compare"};
+  integrity=integrity||await Promise.all(records.map(verifyCapsuleId));
+  grades=grades||await gradeProducerSignatures(records);
+  var matched=0,differed=0,failing=0;
+  records.forEach(function(record,i){
+    var c=unwrapEnvelope(record),cid=c&&c.capsule_id,idr=integrity[i];
+    if(grades[i]!=="signed"||!isH64(cid)||!idr||!idr.recomputed)return;
+    var entry=report[cid];
+    if(!entry||typeof entry.ok!=="boolean")return;
+    if(!entry.ok)failing++;
+    else if(idr.recomputed===idr.stated)matched++;
+    else differed++;
+  });
+  function count(n){return n+" record"+(n===1?"":"s");}
+  var marks="the report carried in this bundle marks ";
+  if(differed)return{status:"fail",detail:marks+count(differed)+" ok, but this page's recomputed capsule_id does not match"};
+  var apart=failing?count(failing)+" as failing, not compared because the report checks more than this page does":"";
+  if(matched)return{status:"pass",detail:marks+count(matched)+" ok, and this page's recomputed capsule_id matches"+(apart?"; it marks "+apart:"")};
+  return{status:"skip",detail:apart?marks+apart:"no signed record here could be compared with the report carried in this bundle"};
 }
 
 /* ---------- plain-language summary (renders on EVERY bundle) ----------
@@ -2894,7 +2893,7 @@ function describeBundle(capsules,partial){
     +(withheld===n?"these records":"all of these records")+", so their contents cannot be read here, only matched if someone later discloses them.");
 
   return{code:"summary",label:"What these records say",text:parts.join(" "),
-    meta:"plain-language summary of the fields carried; it makes no claim the ritual did not check"};
+    meta:"plain-language summary of the fields carried; it adds no check of its own"};
 }
 
 @@SIGNATURE_JS@@
@@ -3247,7 +3246,7 @@ async function loadBundle(data,fragmentB64u){
 
   var completeness=await checkCompleteness(data);
   renderCompletenessCard(completeness);
-  var crossCheck=await crossCheckSelfReport(data,records);
+  var crossCheck=await crossCheckSelfReport(data,records,integrity,grades);
   var ritual=await evaluateBundleRitual(records,completeness,crossCheck,integrity,data.disclosures,grades);
   renderRitual(ritual);
   renderWitness();

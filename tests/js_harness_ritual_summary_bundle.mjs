@@ -2,7 +2,7 @@ import fs from "fs";
 const py = fs.readFileSync("/tmp/scitt/hosted_profiles/hosted.py","utf8");
 const bStart = py.indexOf('BUNDLE_JS = r"""');
 const dStart = py.indexOf("function describeBundle(capsules){", bStart);
-const dEnd = py.indexOf("\n}", py.indexOf('it makes no claim the ritual did not check"};', dStart)) + 2;
+const dEnd = py.indexOf("\n}", py.indexOf('it adds no check of its own"};', dStart)) + 2;
 const stub = `
 function isH64(s){return typeof s==="string"&&/^[0-9a-f]{64}$/.test(s);}
 function unwrapEnvelope(c){return (c&&c.capsule&&typeof c.capsule==="object")?c.capsule:c;}
