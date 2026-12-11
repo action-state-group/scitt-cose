@@ -1715,7 +1715,9 @@ async function verifyStatementEd25519(statementBytes,pubkeyPem){
   if(!(signature instanceof Uint8Array))throw new Error("signature element is not a bstr");
   var alg=null;
   if(protectedBstr.length){
-    var ph=_cborDecode(protectedBstr,0).value;
+    var head=_cborDecode(protectedBstr,0);
+    if(head.next!==protectedBstr.length)throw new Error("protected header has bytes after its map");
+    var ph=head.value;
     if(ph instanceof Map)alg=ph.get(1);
   }
   if(alg!==COSE_ALG_EDDSA&&alg!==COSE_ALG_ED25519)throw new Error("unsupported alg (browser check only verifies Ed25519: EdDSA/-8 or -19)");
@@ -1762,6 +1764,9 @@ async function statementSignsRecord(statementBytes,item){
       if(repeatsKey(text))return "repeated";
       signed=await _contentId(value);
     }else return "type";
+    /* drawn as a two-party record and unwrapped as an envelope: which of the
+     * two the statement would be about is not one question */
+    if(item!==unwrapEnvelope(item)&&item.buyer_capsule&&item.seller_capsule)return "id";
     /* the id of the body as it is, not the one it states */
     return signed===await _contentId(unwrapEnvelope(item))?"same":"other";
   }catch(ex){

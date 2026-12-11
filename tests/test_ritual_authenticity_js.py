@@ -288,6 +288,14 @@ def test_a_statement_gets_the_same_verdict_wherever_it_travels(tmp_path):
 
 
 @pytestmark_node
+def test_an_envelope_that_is_also_a_two_party_record_is_not_checked(tmp_path):
+    record = _record()
+    both = {"capsule": record, "buyer_capsule": _record("act-buyer"), "seller_capsule": _record("act-seller"),
+            "signed_statement": _sidecar(_canonical(record), "application/json")}
+    assert _authenticity(tmp_path, json.dumps(both)) == BY_ID
+
+
+@pytestmark_node
 def test_an_id_statement_binds_with_no_subtle_crypto(tmp_path):
     record = _record()
     text = json.dumps(_with(record, bytes.fromhex(record["capsule_id"]), ID_TYPE))
@@ -295,14 +303,17 @@ def test_an_id_statement_binds_with_no_subtle_crypto(tmp_path):
 
 
 @pytestmark_node
-@pytest.mark.parametrize("second_label", [
-    b"\x03",  # label 3 again
-    b"\xf9\x42\x00",  # the float 3.0, which JavaScript reads as the same number
-], ids=["repeated-label", "float-label"])
-def test_a_protected_header_the_page_cannot_trust_refuses_the_statement(capsule_js_path, second_label):
+@pytest.mark.parametrize("second_label, after", [
+    (b"\x03", b""),  # label 3 again
+    (b"\xf9\x42\x00", b""),  # the float 3.0, which JavaScript reads as the same number
+    (b"\xfa\x40\x40\x00\x00", b""),
+    (b"\x04", b"\x00"),  # a sound map with a byte after it
+], ids=["repeated-label", "float16-label", "float32-label", "trailing-bytes"])
+def test_a_protected_header_the_page_cannot_trust_refuses_the_statement(capsule_js_path, second_label, after):
     record = _record()
     # {1: -8, 3: "text/plain", <second label>: "application/json"}
-    protected = b"\xa3\x01\x27\x03" + cbor2.dumps("text/plain") + second_label + cbor2.dumps("application/json")
+    protected = (b"\xa3\x01\x27\x03" + cbor2.dumps("text/plain") + second_label
+                 + cbor2.dumps("application/json") + after)
     payload = _canonical(record)
     signature = KEY.sign(cbor2.dumps(["Signature1", protected, b"", payload]))
     stmt = cbor2.dumps(cbor2.CBORTag(18, [protected, {}, payload, signature]))
