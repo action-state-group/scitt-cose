@@ -841,9 +841,11 @@ async function checkRecordDisclosures(item,table){
   if(checks.length===1)return checks[0];
   var shown={};
   checks.forEach(function(g){g.privlog.forEach(function(e){if(!e.withheld)shown[e.id]=true;});});
+  /* two sources: each row says which one it came from */
+  var from=function(rows,source){return rows.map(function(e){return e.withheld?e:Object.assign({},e,{ctx:e.ctx+" · from "+source});});};
   return{
-    privlog:checks[0].privlog.filter(function(e){return!e.withheld||!shown[e.id];})
-      .concat(checks[1].privlog.filter(function(e){return!e.withheld;})),
+    privlog:from(checks[0].privlog.filter(function(e){return!e.withheld||!shown[e.id];}),"the bundle's disclosure table")
+      .concat(from(checks[1].privlog.filter(function(e){return!e.withheld;}),"the record's own envelope")),
     failed:checks.some(function(g){return g.failed;}),
     uncommitted:checks.reduce(function(n,g){return n+(g.uncommitted||0);},0)};
 }
@@ -994,8 +996,31 @@ var _MM_PINNED_DIGESTS=[
  * as 1, so every object the page parses keeps a twin holding the source text:
  * each string prefixed "s", each number a string prefixed "n". */
 var _jsonTwins=new WeakMap();
+/* Objects from a source text in which some object names one key twice: which
+ * value a reader takes then depends on the reader. */
+var _jsonRepeated=new WeakSet();
+/* For text JSON.parse accepts. */
+function repeatsKey(text){
+  var open=[],string=null,marks=/["{}\[\]:]/g,m;
+  while((m=marks.exec(text))){
+    var c=m[0];
+    if(c==='"'){
+      var end=m.index+1;
+      while(end<text.length&&text.charAt(end)!=='"')end+=text.charAt(end)==="\\"?2:1;
+      string=[m.index,end+1];marks.lastIndex=end+1;
+    }else if(c==="{")open.push(new Set());
+    else if(c==="[")open.push(null);
+    else if(c===":"){
+      var keys=open[open.length-1],key=JSON.parse(text.slice(string[0],string[1]));
+      if(keys.has(key))return true;
+      keys.add(key);
+    }else open.pop();
+  }
+  return false;
+}
 function parsePageJson(text){
   var value=JSON.parse(text);
+  var repeated=repeatsKey(text);
   /* one short token at a time: a regex matching a whole string overflows on a
    * large one */
   var inString=false;
@@ -1008,6 +1033,7 @@ function parsePageJson(text){
     var pair=todo.pop(),v=pair[0],t=pair[1];
     if(!v||typeof v!=="object")continue;
     _jsonTwins.set(v,t);
+    if(repeated)_jsonRepeated.add(v);
     Object.keys(v).forEach(function(k){todo.push([v[k],t[Array.isArray(v)?k:"s"+k]]);});
   }
   return value;
@@ -1547,7 +1573,9 @@ function _cborDecode(bytes,offset){
   if(major===5){
     lr=_cborReadLen(view,offset,ai);len=lr[0];offset=lr[1];
     var m=new Map();
-    for(var j=0;j<len;j++){var kr=_cborDecode(bytes,offset);offset=kr.next;var vr=_cborDecode(bytes,offset);offset=vr.next;m.set(kr.value,vr.value);}
+    for(var j=0;j<len;j++){var kr=_cborDecode(bytes,offset);offset=kr.next;var vr=_cborDecode(bytes,offset);offset=vr.next;
+      if(m.has(kr.value))throw new Error("cbor: a map names one key twice");
+      m.set(kr.value,vr.value);}
     return{value:m,next:offset};
   }
   if(major===6){lr=_cborReadLen(view,offset,ai);var inner=_cborDecode(bytes,lr[1]);return{value:{cborTag:lr[0],value:inner.value},next:inner.next};}
@@ -1699,6 +1727,46 @@ function _rawEd25519Key(pem){
   return der.subarray(12);
 }
 
+/* What a verified statement signed, against the record it came with. The
+ * content type is under the signature, and says how the record was signed. */
+var CAPSULE_ID_TYPE="application/agent-action-capsule-id";
+var CAPSULE_JSON_TYPE="application/vnd.agent-action-capsule+json";
+var FOREIGN_STATEMENT_DETAIL="a signed statement verifies, but what it signed is not the record shown";
+var UNBOUND_STATEMENT_DETAIL="not checked — a signed statement verifies, but this page cannot tell whether it is about the record shown";
+/* The record as given, without the statement it travels with, in one spelling:
+ * keys sorted and each number as its source wrote it. */
+function _signedBodyText(value){
+  var twin=value&&typeof value==="object"&&_jsonTwins.get(value);
+  if(!twin)twin=_jsonTwins.get(parsePageJson(JSON.stringify(value)));
+  if(!twin)return null;
+  var body=Array.isArray(twin)?twin:Object.fromEntries(Object.entries(twin).filter(function(e){return e[0]!=="ssigned_statement";}));
+  return _canonicalTwin(body);
+}
+/* true: the statement signed this record; false: it signed something else;
+ * null: this page cannot tell. */
+async function statementSignsRecord(statementBytes,item){
+  try{
+    var parts=_cborDecode(statementBytes,0).value.value;
+    var type=_cborDecode(parts[0],0).value.get(3),payload=parts[2];
+    var record=unwrapEnvelope(item);
+    if(typeof type!=="string"||_jsonRepeated.has(item)||_jsonRepeated.has(record))return null;
+    if(type===CAPSULE_ID_TYPE){
+      /* the id of the body as it is, not the one it states */
+      var body=Object.assign({},record);delete body.signed_statement;
+      var id=await AacCrypto.computeCapsuleId(body);
+      return payload.length===32&&Array.from(payload,function(b){return(b+256).toString(16).slice(1);}).join("")===id;
+    }
+    if(type!=="application/json"&&type.split(";")[0].trim()!==CAPSULE_JSON_TYPE)return null;
+    var text=new TextDecoder("utf-8",{fatal:true}).decode(payload);
+    var signed=parsePageJson(text);
+    if(!signed||typeof signed!=="object"||_jsonRepeated.has(signed))return signed&&typeof signed==="object"?null:false;
+    return _signedBodyText(signed)===_signedBodyText(record);
+  }catch(ex){
+    console.error("statement not compared with its record",ex);
+    return null;
+  }
+}
+
 /* Authenticity is three-valued, mirroring what Sequence does above: a
  * verifying signature only ever proves the bytes are unaltered since
  * signing -- it does not establish WHO signed, because every key this
@@ -1715,9 +1783,10 @@ function _rawEd25519Key(pem){
  * only when its backend lacks ML-DSA); this browser check never verifies it
  * and always says so. */
 async function checkAuthenticity(capsules){
-  var sidecars=capsules.map(function(c){return c.signed_statement;}).filter(Boolean);
+  var carriers=capsules.filter(function(c){return c&&c.signed_statement;});
+  var sidecars=carriers.map(function(c){return c.signed_statement;});
   if(!sidecars.length)return{status:"skip",detail:"not checked — no signed statement provided for this bundle"};
-  var mlDsaNotChecked=false;
+  var mlDsaNotChecked=false,foreign=false,unbound=false;
   for(var i=0;i<sidecars.length;i++){
     var sc=sidecars[i]||{};
     try{
@@ -1732,11 +1801,16 @@ async function checkAuthenticity(capsules){
       if(!sc.pubkey_pem)throw new Error("no pubkey_pem supplied");
       var ok=await verifyStatementEd25519(stmtBytes,sc.pubkey_pem);
       if(!ok)throw new Error("signature did not verify");
+      var signs=await statementSignsRecord(stmtBytes,carriers[i]);
+      if(signs===false)foreign=true;
+      else if(signs===null)unbound=true;
     }catch(ex){
       return{status:"fail",detail:"at least one signature did not verify"};
     }
   }
+  if(foreign)return{status:"fail",detail:FOREIGN_STATEMENT_DETAIL};
   if(mlDsaNotChecked)return{status:"skip",detail:ML_DSA_NOT_CHECKED_DETAIL};
+  if(unbound)return{status:"skip",detail:UNBOUND_STATEMENT_DETAIL};
   return{status:"skip",
     detail:"signature verifies against a key supplied with the record — this shows the bytes are unaltered since signing, not who signed them"};
 }
@@ -1850,7 +1924,7 @@ function describeBundle(capsules,partial){
 }
 
 @@SIGNATURE_JS@@
-async function evaluateRitual(capsules,witness,integrity,grades){
+async function evaluateRitual(capsules,witness,integrity,grades,asGiven){
   var stages=[],finding=null;
   var alteredIds={},firstMismatch=null,firstMismatchIsBody=false;
   integrity=integrity||await Promise.all(capsules.map(verifyCapsuleId));
@@ -1937,7 +2011,7 @@ async function evaluateRitual(capsules,witness,integrity,grades){
     stages.push({name:"Sequence",status:"pass",detail:"unbroken — every record names the one before it"});
   }
 
-  var auth=await checkAuthenticity(capsules);
+  var auth=await checkAuthenticity(asGiven||capsules);
   stages.push({name:"Authenticity",status:auth.status,detail:auth.detail});
   var wit=checkWitness(witness,capsules.length);
   stages.push({name:"Witness",status:wit.status,detail:wit.detail});
@@ -1951,6 +2025,7 @@ var _renderSeq=0,_anchorWitness=null;
 async function renderRitual(bundle,witness){
   var mount=$("ritualMount");if(!mount||!bundle||!bundle.length)return;
   var seq=++_renderSeq;
+  var asGiven=bundle;
   bundle=bundle.map(displayable);
   var integrity=null;
   integrity=await Promise.all(bundle.map(verifyCapsuleId));
@@ -1961,7 +2036,7 @@ async function renderRitual(bundle,witness){
       return idOf(unwrapEnvelope(r))===capsuleId&&!!integrity&&integrity[i].ok===true;});
     witness=(matches||_anchorWitness.reachable===false)?_anchorWitness:{reachable:true};
   }
-  var summary=await evaluateRitual(bundle,witness,integrity,grades);
+  var summary=await evaluateRitual(bundle,witness,integrity,grades,asGiven);
   if(seq!==_renderSeq)return;
   var marks={pass:"✓",fail:"✕",skip:"–"};
   var h="<div class='ritual-stages'>";
@@ -3449,9 +3524,12 @@ function renderRecordsTable(records,integrity,bundle,grades){
   });
   Object.keys(copies).forEach(function(id){
     var own=copies[id];
-    /* the tree's type and references come from a copy that is its id's content */
-    var sound=own.filter(function(i){return[MISMATCH_NOTE,INVALID_NOTE,FORMAT_NOTE,UNCHECKED_NOTE,NO_ID_NOTE].indexOf(rowNotes[i])<0;});
-    chosen[id]=sound.length?sound[0]:own[0];
+    /* the tree's type and references come from a copy whose body is its id's
+     * content, whatever was disclosed beside it; failing that, one this page
+     * could not compare, before one that differs */
+    var body=function(i){var r=integrity&&integrity[i];return!r||r.ok===true?0:r.ok===false?2:1;};
+    var sound=own.slice().sort(function(a,b){return body(a)-body(b);});
+    chosen[id]=sound[0];
     byId[id]=views[chosen[id]];
     noteFor[id]=own.length===1?rowNotes[own[0]]:
       own.map(function(i){return "record "+(i+1)+" "+safe(views[i].action_type||"")+": "+rowNotes[i];}).join("; ");

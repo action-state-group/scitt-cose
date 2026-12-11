@@ -19,12 +19,14 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+import cbor2
 import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ed25519
+from test_unsigned_records import _capsule_id, _open, _row, _unsigned
 
 from hosted_profiles import aac
-from hosted_profiles.hosted import CAPSULE_JS
+from hosted_profiles.hosted import AAC_CRYPTO_JS, CAPSULE_JS
 from scitt_cose.statement import build_signed_statement
 
 HERE = Path(__file__).parent
@@ -170,3 +172,135 @@ def test_js_evaluate_ritual_authenticity_stage_matches_check(capsule_js_path):
     auth_stage = next(s for s in ritual["stages"] if s["name"] == "Authenticity")
     assert auth_stage["status"] == direct["status"]
     assert auth_stage["detail"] == direct["detail"]
+
+
+# ---------- the statement has to be about the record shown (issue #174) ----------
+
+SELF_ASSERTED = aac.AUTHENTICITY_SELF_ASSERTED_DETAIL
+VERIFIED = ("skip", SELF_ASSERTED)
+FOREIGN = ("fail", aac.FOREIGN_STATEMENT_DETAIL)
+UNBOUND = ("skip", aac.UNBOUND_STATEMENT_DETAIL)
+ID_TYPE = "application/agent-action-capsule-id"
+VND = "application/vnd.agent-action-capsule+json"
+KEY = ed25519.Ed25519PrivateKey.generate()
+KEY_PEM = KEY.private_bytes(
+    serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption())
+PUB_PEM = KEY.public_key().public_bytes(
+    serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo).decode()
+
+
+def _record(action_id="act-signed", **extra):
+    record = {**_unsigned(action_id), **extra}
+    record["capsule_id"] = _capsule_id(record)
+    return record
+
+
+def _canonical(value) -> bytes:
+    return json.dumps(value, sort_keys=True, separators=(",", ":")).encode()
+
+
+def _sidecar(payload: bytes, content_type: str) -> dict:
+    stmt = build_signed_statement(
+        payload, alg="EdDSA", private_key_pem=KEY_PEM, issuer="acme", subject="s", content_type=content_type)
+    return {"statement_b64": base64.b64encode(stmt).decode(), "pubkey_pem": PUB_PEM}
+
+
+def _with(record, payload: bytes, content_type="application/json"):
+    return {**record, "signed_statement": _sidecar(payload, content_type)}
+
+
+def _both_languages(capsule_js_path, capsule):
+    js = _run_js(capsule_js_path, {"fn": "checkAuthenticity", "capsules": [capsule]})
+    py = aac._check_authenticity([capsule])
+    return (js["status"], js["detail"]), (py.status, py.detail)
+
+
+@pytestmark_node
+@pytest.mark.parametrize("content_type", ["application/json", VND, VND + "; profile=draft-06"])
+def test_a_statement_over_the_whole_record_verifies(capsule_js_path, content_type):
+    record = _record()
+    assert _both_languages(capsule_js_path, _with(record, _canonical(record), content_type)) == (VERIFIED, VERIFIED)
+
+
+@pytestmark_node
+@pytest.mark.parametrize("signed", [
+    _record("act-another"),
+    {"capsule_id": _record()["capsule_id"]},  # the same id, only some of the record
+    {**_record(), "action_type": "decide"},
+    7,
+], ids=["another-record", "some-fields", "one-member-differs", "not-an-object"])
+def test_a_statement_that_signed_something_else_fails(capsule_js_path, signed):
+    assert _both_languages(capsule_js_path, _with(_record(), _canonical(signed))) == (FOREIGN, FOREIGN)
+
+
+@pytestmark_node
+def test_an_id_statement_is_compared_with_the_body_not_the_stated_id(capsule_js_path):
+    record = _record()
+    sound = _with(record, bytes.fromhex(record["capsule_id"]), ID_TYPE)
+    altered = {**sound, "action_type": "decide"}  # the old id left in place
+    other = _with(record, bytes.fromhex(_record("act-another")["capsule_id"]), ID_TYPE)
+    got = [_both_languages(capsule_js_path, c)[0] for c in (sound, altered, other)]
+    assert got == [VERIFIED, FOREIGN, FOREIGN]
+    assert _both_languages(capsule_js_path, sound)[1] == UNBOUND  # Python cannot recompute the id
+
+
+@pytestmark_node
+@pytest.mark.parametrize("payload, content_type", [
+    (bytes.fromhex(_record()["capsule_id"]), "application/octet-stream"),
+    (_canonical(_record()), "text/plain"),
+    (b"not json", "application/json"),
+    (b'{"a":1,"a":1}', "application/json"),
+], ids=["id-bytes-other-type", "record-other-type", "not-json", "repeated-key"])
+def test_a_statement_the_page_cannot_compare_is_not_checked(capsule_js_path, payload, content_type):
+    assert _both_languages(capsule_js_path, _with(_record(), payload, content_type)) == (UNBOUND, UNBOUND)
+
+
+def _authenticity(tmp_path, text, **op):
+    return _row(_open(tmp_path, (AAC_CRYPTO_JS, CAPSULE_JS), steps=[{"paste": text}], **op), "Authenticity")
+
+
+@pytestmark_node
+def test_an_envelope_and_a_bare_record_get_the_same_verdict(tmp_path):
+    record = _record()
+    for signed, expected in ((record, VERIFIED), (_record("act-another"), FOREIGN)):
+        sidecar = _sidecar(_canonical(signed), "application/json")
+        assert _authenticity(tmp_path, json.dumps({**record, "signed_statement": sidecar})) == expected
+        envelope = {"capsule": record, "disclosures": {}, "signed_statement": sidecar}
+        assert _authenticity(tmp_path, json.dumps(envelope)) == expected
+
+
+@pytestmark_node
+def test_numbers_are_compared_as_written(tmp_path):
+    big = 2312897626142815700
+    record = _record(sequence=big)
+    text = json.dumps(_with(record, _canonical(record)))
+    assert _authenticity(tmp_path, text) == VERIFIED
+    assert _authenticity(tmp_path, text.replace(f'"sequence": {big}', f'"sequence": {big + 1}')) == FOREIGN
+
+
+@pytestmark_node
+def test_a_record_whose_source_repeats_a_key_is_not_checked(tmp_path):
+    record = _record()
+    text = json.dumps(_with(record, _canonical(record)))
+    repeated = '{"action_type": "decide", ' + text[1:]
+    assert _authenticity(tmp_path, repeated) == UNBOUND
+
+
+@pytestmark_node
+def test_an_id_statement_binds_with_no_subtle_crypto(tmp_path):
+    record = _record()
+    text = json.dumps(_with(record, bytes.fromhex(record["capsule_id"]), ID_TYPE))
+    assert _authenticity(tmp_path, text, noSubtle=True) == VERIFIED
+
+
+@pytestmark_node
+def test_a_repeated_protected_header_label_refuses_the_statement(capsule_js_path):
+    record = _record()
+    # {1: -8, 3: "application/json", 3: "text/plain"}
+    protected = b"\xa3\x01\x27\x03" + cbor2.dumps("application/json") + b"\x03" + cbor2.dumps("text/plain")
+    payload = _canonical(record)
+    signature = KEY.sign(cbor2.dumps(["Signature1", protected, b"", payload]))
+    stmt = cbor2.dumps(cbor2.CBORTag(18, [protected, {}, payload, signature]))
+    capsule = {**record, "signed_statement": {"statement_b64": base64.b64encode(stmt).decode(), "pubkey_pem": PUB_PEM}}
+    js, py = _both_languages(capsule_js_path, capsule)
+    assert js == py == ("fail", "at least one signature did not verify")

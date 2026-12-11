@@ -997,7 +997,8 @@ def test_the_records_tree_takes_a_type_only_from_the_copy_it_shows(tmp_path):
 
 def test_a_disclosed_member_named_proto_is_counted(tmp_path):
     record = _committing(agent_input_digest=PAYLOAD_DIGEST)
-    bundle = json.dumps(_bundle(record))[:-1] + ',"disclosures":{"%s":{"__proto__":1}}}' % record["capsule_id"]
+    table = f',"disclosures":{{"{record["capsule_id"]}":{{"__proto__":1}}}}}}'
+    bundle = json.dumps(_bundle(record))[:-1] + table
     page = _open(tmp_path, HOSTED, ids=DETAIL_IDS, steps=[{"paste": bundle}])
     assert _row(page, "Integrity") == ("skip", NO_COMMITMENT)
 
@@ -1005,3 +1006,21 @@ def test_a_disclosed_member_named_proto_is_counted(tmp_path):
 def test_an_empty_bundle_compares_nothing_and_does_not_pass(tmp_path):
     page = _open(tmp_path, HOSTED, ids=DETAIL_IDS, steps=[_paste({**_bundle(), "disclosures": {}})])
     assert _row(page, "Integrity") == ("skip", "not checked — there are no records to compare")
+
+
+def test_the_records_tree_never_follows_an_altered_copy_beside_one_with_a_bad_disclosure(tmp_path):
+    record = _committing(agent_input_digest=PAYLOAD_DIGEST)
+    altered = {**record, "references": [{"type": "agent-action-capsule", "digest": "e" * 64}]}
+    shown = {"capsule": record, "disclosures": {"agent_input": "another payload"}}
+    bundle = {**_bundle(altered, shown), "root": record["capsule_id"]}
+    page = _open(tmp_path, HOSTED, ids=DETAIL_IDS, bundle=bundle)
+    assert "e" * 16 not in page["recordsTableContent"]
+
+
+def test_two_disclosure_sources_are_named_in_the_privilege_log(tmp_path):
+    record = _committing(agent_input_digest=PAYLOAD_DIGEST)
+    bundle = _bundle({"capsule": record, "disclosures": {"agent_input": PAYLOAD}})
+    bundle["disclosures"] = {record["capsule_id"]: {"agent_input": "another payload"}}
+    log = _open(tmp_path, HOSTED, ids=DETAIL_IDS, bundle=bundle)["privlogContent"]
+    assert "from the bundle's disclosure table" in log.replace("&#39;", "'")
+    assert "from the record's own envelope" in log.replace("&#39;", "'")

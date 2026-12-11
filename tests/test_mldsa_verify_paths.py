@@ -160,12 +160,11 @@ def test_api_receipt_backend_missing_is_not_checked_and_invalid(n, no_ml_dsa_bac
 
 
 @pytest.mark.parametrize("n", SETS)
-def test_aac_authenticity_verified_is_the_self_asserted_skip_never_pass(n):
+def test_aac_authenticity_verified_is_a_skip_never_a_pass(n):
     stage = aac._check_authenticity([_capsule(_stmt(n), _pem(n))])
     assert stage.status == "skip"
-    # A signature under the record's own key proves the bytes are unchanged,
-    # not who signed them.
-    assert stage.detail == aac.AUTHENTICITY_SELF_ASSERTED_DETAIL
+    # The signature verifies, and the fixture's payload says nothing about this record.
+    assert stage.detail == aac.UNBOUND_STATEMENT_DETAIL
 
 
 @pytest.mark.parametrize("n", SETS)
