@@ -1805,15 +1805,17 @@ function loadCapsule(data){
 }
 
 /* auto-load from fragment (single capsule object; arrays handled by bundle section below) */
-var hash=location.hash.slice(1),_chainRefused=false;
+/* _bodyGiven: the reader handed this page a body, whether or not it could be read. */
+var hash=location.hash.slice(1),_chainRefused=false,_bodyGiven=!!hash;
 if(hash){
   try{
     _fragData=parsePageJson(decodeURIComponent(escape(atob(hash))));
     var chain=Array.isArray(_fragData)?_fragData:_isRecord(_fragData)?_fragData.bundle:null;
-    if(Array.isArray(chain)&&chain.indexOf(null)>=0){
-      /* refused whole: something was loaded, and no record of it is shown */
-      _chainRefused=true;_fragData=[];
-      $("parseErr").textContent="Chain not loaded: it holds a null entry.";
+    if(_fragData===null||(Array.isArray(chain)&&chain.indexOf(null)>=0)){
+      /* refused whole: no record of it is shown */
+      _chainRefused=true;
+      $("parseErr").textContent=_fragData===null?"Record not loaded: it is null.":"Chain not loaded: it holds a null entry.";
+      _fragData=[];
     }else if(!Array.isArray(_fragData)){
       loadCapsule(_fragData);
       /* renderRitual's own helpers (verifyCapsuleId/findChainGaps/annotateRecords/
@@ -1839,7 +1841,7 @@ $("loadBtn").addEventListener("click",function(){
   try{
     var data=parsePageJson(txt);
     /* The pasted input replaces whatever the fragment left on the page. */
-    _fragData=data;_bundle=null;_bundleWitness=null;_renderSeq++;
+    _fragData=data;_bundle=null;_bundleWitness=null;_renderSeq++;_bodyGiven=true;
     $("ritualSection").style.display="none";$("chainNav").style.display="none";
     drawAnchorBanner();
     loadCapsule(data);
@@ -1969,16 +1971,18 @@ if(hash&&!_chainRefused){
  * records that state that id, whatever record is selected. With a body on the
  * page it goes green only if one of them was checked and none failed: the id
  * being in the log proves nothing about bytes nobody checked. */
-var _anchorAnswer=null,_bannerSeq=0;
+var _anchorAnswer=null,_bannerSeq=0,_pageTitle=document.title;
 function _showBanner(cls,html){var b=$("anchorBanner");b.innerHTML=html;b.className="anchor-banner "+cls;}
 function drawAnchorBanner(){
   var s=_anchorAnswer;if(!s)return;
   var seq=++_bannerSeq;
-  var loaded=!!_bundle||_fragData!==null;
-  var own=(_ritualBundle()||[]).filter(function(r){return _isRecord(r)&&idOf(unwrapEnvelope(r))===capsuleId;});
+  var loaded=_bodyGiven;
+  /* in either case of hex, so a copy under the id in capitals is judged too */
+  var own=(_ritualBundle()||[]).filter(function(r){return _isRecord(r)&&idOf(unwrapEnvelope(r)).toLowerCase()===capsuleId.toLowerCase();});
   /* nothing said about the body before stays up while this one is hashed */
   _showBanner("anchor-loading","Checking anchor status…");
-  var inclusion=$("inclusionSection");if(inclusion)inclusion.style.display="none";
+  var inclusion=$("inclusionSection");
+  if(inclusion){inclusion.style.display="none";document.title=_pageTitle;}
   return Promise.all(own.map(verifyCapsuleId)).then(function(results){
     if(seq!==_bannerSeq)return;
     var bad=results.filter(function(r){return r.ok===false;})[0];
@@ -1997,14 +2001,14 @@ function drawAnchorBanner(){
       return;
     }
     if(loaded&&!results.some(function(r){return r.ok===true;})){
-      _showBanner("anchor-offline","<span class='anchor-offline'>In the anchor log, not checked here</span> — log index <code>"+s.log_index+"</code> holds the id in this address, but no record shown here with that id could be checked");
+      _showBanner("anchor-offline","<span class='anchor-offline'>In the anchor log, not checked here</span> — log index <code>"+safe(s.log_index)+"</code> holds the id in this address, but no record shown here with that id could be checked");
       return;
     }
-    _showBanner(_ri.cls,"<span class='"+_ri.innerCls+"'>✓ "+_ri.label+"</span> log index <code>"+s.log_index+"</code>"
+    _showBanner(_ri.cls,"<span class='"+_ri.innerCls+"'>✓ "+_ri.label+"</span> log index <code>"+safe(s.log_index)+"</code>"
       +(s.receipt_verified?" · <span class='anchor-ok'>inclusion proof verified (RFC 9162)</span>":"")
       +(s.logged_at?" · "+safe(s.logged_at):""));
     /* inclusion-only view: show witnessing facts when no capsule is loaded */
-    if(!_capsuleLoaded&&inclusion){
+    if(!loaded&&inclusion){
       $("inclDigest").textContent=capsuleId;
       $("inclLeaf").textContent=s.leaf_index!=null?s.leaf_index:"—";
       $("inclTree").textContent=s.tree_size!=null?s.tree_size:"—";
@@ -3317,8 +3321,8 @@ function useWitnessList(list,name){
 /* ---------- load + permalink + offline download ---------- */
 var _bundleData=null,_fragmentB64u=null;
 /* Each input takes a number as it arrives (a dropped file before it is read).
- * Only the newest one accepted writes the page; a refused one takes nothing
- * from the load under way. */
+ * One that has been checked and drawn is accepted, and nothing older writes
+ * after it; a refused one takes nothing from a load under way. */
 var _inputSeq=0,_acceptedSeq=0;
 
 function permalinkBase(){
@@ -3341,7 +3345,7 @@ async function loadBundle(data,fragmentB64u,ticket){
   if(!data||!Array.isArray(data.records)){ refuseBundle('"records" is missing or is not a list.'); return; }
   if(data.records.indexOf(null)>=0){ refuseBundle('"records" holds a null entry.'); return; }
   var fragment=fragmentB64u||encodeFragment(data);
-  var seq=_acceptedSeq=ticket||++_inputSeq;
+  var seq=ticket||++_inputSeq;
   if(err)err.textContent="";
   var records=data.records;
   var range=data.range||[0,-1];
@@ -3359,18 +3363,31 @@ async function loadBundle(data,fragmentB64u,ticket){
     var crossCheck=await crossCheckSelfReport(data,records,integrity,grades);
     ritual=await evaluateBundleRitual(records,completeness,crossCheck,integrity,data.disclosures,grades);
   }catch(ex){
-    if(seq===_acceptedSeq)refuseBundle(ex.message);
+    if(seq===_inputSeq)refuseBundle(ex.message);
     return;
   }
-  if(seq!==_acceptedSeq)return;
+  if(seq<_acceptedSeq)return;
 
+  /* the results are drawn first: if one cannot be, the page is put back */
+  var mounts=["privlogContent","recordsTableContent","completenessMount","ritualMount"].map($).filter(Boolean);
+  var before=mounts.map(function(m){return m.innerHTML;});
+  var section=$("privlogSection"),shown=section&&section.style.display;
+  try{
+    renderPrivlog(privlog);
+    renderRecordsTable(records,integrity,data,grades);
+    renderCompletenessCard(completeness);
+    renderRitual(ritual);
+  }catch(ex){
+    mounts.forEach(function(m,i){m.innerHTML=before[i];});
+    if(section)section.style.display=shown;
+    if(seq===_inputSeq)refuseBundle(ex.message);
+    return;
+  }
+  _acceptedSeq=seq;
   _bundleData=data;
   _fragmentB64u=fragment;
   /* the witness card fills in later: none of the last bundle's stays up */
-  ["privlogContent","recordsTableContent","completenessMount","ritualMount","witnessMount"].forEach(function(id){
-    $(id)&&($(id).innerHTML="");
-  });
-  $("privlogSection")&&($("privlogSection").style.display="none");
+  $("witnessMount")&&($("witnessMount").innerHTML="");
   $("emptyState")&&($("emptyState").style.display="none");
   $("pasteSection")&&($("pasteSection").style.display="none");
 
@@ -3385,10 +3402,6 @@ async function loadBundle(data,fragmentB64u,ticket){
   var dl=$("downloadBtn");if(dl){dl.disabled=false;dl.style.opacity="1";}
   var cp=$("copyLinkBtn");if(cp){cp.disabled=false;cp.style.opacity="1";}
 
-  renderPrivlog(privlog);
-  renderRecordsTable(records,integrity,data,grades);
-  renderCompletenessCard(completeness);
-  renderRitual(ritual);
   renderWitness();
 
   try{ history.replaceState(null,"",location.pathname+location.search+"#"+_fragmentB64u); }catch(ex){}

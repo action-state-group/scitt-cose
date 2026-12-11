@@ -481,3 +481,23 @@ def test_a_download_saves_the_bundle_shown_at_the_click(tmp_path):
     page = _loads(tmp_path, {"paste": NEWER}, COPY, {"holdShell": True}, {"click": "downloadBtn"},
                   {"paste": OLDER}, {"releaseShell": True})
     assert page["downloaded"] == "shell:" + page["copied"].split("#", 1)[1]
+
+
+# passes the entry checks and then cannot be checked, or cannot be drawn
+UNCHECKABLE = json.dumps({**FIXTURE, "records": [{**SIGNED, "constraints": [None]}]})
+UNDRAWABLE = json.dumps({**FIXTURE, "root": SIGNED["capsule_id"],
+                         "disclosures": {SIGNED["capsule_id"]: {"agent_input": {"spec_version": 7}}}})
+
+
+def test_an_input_refused_while_being_checked_leaves_the_load_in_flight_alone(tmp_path):
+    page = _loads(tmp_path, {"holdRender": True}, {"paste": OLDER}, {"paste": UNCHECKABLE}, {"release": True})
+    assert page["parseErr"].startswith("Bundle not loaded")
+    _assert_shows(page, 2)
+
+
+def test_a_bundle_that_cannot_be_drawn_leaves_the_page_as_it_was(tmp_path):
+    page = _loads(tmp_path, {"paste": OLDER}, COPY, {"snapshot": True}, {"paste": UNDRAWABLE}, COPY)
+    before = page["snapshots"][0]
+    assert page["parseErr"].startswith("Bundle not loaded")
+    for key in (*[i for i in LOAD_IDS if i != "parseErr"], "url", "copied"):
+        assert page[key] == before[key], key
