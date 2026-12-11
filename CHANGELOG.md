@@ -8,9 +8,10 @@ All notable changes to this project will be documented in this file.
 
 - **Machine-Mandate files** (#156). `/v/<id>` and `/bundle` now recognise the
   three pinned AEP and EAR files only by the whole file, as the Python
-  `is_machine_mandate` does, not by one or two of their fields. A changed copy
-  needs a `capsule_id` like any other record. Links the pages write now keep each
-  number as the input spelled it, including integers JavaScript would round.
+  `is_machine_mandate` does, not by one or two of their fields. An edited copy is
+  no longer recognised as one, and needs a `capsule_id` like any other record.
+  Links the pages write now keep each number as the input spelled it, including
+  integers JavaScript would round.
 - **`/bundle` header** (#156). For an Evidence Bundle v2 it shows the record
   count, with any note of records without a verified producer signature, and no
   range or checkpoint number, instead of `range 0–-1 · checkpoint #?`.
