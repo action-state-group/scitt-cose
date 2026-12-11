@@ -796,7 +796,7 @@ async function compareDisclosed(g,cap,disclosures){
   var de3=null;
   try{
     var envelope=await AacCrypto.verifyDisclosureEnvelope({capsule:cap,disclosures:disclosures||{}});
-    de3={};
+    de3=Object.create(null);
     envelope.disclosureFindings.forEach(function(f){de3[f.member]=f.code;});
     /* a disclosed value the record commits no digest for is never compared */
     g.uncommitted=unsupportedFormat(cap)!==null?0:Object.keys(de3).filter(function(m){
@@ -829,24 +829,36 @@ function hasCanonicalForm(value){
   try{AacCrypto.canonicalPayloadText(value);return true;}catch(ex){return false;}
 }
 
-/* The values disclosed for a record: the bundle's table first, then the
- * record's own Disclosure Envelope. */
-function disclosuresOf(item,table){
-  var c=unwrapEnvelope(item),id=idOf(c);
-  if(table&&Object.prototype.hasOwnProperty.call(table,id))return table[id];
-  return c!==item?item.disclosures:undefined;
+/* One record against everything disclosed for it: the bundle's table and the
+ * record's own Disclosure Envelope are each compared, so neither hides what the
+ * other says. */
+async function checkRecordDisclosures(item,table){
+  var c=unwrapEnvelope(item),id=idOf(c),sources=[];
+  if(table&&Object.prototype.hasOwnProperty.call(table,id))sources.push(table[id]);
+  if(c!==item&&item.disclosures!==undefined)sources.push(item.disclosures);
+  var checks=[];
+  for(var i=0;i<(sources.length||1);i++)checks.push(await verifyCapsuleDigests(c,sources[i]));
+  if(checks.length===1)return checks[0];
+  var shown={};
+  checks.forEach(function(g){g.privlog.forEach(function(e){if(!e.withheld)shown[e.id]=true;});});
+  return{
+    privlog:checks[0].privlog.filter(function(e){return!e.withheld||!shown[e.id];})
+      .concat(checks[1].privlog.filter(function(e){return!e.withheld;})),
+    failed:checks.some(function(g){return g.failed;}),
+    uncommitted:checks.reduce(function(n,g){return n+(g.uncommitted||0);},0)};
 }
 /* Compares each record's disclosed values once and adds what came of it to its
  * integrity result: "differs" (the first value that is not the one committed),
  * "uncommitted" (how many values have no committed digest, so were never compared) and
- * "matched" (the types that matched). The body's own verdict stands beside it. */
+ * "matched" (by type, the values that matched). The body's own verdict stands
+ * beside it. */
 async function compareDisclosures(records,integrity,table){
   for(var i=0;i<records.length;i++){
-    var g=await verifyCapsuleDigests(unwrapEnvelope(records[i]),disclosuresOf(records[i],table));
+    var g=await checkRecordDisclosures(records[i],table);
     var idr=integrity[i];
     if(notRun(g)&&idr.ok!==false)idr={ok:null,stated:idr.stated,recomputed:null,unchecked:true,binding:idr.binding};
     var matched={};
-    g.privlog.forEach(function(e){if(e.matchOk===true)matched[e.type]=true;});
+    g.privlog.forEach(function(e){if(e.matchOk===true)matched[e.type]={value:e._revPayload};});
     integrity[i]=Object.assign({},idr,{differs:g.privlog.filter(function(e){return e.matchOk===false;})[0]||null,
       uncommitted:g.uncommitted||0,matched:matched});
   }
@@ -857,6 +869,7 @@ function uncommittedDetail(n){
 }
 /* The Integrity row when nothing failed: a pass only when everything was compared. */
 function unfailedIntegrityStage(records,integrity){
+  if(!records.length)return{name:"Integrity",status:"skip",detail:"not checked — there are no records to compare"};
   var gap=notComparedStage(integrity);
   if(gap)return gap;
   var bare=records.filter(function(r){var c=unwrapEnvelope(r);return carriesNoCapsuleId(c)&&!isBinding(c);}).length;
@@ -1323,7 +1336,7 @@ function renderPrivlog(g){
 async function renderAac(data){
   var seq=_detailSeq;
   var g=parseAac(data);
-  var checked=await verifyCapsuleDigests(unwrapEnvelope(data),disclosuresOf(data));
+  var checked=await checkRecordDisclosures(data);
   if(seq!==_detailSeq)return;
   renderGraph(g);renderPrivlog({privlog:checked.privlog,unk:g.unk});
 }
@@ -1479,7 +1492,8 @@ function annotateRecords(capsules,integrity){
     var cid=idOf(caps[i]);
     if(!isH64(cid))return;
     var idr=integrity&&integrity[i];
-    if(bodyDiffers(idr)||(idr&&idr.differs))alteredIds[cid]=true;
+    /* a disclosed value that differs leaves the cited body as it was */
+    if(bodyDiffers(idr))alteredIds[cid]=true;
   });
   var byId={};
   caps.forEach(function(c){if(isH64(c.capsule_id))byId[c.capsule_id]=c;});
@@ -2971,7 +2985,8 @@ function annotateRecords(capsules,integrity){
     var cid=idOf(caps[i]);
     if(!isH64(cid))return;
     var idr=integrity&&integrity[i];
-    if(bodyDiffers(idr)||(idr&&idr.differs))alteredIds[cid]=true;
+    /* a disclosed value that differs leaves the cited body as it was */
+    if(bodyDiffers(idr))alteredIds[cid]=true;
   });
   var byId={};
   caps.forEach(function(c){if(isH64(c.capsule_id))byId[c.capsule_id]=c;});
@@ -3345,7 +3360,7 @@ async function buildBundlePrivlog(records,disclosures){
   var rows=[];
   disclosures=disclosures||{};
   for(var i=0;i<records.length;i++){
-    var g=await verifyCapsuleDigests(unwrapEnvelope(records[i]),disclosuresOf(records[i],disclosures));
+    var g=await checkRecordDisclosures(records[i],disclosures);
     g.privlog.forEach(function(e){
       rows.push({record_index:i,capsule_id:idOf(records[i]),entry:e});
     });
@@ -3420,7 +3435,7 @@ function renderRecordsTable(records,integrity,bundle,grades){
   // Render the records as a PROVENANCE TREE from the bundle root, following each
   // record's references[] (acted_on) and chain parent, rather than a flat list.
   var views=records.map(drawn);
-  var byId=Object.create(null),noteFor=Object.create(null);
+  var byId=Object.create(null),noteFor=Object.create(null),chosen=Object.create(null);
   var rowNotes=records.map(function(cap,i){
     var idr=integrity&&integrity[i];
     if(lacksUsableId(unwrapEnvelope(cap)))return NO_ID_NOTE;
@@ -3436,14 +3451,14 @@ function renderRecordsTable(records,integrity,bundle,grades){
     var own=copies[id];
     /* the tree's type and references come from a copy that is its id's content */
     var sound=own.filter(function(i){return[MISMATCH_NOTE,INVALID_NOTE,FORMAT_NOTE,UNCHECKED_NOTE,NO_ID_NOTE].indexOf(rowNotes[i])<0;});
-    byId[id]=views[sound.length?sound[0]:own[0]];
+    chosen[id]=sound.length?sound[0]:own[0];
+    byId[id]=views[chosen[id]];
     noteFor[id]=own.length===1?rowNotes[own[0]]:
       own.map(function(i){return "record "+(i+1)+" "+safe(views[i].action_type||"")+": "+rowNotes[i];}).join("; ");
   });
-  var disc=(bundle&&bundle.disclosures)||{};
   function kindOf(id){
-    var matching=(copies[id]||[]).filter(function(i){var r=integrity&&integrity[i];return!!r&&!!r.matched&&!!r.matched.agent_input;});
-    var ai=matching.length?(disclosuresOf(records[matching[0]],disc)||{}).agent_input:null;
+    var r=byId[id]&&integrity&&integrity[chosen[id]];
+    var ai=r&&r.ok===true&&r.matched&&r.matched.agent_input?r.matched.agent_input.value:null;
     var sv=ai&&typeof ai.spec_version==="string"?ai.spec_version:"";
     return sv.indexOf("evaluation-summary")===0?"aggregate":sv.indexOf("evaluation-report")===0?"report":byId[id]?"interaction":"missing";
   }

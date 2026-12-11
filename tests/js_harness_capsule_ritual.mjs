@@ -6,8 +6,7 @@
 //
 // CAPSULE_JS's own bootstrap tail assumes a real DOM (unlike BUNDLE_JS's,
 // which is guarded) so this harness slices out just the pure ritual-function
-// region -- the same technique tests/js_harness_ritual_sequence.mjs uses --
-// rather than shimming a full document.
+// region rather than shimming a full document.
 //
 // Reads one JSON "op" on stdin naming "checkAuthenticity" or "evaluateRitual"
 // plus its arguments, calls it (always async), and prints the JSON result.

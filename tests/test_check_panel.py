@@ -957,3 +957,51 @@ def test_the_summary_reads_a_signed_record_with_wrong_types(tmp_path):
     call = f"document.getElementById('bundleSummary').textContent=describeBundle({json.dumps(records)},false).text;"
     page = _open(tmp_path, (*HOSTED, call), ids=["bundleSummary"])
     assert page["bundleSummary"].startswith("5 records")
+
+
+# ---------- review of the #172 change ----------
+
+
+@pytest.mark.parametrize("table, own", [(PAYLOAD, "another payload"), ("another payload", PAYLOAD)],
+                         ids=["envelope-differs", "table-differs"])
+def test_neither_disclosure_source_hides_the_other(tmp_path, table, own):
+    record = _committing(agent_input_digest=PAYLOAD_DIGEST)
+    bundle = _bundle({"capsule": record, "disclosures": {"agent_input": own}})
+    bundle["disclosures"] = {record["capsule_id"]: {"agent_input": table}}
+    page = _open(tmp_path, HOSTED, ids=DETAIL_IDS, bundle=bundle)
+    assert _row(page, "Integrity")[0] == "fail"
+    assert "✗ MISMATCH" in page["privlogContent"] and "✓ match" in page["privlogContent"]
+
+
+def test_a_differing_disclosure_does_not_mark_the_records_that_cite_its_record(tmp_path):
+    parent = _committing(agent_input_digest=PAYLOAD_DIGEST)
+    envelope = {"capsule": parent, "disclosures": {"agent_input": "another payload"}}
+    for scripts, op in ((CAPSULE, {"fragment": [envelope, _child(parent)]}),
+                        (HOSTED, {"bundle": _bundle(envelope, _child(parent))})):
+        page = _open(tmp_path, scripts, ids=DETAIL_IDS, **op)
+        assert _row(page, "Integrity")[0] == "fail"
+        assert "cites an altered record" not in page["recordsTableContent"] + page["ritualMount"]
+
+
+def test_the_records_tree_takes_a_type_only_from_the_copy_it_shows(tmp_path):
+    summary = {"spec_version": "evaluation-summary/v1"}
+    digest = hashlib.sha256(json.dumps(summary, separators=(",", ":")).encode()).hexdigest()
+    record = _committing(agent_input_digest="b" * 64)
+    # a copy under the same id, its commitment changed to match the disclosure it brings
+    forged = {"capsule": {**record, "model_attestation": {"compute_attestation": {"agent_input_digest": digest}}},
+              "disclosures": {"agent_input": summary}}
+    bundle = {**_bundle(record, forged), "root": record["capsule_id"]}
+    page = _open(tmp_path, HOSTED, ids=DETAIL_IDS, bundle=bundle)
+    assert "rt-interaction" in page["recordsTableContent"] and "rt-aggregate" not in page["recordsTableContent"]
+
+
+def test_a_disclosed_member_named_proto_is_counted(tmp_path):
+    record = _committing(agent_input_digest=PAYLOAD_DIGEST)
+    bundle = json.dumps(_bundle(record))[:-1] + ',"disclosures":{"%s":{"__proto__":1}}}' % record["capsule_id"]
+    page = _open(tmp_path, HOSTED, ids=DETAIL_IDS, steps=[{"paste": bundle}])
+    assert _row(page, "Integrity") == ("skip", NO_COMMITMENT)
+
+
+def test_an_empty_bundle_compares_nothing_and_does_not_pass(tmp_path):
+    page = _open(tmp_path, HOSTED, ids=DETAIL_IDS, steps=[_paste({**_bundle(), "disclosures": {}})])
+    assert _row(page, "Integrity") == ("skip", "not checked — there are no records to compare")
