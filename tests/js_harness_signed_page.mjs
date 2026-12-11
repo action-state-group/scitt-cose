@@ -173,6 +173,14 @@ for (const step of op.steps || []) {
     });
   } else if (step.releaseShell) {
     releaseShell();
+  } else if (step.breakDraw) {
+    // the next write of the check panel throws, once
+    const el = document.getElementById("ritualMount");
+    let html = el.innerHTML, broken = true;
+    Object.defineProperty(el, "innerHTML", { get: () => html, set: (value) => {
+      if (broken) { broken = false; throw new TypeError("cannot draw"); }
+      html = value;
+    } });
   } else if (step.holdWitness) {
     globalThis.WitnessCheck = { ...globalThis.WitnessCheck, checkWitnessEvidence: () => new Promise(() => {}) };
   } else if ("row" in step) {

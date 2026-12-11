@@ -90,6 +90,16 @@ def _lacks_usable_id(cap: dict) -> bool:
     return not (binding or is_machine_mandate(c))
 
 
+def _is_bare_mandate(cap: dict) -> bool:
+    """A Machine-Mandate, which carries no capsule_id by design: nothing to compare."""
+    c = _unwrap(cap)
+    if not isinstance(c, dict) or "capsule_id" in c:
+        return False
+    from .machine_mandate import is_machine_mandate  # lazy to avoid circular
+
+    return is_machine_mandate(c)
+
+
 def _unusable_id_detail(capsules: list[dict]) -> str:
     """Name the records with no usable id, or ``""``. Same words as the
     pages' ``unusableIdDetail()``."""
@@ -420,6 +430,12 @@ AUTHENTICITY_SELF_ASSERTED_DETAIL = (
 )
 
 
+UNBOUND_STATEMENT_DETAIL = (
+    "not checked — a signed statement verifies, but this page cannot tell whether it is about the record shown"
+    " (this page cannot compute the capsule_id to compare)"
+)
+
+
 def _check_authenticity(capsules: list[dict]) -> RitualStage:
     """Verify any embedded signed statements for real; never trust a claimed flag.
 
@@ -440,7 +456,12 @@ def _check_authenticity(capsules: list[dict]) -> RitualStage:
     but that tier has no data source yet (tracked as a separate, later task) —
     so a verified signature can only ever land in the middle tier here.
     """
-    sidecars = [c.get("signed_statement") for c in capsules if c.get("signed_statement")]
+    # a Disclosure Envelope may carry a statement, and so may the record in it
+    sidecars = []
+    for c in capsules:
+        inner = _unwrap(c)
+        sidecars += [x["signed_statement"] for x in ([c] if inner is c else [c, inner])
+                     if isinstance(x, dict) and x.get("signed_statement")]
     if not sidecars:
         return RitualStage(
             "Authenticity", "skip", "not checked — no signed statement provided for this bundle"
@@ -470,7 +491,9 @@ def _check_authenticity(capsules: list[dict]) -> RitualStage:
             return RitualStage("Authenticity", "fail", "at least one signature did not verify")
     if not_checked:
         return RitualStage("Authenticity", "skip", f"not checked — {not_checked}")
-    return RitualStage("Authenticity", "skip", AUTHENTICITY_SELF_ASSERTED_DETAIL)
+    # Whether a statement is about its record takes an RFC 8785 recompute of
+    # the capsule_id, which this mirror does not have: the page does that.
+    return RitualStage("Authenticity", "skip", UNBOUND_STATEMENT_DETAIL)
 
 
 #: RECEIPT grade (register row 5) -> its rendered word — words, not codes,
@@ -581,6 +604,12 @@ def evaluate_ritual(
         )
     elif unusable:
         stages.append(RitualStage("Integrity", "fail", unusable))
+    elif bare := sum(_is_bare_mandate(c) for c in capsules):
+        stages.append(RitualStage(
+            "Integrity", "skip",
+            f"not checked — {bare} record{' carries' if bare == 1 else 's carry'} no capsule_id, "
+            "so there is no fingerprint to compare",
+        ))
     else:
         stages.append(RitualStage("Integrity", "pass", "every record matches its fingerprint"))
 

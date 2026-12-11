@@ -71,13 +71,14 @@ function b64Decode(s, urlSafe) {
 async function sha256(bytes) {
   return new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
 }
-/** null where this runtime has no Ed25519: not checked, never a failed signature. */
+/** The strict check aac-crypto.js carries, which every page loads first. It
+ * needs no Ed25519 in the browser. null where it cannot run: not checked,
+ * never a failed signature. */
 async function ed25519Verify(key32, message, signature) {
   try {
-    const key = await crypto.subtle.importKey("raw", key32, { name: "Ed25519" }, false, ["verify"]);
-    return await crypto.subtle.verify("Ed25519", key, signature, message);
+    return globalThis.AacCrypto.verifyEd25519(key32, message, signature);
   } catch (e) {
-    return e && e.name === "NotSupportedError" ? null : false;
+    return null;
   }
 }
 const sigStructure = (protectedBstr, payload) => canonicalCbor(["Signature1", protectedBstr, new Uint8Array(), payload]);

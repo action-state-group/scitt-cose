@@ -17,6 +17,22 @@ All notable changes to this project will be documented in this file.
   at any depth, and with a header label or CWT claim key that is not an integer
   or a text string; signing refuses such keys too. The Go verifier now refuses
   such CWT claim keys.
+- **Hosted pages: Integrity passes only for what was compared** (#172). A
+  disclosed value that differs from its committed digest fails the row on
+  `/v/<id>` as it did on `/bundle`, marks its record, leaves it out of the
+  summary and keeps the anchor banner from showing the anchored state. A
+  disclosed value with no committed digest, and a Machine-Mandate file, which
+  carries no `capsule_id`, now read "not checked" where the row passed.
+- **Hosted pages: Ed25519 is verified strictly** (#169). The witness checks and
+  the statement check now refuse what the Python, Rust and Go verifiers refuse,
+  where the result depended on the browser. They no longer need Ed25519 in the
+  browser.
+- **Hosted pages: a signed statement must be about the record shown** (#174).
+  The page compares `capsule_id`s, computed from the signed content and from
+  the record shown. A statement that verifies but signed another record now
+  fails Authenticity; where either id cannot be computed the row reads "not
+  checked" and says why. Before, any verifying statement attached to a record
+  was reported as that record's.
 - **Hosted `/verify` base64** (#141). `statement_b64` and `receipt_b64` take the
   standard or the URL-safe alphabet, with or without padding. Anything else,
   a mix of the two included, is now HTTP 400 naming the field, where it was
@@ -31,6 +47,11 @@ All notable changes to this project will be documented in this file.
   longer passes when the browser cannot compute the digest.
 - **Neutrality self-test** (#128). It no longer runs git against the repository
   named by an exported `GIT_DIR`.
+- **Malformed record fields** (#171). A field of an unexpected type in one
+  record no longer refuses the whole bundle or leaves `/v/<id>` without its
+  check panel.
+- **Enveloped records on `/bundle`** (#172). Integrity now checks a record
+  carried in a Disclosure Envelope; it was skipped.
 
 - **Anchor banner** (#161). On `/v/<id>` the banner is now judged on the loaded
   records that state the URL's `capsule_id`, whichever record is selected, and

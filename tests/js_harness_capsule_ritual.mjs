@@ -6,12 +6,12 @@
 //
 // CAPSULE_JS's own bootstrap tail assumes a real DOM (unlike BUNDLE_JS's,
 // which is guarded) so this harness slices out just the pure ritual-function
-// region -- the same technique tests/js_harness_ritual_sequence.mjs uses --
-// rather than shimming a full document.
+// region rather than shimming a full document.
 //
 // Reads one JSON "op" on stdin naming "checkAuthenticity" or "evaluateRitual"
 // plus its arguments, calls it (always async), and prints the JSON result.
 import { readFileSync } from "node:fs";
+import vm from "node:vm";
 
 const capsuleSrc = readFileSync(process.argv[2], "utf8");
 const start = capsuleSrc.indexOf("function findChainGaps(");
@@ -22,7 +22,12 @@ if (start < 0 || end < 0) {
 // The mandate test sits above that region; evaluateRitual's Integrity asks it.
 const mandate = capsuleSrc.slice(capsuleSrc.indexOf("var _MM_PINNED_DIGESTS="),
   capsuleSrc.indexOf("function detectProfile("));
-const js = mandate + capsuleSrc.slice(start, end);
+// evaluateRitual compares each record with its capsule_id when it is not told.
+const recompute = capsuleSrc.slice(capsuleSrc.indexOf("async function computeCapsuleId("),
+  capsuleSrc.indexOf("/* ---------- profile renderers"));
+const js = mandate + recompute + capsuleSrc.slice(start, end);
+// The page loads the library bundle first: the signature check is its.
+vm.runInThisContext(readFileSync(new URL("../viewer/dist/aac-crypto.js", import.meta.url), "utf8"));
 
 // Minimal stubs for helpers referenced but defined elsewhere in CAPSULE_JS
 // (Integrity/graph parsing) -- irrelevant to Authenticity, which is what
@@ -32,7 +37,6 @@ function isH64(s){return typeof s==="string"&&/^[0-9a-f]{64}$/.test(s);}
 function unwrapEnvelope(c){return (c&&c.capsule&&typeof c.capsule==="object")?c.capsule:c;}
 function sh(x){return String(x||"").slice(0,8);}
 function parseAac(){return{privlog:[]};}
-function _capMismatched(){return false;}
 `;
 
 const mod = await import(

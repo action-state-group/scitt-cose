@@ -264,7 +264,8 @@ def test_a_partial_summary_says_its_claims_cover_the_counted_records(tmp_path):
     script = (
         "const vm=require('vm');const src=require('fs').readFileSync(0,'utf8');"
         "const from=src.indexOf('function describeBundle'),end='check of its own\\\"};\\n}',to=src.indexOf(end,from)+end.length;"
-        "const f=vm.runInNewContext('function unwrapEnvelope(c){return c}'+src.slice(from,to)+';describeBundle');"
+        "const view=src.slice(src.indexOf('var DRAWN_FIELDS'),src.indexOf('/* A bilateral binding states'));"
+        "const f=vm.runInNewContext('function unwrapEnvelope(c){return c}'+view+src.slice(from,to)+';describeBundle');"
         "console.log(f(JSON.parse(process.argv[1]),true).text)"
     )
     for page_js in (BUNDLE_JS, CAPSULE_JS):
@@ -329,9 +330,13 @@ def test_only_the_altered_copy_of_an_id_is_marked_altered(tmp_path):
     assert _summary(page).startswith("1 record, ")
 
 
-@pytest.mark.parametrize("runtime", ["noEd25519", "noSubtle"])
-def test_a_browser_that_cannot_verify_says_not_checked_on_the_witness_card(tmp_path, runtime):
-    page = _open(tmp_path, HOSTED, bundle=FIXTURE, ids=[*IDS, "witnessMount"], **{runtime: True})
+def test_the_witness_card_needs_no_ed25519_from_the_browser(tmp_path):
+    page = _open(tmp_path, HOSTED, bundle=FIXTURE, ids=[*IDS, "witnessMount"], noEd25519=True)
+    assert "Signed only" in page["witnessMount"] and "FAILED" not in page["witnessMount"]
+
+
+def test_a_browser_that_cannot_verify_says_not_checked_on_the_witness_card(tmp_path):
+    page = _open(tmp_path, HOSTED, bundle=FIXTURE, ids=[*IDS, "witnessMount"], noSubtle=True)
     assert "Checkpoint signature not checked" in page["witnessMount"]
     assert "FAILED" not in page["witnessMount"] and "does not verify" not in page["witnessMount"]
 
@@ -483,10 +488,8 @@ def test_a_download_saves_the_bundle_shown_at_the_click(tmp_path):
     assert page["downloaded"] == "shell:" + page["copied"].split("#", 1)[1]
 
 
-# passes the entry checks and then cannot be checked, or cannot be drawn
+# passes the entry checks and then cannot be checked
 UNCHECKABLE = json.dumps({**FIXTURE, "bundle_kind": "x", "range": [{"toString": None}, 1]})
-UNDRAWABLE = json.dumps({**FIXTURE, "root": SIGNED["capsule_id"],
-                         "disclosures": {SIGNED["capsule_id"]: {"agent_input": {"spec_version": 7}}}})
 
 
 def test_an_input_refused_while_being_checked_leaves_the_load_in_flight_alone(tmp_path):
@@ -496,9 +499,9 @@ def test_an_input_refused_while_being_checked_leaves_the_load_in_flight_alone(tm
 
 
 def test_a_bundle_that_cannot_be_drawn_leaves_the_page_as_it_was(tmp_path):
-    page = _loads(tmp_path, {"paste": OLDER}, COPY, {"snapshot": True}, {"paste": UNDRAWABLE}, COPY)
+    page = _loads(tmp_path, {"paste": OLDER}, COPY, {"snapshot": True}, {"breakDraw": True}, {"paste": NEWER}, COPY)
     before = page["snapshots"][0]
-    assert page["parseErr"].startswith("Bundle not loaded")
+    assert page["parseErr"] == "Bundle not loaded: this page could not read it."
     for key in (*[i for i in LOAD_IDS if i != "parseErr"], "url", "copied"):
         assert page[key] == before[key], key
 

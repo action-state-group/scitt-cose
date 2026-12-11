@@ -684,6 +684,24 @@ function displayable(item){
   if(c===item){r.signed_statement=item.signed_statement;return r;}
   return{capsule:r,disclosures:item.disclosures,signed_statement:item.signed_statement};
 }
+/* A record may put any JSON in any field. What the drawing code reads from it:
+ * each field below with the type named, or absent. Every check reads the record
+ * as given, never this copy: dropping a field would change its digest. */
+var DRAWN_FIELDS={capsule_id:"string",action_type:"string",timestamp:"string",operator:"string",
+  chain:{parent_capsule_id:"string"},
+  disposition:{decision:"string",verdict_class:"string",approver:"string",human_disposed:"boolean"},
+  assurance:{attestation_mode:"string",effect_mode:"string"},
+  model_attestation:{compute_attestation:{agent_input_digest:"string",agent_output_digest:"string"}},
+  references:[{type:"string",digest:"string"}]};
+function typed(value,shape){
+  if(typeof shape==="string")return typeof value===shape?value:undefined;
+  if(Array.isArray(shape))return Array.isArray(value)?value.map(function(x){return typed(x,shape[0])||{};}):undefined;
+  if(!value||typeof value!=="object"||Array.isArray(value))return undefined;
+  var out={};
+  Object.keys(shape).forEach(function(k){var t=typed(value[k],shape[k]);if(t!==undefined)out[k]=t;});
+  return out;
+}
+function drawn(record){return typed(record&&unwrapEnvelope(record),DRAWN_FIELDS)||{};}
 /* A bilateral binding states no capsule_id of its own: its integrity is that
  * of its two sides. The worst of the two results stands for it. */
 function isBinding(c){return!!c&&carriesNoCapsuleId(c)&&!!c.buyer_capsule&&!!c.seller_capsule;}
@@ -718,6 +736,7 @@ var UNCHECKED_NOTE="– capsule_id not checked, not verified evidence";
 var INVALID_NOTE="✕ not a valid record, not verified evidence";
 /* The records-table note an integrity result calls for, or null. */
 function integrityNote(idr){
+  if(idr&&idr.differs)return MISMATCH_NOTE;
   if(!idr||idr.ok===true)return null;
   if(idr.unsupported!=null)return FORMAT_NOTE;
   if(idr.unchecked)return UNCHECKED_NOTE;
@@ -767,7 +786,8 @@ async function compareRecord(cap,disclosures){
       seller_capsule:{capsule_id:cap.seller_capsule.capsule_id},sealed_terms_hash:cap.sealed_terms_hash,terms:cap.terms}),cap,null);
     var buyer=await verifyCapsuleDigests(cap.buyer_capsule,own.buyer);
     var seller=await verifyCapsuleDigests(cap.seller_capsule,own.seller);
-    return{privlog:terms.privlog.concat(buyer.privlog,seller.privlog),failed:!!(terms.failed||buyer.failed||seller.failed)};
+    return{privlog:terms.privlog.concat(buyer.privlog,seller.privlog),failed:!!(terms.failed||buyer.failed||seller.failed),
+      uncommitted:(cap.terms!=null&&!isH64(cap.sealed_terms_hash)?1:0)+(buyer.uncommitted||0)+(seller.uncommitted||0)};
   }
   return compareDisclosed(parseAac(disclosures?{capsule:cap,disclosures:disclosures}:cap),cap,disclosures);
 }
@@ -776,28 +796,94 @@ async function compareDisclosed(g,cap,disclosures){
   var de3=null;
   try{
     var envelope=await AacCrypto.verifyDisclosureEnvelope({capsule:cap,disclosures:disclosures||{}});
-    de3={};
+    de3=Object.create(null);
     envelope.disclosureFindings.forEach(function(f){de3[f.member]=f.code;});
+    /* a disclosed value the record commits no digest for is never compared */
+    g.uncommitted=unsupportedFormat(cap)!==null?0:Object.keys(de3).filter(function(m){
+      return de3[m]!=="disclosure_match"&&de3[m]!=="disclosure_mismatch";}).length;
   }catch(ex){console.error("disclosure check failed",ex);}
   for(var i=0;i<g.privlog.length;i++){
     var e=g.privlog[i];
-    if(e.withheld||e._revPayload==null||e.unsupported)continue;
     var member=e.id==="agent input"?"agent_input":e.id==="agent output"?"agent_output":null;
+    if(e.withheld||e.unsupported||(!member&&e._revPayload==null))continue;
     if(member){
       if(!de3){e.uncomputed=true;continue;}
-      e.matchOk=(de3[member]==="disclosure_match");
-      e._recomputedDigest=e.matchOk?e.digest:null;
-      continue;
+      if(de3[member]==="disclosure_match"){e.matchOk=true;e._recomputedDigest=e.digest;continue;}
+      /* the library also answers "mismatch" when hashing throws: only a digest
+       * computed here and found different is one */
     }
     try{
       var hex=await AacCrypto.jsonDigest(e._revPayload);
       e.matchOk=(hex===e.digest);
       e._recomputedDigest=hex;
-    }catch(ex){e.uncomputed=true;console.error("digest not computed",ex);}
+    }catch(ex){
+      /* a disclosed member with no canonical form (a float, which no sealed
+       * field can hold) is not the sealed value; any other failure is ours */
+      if(member&&!hasCanonicalForm(e._revPayload)){e.matchOk=false;continue;}
+      e.uncomputed=true;console.error("digest not computed",ex);
+    }
   }
   return g;
 }
+function hasCanonicalForm(value){
+  try{AacCrypto.canonicalPayloadText(value);return true;}catch(ex){return false;}
+}
 
+/* One record against everything disclosed for it: the bundle's table and the
+ * record's own Disclosure Envelope are each compared, so neither hides what the
+ * other says. */
+async function checkRecordDisclosures(item,table){
+  var c=unwrapEnvelope(item),id=idOf(c),sources=[];
+  if(table&&Object.prototype.hasOwnProperty.call(table,id))sources.push(table[id]);
+  if(c!==item&&item.disclosures!==undefined)sources.push(item.disclosures);
+  var checks=[];
+  for(var i=0;i<(sources.length||1);i++)checks.push(await verifyCapsuleDigests(c,sources[i]));
+  if(checks.length===1)return checks[0];
+  var shown={};
+  checks.forEach(function(g){g.privlog.forEach(function(e){if(!e.withheld)shown[e.id]=true;});});
+  /* two sources: each row says which one it came from */
+  var from=function(rows,source){return rows.map(function(e){return e.withheld?e:Object.assign({},e,{ctx:e.ctx+" · from "+source});});};
+  return{
+    privlog:from(checks[0].privlog.filter(function(e){return!e.withheld||!shown[e.id];}),"the bundle's disclosure table")
+      .concat(from(checks[1].privlog.filter(function(e){return!e.withheld;}),"the record's own envelope")),
+    failed:checks.some(function(g){return g.failed;}),
+    uncommitted:checks.reduce(function(n,g){return n+(g.uncommitted||0);},0)};
+}
+/* Compares each record's disclosed values once and adds what came of it to its
+ * integrity result: "differs" (the first value that is not the one committed),
+ * "uncommitted" (how many values have no committed digest, so were never compared) and
+ * "matched" (by type, the values that matched). The body's own verdict stands
+ * beside it. */
+async function compareDisclosures(records,integrity,table){
+  for(var i=0;i<records.length;i++){
+    var g=await checkRecordDisclosures(records[i],table);
+    var idr=integrity[i],body=idr.ok;
+    if(notRun(g)&&idr.ok!==false)idr={ok:null,stated:idr.stated,recomputed:null,unchecked:true,binding:idr.binding};
+    var matched={};
+    g.privlog.forEach(function(e){if(e.matchOk===true)matched[e.type]={value:e._revPayload};});
+    integrity[i]=Object.assign({},idr,{body:body,differs:g.privlog.filter(function(e){return e.matchOk===false;})[0]||null,
+      uncommitted:g.uncommitted||0,matched:matched});
+  }
+}
+function uncommittedDetail(n){
+  return "not checked — "+(n===1?"a disclosed value has no committed digest in its record, so it was not compared":
+    n+" disclosed values have no committed digest in their records, so they were not compared");
+}
+/* The Integrity row when nothing failed: a pass only when everything was compared. */
+function unfailedIntegrityStage(records,integrity){
+  if(!records.length)return{name:"Integrity",status:"skip",detail:"not checked — there are no records to compare"};
+  var gap=notComparedStage(integrity);
+  if(gap)return gap;
+  var bare=records.filter(function(r){var c=unwrapEnvelope(r);return carriesNoCapsuleId(c)&&!isBinding(c);}).length;
+  if(bare)return{name:"Integrity",status:"skip",detail:"not checked — "+bare+" record"+(bare===1?" carries":"s carry")+
+    " no capsule_id, so there is no fingerprint to compare"};
+  var uncommitted=integrity.reduce(function(n,r){return n+(r.uncommitted||0);},0);
+  if(uncommitted)return{name:"Integrity",status:"skip",detail:uncommittedDetail(uncommitted)};
+  return{name:"Integrity",status:"pass",detail:"every record matches its fingerprint"};
+}
+
+/* The body's own verdict, whatever its disclosures came to. */
+function bodyVerdict(r){return r.body!==undefined?r.body:r.ok;}
 var SIGNATURE_ROW={
   unsigned:"– unsigned, not verified evidence",
   invalid:"✕ producer signature does not verify, not verified evidence",
@@ -836,6 +922,7 @@ var NOT_COUNTED={
   invalid:["has a producer signature that does not verify","have a producer signature that does not verify"],
   unchecked:["has a producer signature this page could not check","have a producer signature this page could not check"],
   mismatch:["does not match its capsule_id","do not match their capsule_id"],
+  disclosure:null, /* worded in summarizeBundle */
   format:["uses a format this page does not support","use a format this page does not support"],
   invalid_record:["is not a valid record","are not valid records"],
   uncompared:["could not be compared with its capsule_id","could not be compared with their capsule_id"],
@@ -849,13 +936,17 @@ function summarizeBundle(records,grades,integrity){
   records.forEach(function(record,i){
     var idr=integrity&&integrity[i];
     var group=idr&&idr.unsupported!=null?"format":grades[i]!=="signed"?grades[i]:(idr&&idr.ok!==true)?
-      (lacksUsableId(unwrapEnvelope(record))?"no_id":idr.unchecked?"uncompared":idr.invalid?"invalid_record":"mismatch"):null;
+      (lacksUsableId(unwrapEnvelope(record))?"no_id":idr.unchecked?"uncompared":idr.invalid?"invalid_record":"mismatch"):
+      idr&&idr.differs?"disclosure":null;
     if(!group){counted.push(record);return;}
     var id=unwrapEnvelope(record).capsule_id;
     (left[group]=left[group]||[]).push(isH64(id)?id.slice(0,16):"record "+(i+1));
   });
   var lines=Object.keys(NOT_COUNTED).filter(function(g){return left[g];}).map(function(g){
     var n=left[g].length;
+    if(g==="disclosure")return n+(n===1?" record discloses a value that does not match its committed digest and is":
+      " records disclose values that do not match their committed digests and are")+
+      " left out of "+(counted.length?"the counts above":"this summary's counts")+": "+left[g].join(", ")+".";
     return n+" record"+(n===1?" "+NOT_COUNTED[g][0]+" and is":"s "+NOT_COUNTED[g][1]+" and are")+
       " not counted: "+left[g].join(", ")+".";
   });
@@ -910,6 +1001,26 @@ var _MM_PINNED_DIGESTS=[
  * as 1, so every object the page parses keeps a twin holding the source text:
  * each string prefixed "s", each number a string prefixed "n". */
 var _jsonTwins=new WeakMap();
+/* Whether some object in the text names one key twice, so that which value a
+ * reader takes depends on the reader. For text JSON.parse accepts. */
+function repeatsKey(text){
+  var open=[],string=null,marks=/["{}\[\]:]/g,m;
+  while((m=marks.exec(text))){
+    var c=m[0];
+    if(c==='"'){
+      var end=m.index+1;
+      while(end<text.length&&text.charAt(end)!=='"')end+=text.charAt(end)==="\\"?2:1;
+      string=[m.index,end+1];marks.lastIndex=end+1;
+    }else if(c==="{")open.push(new Set());
+    else if(c==="[")open.push(null);
+    else if(c===":"){
+      var keys=open[open.length-1],key=JSON.parse(text.slice(string[0],string[1]));
+      if(keys.has(key))return true;
+      keys.add(key);
+    }else open.pop();
+  }
+  return false;
+}
 function parsePageJson(text){
   var value=JSON.parse(text);
   /* one short token at a time: a regex matching a whole string overflows on a
@@ -1161,18 +1272,18 @@ function readAac(data){
     var _actxW=p+"compute_attestation — payload not carried in the record";
     var _actxR="payload carried in fragment; recomputed against committed digest";
     var other=unsupportedFormat(cap)!==null,first=privlog.length;
-    var ai=ca.agent_input_digest||"",aiPre=disclosures.agent_input,aiRev=aiPre!=null;
-    if(isH64(ai)&&addN(ai,"agent_input","agent input "+sh(ai),!aiRev,aiRev?aiPre:null)){
+    var ai=ca.agent_input_digest||"",aiPre=disclosures.agent_input,aiRev=Object.prototype.hasOwnProperty.call(disclosures,"agent_input");
+    if(isH64(ai)&&(addN(ai,"agent_input","agent input "+sh(ai),!aiRev,aiRev?aiPre:null)||aiRev)){
       privlog.push({id:"agent input",type:"agent_input",digest:ai,withheld:!aiRev,isKnown:true,matchOk:null,
                     ctx:aiRev?_actxR:_actxW,_revPayload:aiRev?aiPre:null});addEdge(capId,ai,"attests_over");}
-    var ao=ca.agent_output_digest||"",aoPre=disclosures.agent_output,aoRev=aoPre!=null;
-    if(isH64(ao)&&addN(ao,"agent_output","agent output "+sh(ao),!aoRev,aoRev?aoPre:null)){
+    var ao=ca.agent_output_digest||"",aoPre=disclosures.agent_output,aoRev=Object.prototype.hasOwnProperty.call(disclosures,"agent_output");
+    if(isH64(ao)&&(addN(ao,"agent_output","agent output "+sh(ao),!aoRev,aoRev?aoPre:null)||aoRev)){
       privlog.push({id:"agent output",type:"agent_output",digest:ao,withheld:!aoRev,isKnown:true,matchOk:null,
                     ctx:aoRev?_actxR:_actxW,_revPayload:aoRev?aoPre:null});addEdge(capId,ao,"attests_over");}
     var eff=cap.effect||{},resp=eff.response_digest||"";
     if(isH64(resp)){addArt(resp,"response","response",p+"effect.response_digest");addEdge(capId,resp,"effect_response");}
     (Array.isArray(cap.constraints)?cap.constraints:[]).forEach(function(c){
-      var ev=c.evidence_digest||"",cid=c.id||"constraint";
+      var ev=(c&&c.evidence_digest)||"",cid=c&&typeof c.id==="string"&&c.id||"constraint";
       if(isH64(ev)){addArt(ev,"wicket_manifest","manifest ["+cid+"]",p+"constraints["+cid+"].evidence_digest");addEdge(capId,ev,"commits_to");}
     });
     if(other)privlog.slice(first).forEach(function(e){e.unsupported=true;});
@@ -1234,7 +1345,6 @@ function renderGraph(g){
 
 function renderPrivlog(g){
   var el=$("privlogContent");if(!el)return;
-  var seq=_detailSeq;
   var h="<table class='pltable'><thead><tr><th>artifact</th><th>type</th><th>digest</th><th>status</th><th>payload</th><th>context</th></tr></thead><tbody>";
   g.privlog.forEach(function(e){
     var st=e.withheld?"<span class='pl-withheld'>WITHHELD</span>":
@@ -1243,56 +1353,19 @@ function renderPrivlog(g){
             "<span class='pl-revealed'>REVEALED"+(e.unsupported&&!e.withheld?" · not checked: unsupported record format":e.uncomputed?" · not checked":"")+"</span>";
     h+="<tr data-dig='"+safe(e.digest)+"'><td>"+safe(e.id)+"</td><td>"+safe(e.type)+(e.isKnown?"":' <em class="opaque-badge">OPAQUE</em>')+"</td>";
     h+="<td><code>"+safe(e.digest.slice(0,16))+"…</code></td><td class='pl-st'>"+st+"</td>";
-    h+="<td class='pl-payload'>"+payloadCellHtml(e,null)+"</td><td class='pl-ctx'>"+safe(e.ctx)+"</td></tr>";
+    h+="<td class='pl-payload'>"+payloadCellHtml(e,e._recomputedDigest)+"</td><td class='pl-ctx'>"+safe(e.ctx)+"</td></tr>";
   });
   h+="</tbody></table>";
   if(g.unk.length)h+="<p class='opaque-note' style='margin-top:12px'>Unknown types (verified-but-opaque): "+g.unk.map(safe).join(", ")+"</p>";
   el.innerHTML=h;$("privlogSection").style.display="block";
-  /* async SHA-256 recompute for revealed rows -- canonicalPayloadText is the SAME
-   * helper payloadCellHtml (above) uses for display, so the bytes that get hashed
-   * and the bytes that get shown can never diverge. e.matchOk is persisted here
-   * (not just a local var) so the payload cell can gate on it once resolved. */
-  if(crypto&&crypto.subtle){
-    g.privlog.forEach(function(e){
-      if(!e._revPayload||e.withheld||e._de3||e.unsupported)return;
-      new Promise(function(done){done(AacCrypto.jsonDigest(e._revPayload));}).then(function(hex){
-        if(seq!==_detailSeq)return;
-        e.matchOk=(hex===e.digest);
-        var row=el.querySelector("tr[data-dig='"+e.digest+"']");
-        if(!row)return;
-        var stCell=row.querySelector("td.pl-st");
-        if(stCell)stCell.innerHTML=e.matchOk?"<span class='pl-match'>REVEALED · ✓ match</span>":
-                                       "<span class='pl-mismatch'>REVEALED · ✗ MISMATCH</span>";
-        var payloadCell=row.querySelector("td.pl-payload");
-        if(payloadCell)payloadCell.innerHTML=payloadCellHtml(e,hex);
-      }).catch(function(ex){console.error("digest not computed",ex);});
-    });
-  }
 }
 
 async function renderAac(data){
   var seq=_detailSeq;
   var g=parseAac(data);
-  if(isBinding(data)){
-    var checked=await verifyCapsuleDigests(data);
-    if(seq!==_detailSeq)return;
-    checked.privlog.forEach(function(e){e._de3=true;});
-    renderGraph(g);renderPrivlog({privlog:checked.privlog,unk:g.unk});
-    return;
-  }
-  var findings=null;
-  try{
-    var envelope=await AacCrypto.verifyDisclosureEnvelope(data&&data.capsule?data:{capsule:data,disclosures:{}});
-    findings={};
-    envelope.disclosureFindings.forEach(function(f){findings[f.member]=f.code;});
-  }catch(ex){console.error("disclosure check failed",ex);}
+  var checked=await checkRecordDisclosures(data);
   if(seq!==_detailSeq)return;
-  g.privlog.forEach(function(e){
-    var member=e.id==="agent input"?"agent_input":e.id==="agent output"?"agent_output":null;
-    if(member&&!e.withheld&&!findings){e.uncomputed=true;e._de3=true;return;}
-    if(member&&!e.withheld&&!e.unsupported){e.matchOk=(findings[member]==="disclosure_match");e._de3=true;}
-  });
-  renderGraph(g);renderPrivlog(g);
+  renderGraph(g);renderPrivlog({privlog:checked.privlog,unk:g.unk});
 }
 
 /* ---------- regulatory-context panel ----------
@@ -1423,11 +1496,6 @@ function renderRegPanel(data,hasReceipt){
 var _bundleWitness=null;
 var _fragData=null;
 
-function _capMismatched(cap){
-  var g=parseAac(cap);
-  return g.privlog.some(function(e){return e.matchOk===false;});
-}
-
 function findChainGaps(capsules){
   /* Unwrap first: a Disclosure-Envelope-wrapped bundle item carries capsule_id
    * and chain nested under "capsule", not at the top level — without this,
@@ -1444,16 +1512,15 @@ function findChainGaps(capsules){
 }
 
 function annotateRecords(capsules,integrity){
-  /* Same unwrap as findChainGaps — _capMismatched still receives the raw
-   * (possibly enveloped) item, since parseAac needs the sibling "disclosures"
-   * key to check revealed-payload digests. */
+  /* Same unwrap as findChainGaps. */
   var caps=capsules.map(unwrapEnvelope);
   var alteredIds={};
   capsules.forEach(function(c,i){
     var cid=idOf(caps[i]);
     if(!isH64(cid))return;
     var idr=integrity&&integrity[i];
-    if(bodyDiffers(idr)||_capMismatched(c))alteredIds[cid]=true;
+    /* a disclosed value that differs leaves the cited body as it was */
+    if(bodyDiffers(idr))alteredIds[cid]=true;
   });
   var byId={};
   caps.forEach(function(c){if(isH64(c.capsule_id))byId[c.capsule_id]=c;});
@@ -1507,7 +1574,12 @@ function _cborDecode(bytes,offset){
   if(major===5){
     lr=_cborReadLen(view,offset,ai);len=lr[0];offset=lr[1];
     var m=new Map();
-    for(var j=0;j<len;j++){var kr=_cborDecode(bytes,offset);offset=kr.next;var vr=_cborDecode(bytes,offset);offset=vr.next;m.set(kr.value,vr.value);}
+    for(var j=0;j<len;j++){var keyType=bytes[offset]>>5;
+      /* a COSE label is an integer or text: a float 3.0 is not label 3 */
+      if(keyType!==0&&keyType!==1&&keyType!==3)throw new Error("cbor: a map key is not an integer or text");
+      var kr=_cborDecode(bytes,offset);offset=kr.next;var vr=_cborDecode(bytes,offset);offset=vr.next;
+      if(m.has(kr.value))throw new Error("cbor: a map names one key twice");
+      m.set(kr.value,vr.value);}
     return{value:m,next:offset};
   }
   if(major===6){lr=_cborReadLen(view,offset,ai);var inner=_cborDecode(bytes,lr[1]);return{value:{cborTag:lr[0],value:inner.value},next:inner.next};}
@@ -1643,13 +1715,64 @@ async function verifyStatementEd25519(statementBytes,pubkeyPem){
   if(!(signature instanceof Uint8Array))throw new Error("signature element is not a bstr");
   var alg=null;
   if(protectedBstr.length){
-    var ph=_cborDecode(protectedBstr,0).value;
+    var head=_cborDecode(protectedBstr,0);
+    if(head.next!==protectedBstr.length)throw new Error("protected header has bytes after its map");
+    var ph=head.value;
     if(ph instanceof Map)alg=ph.get(1);
   }
   if(alg!==COSE_ALG_EDDSA&&alg!==COSE_ALG_ED25519)throw new Error("unsupported alg (browser check only verifies Ed25519: EdDSA/-8 or -19)");
   var tbs=_sigStructureBytes(protectedBstr,payloadSlot);
-  var key=await crypto.subtle.importKey("spki",_pemToDer(pubkeyPem),{name:"Ed25519"},false,["verify"]);
-  return crypto.subtle.verify({name:"Ed25519"},key,signature,tbs);
+  return AacCrypto.verifyEd25519(_rawEd25519Key(pubkeyPem),tbs,signature);
+}
+/* The 32 key bytes of an Ed25519 SubjectPublicKeyInfo (RFC 8410), whose twelve
+ * bytes before them are fixed. */
+function _rawEd25519Key(pem){
+  var der=_pemToDer(pem);
+  var prefix=[48,42,48,5,6,3,43,101,112,3,33,0];
+  if(der.length!==44||!prefix.every(function(b,i){return der[i]===b;}))throw new Error("not an Ed25519 public key");
+  return der.subarray(12);
+}
+
+/* Whether a verified statement is about the record it came with: both name a
+ * capsule_id, which is the format's own meaning of "the same record". The
+ * content type is under the signature, and says what was signed. */
+var CAPSULE_ID_TYPE="application/agent-action-capsule-id";
+var CAPSULE_JSON_TYPE="application/vnd.agent-action-capsule+json";
+var FOREIGN_STATEMENT_DETAIL="a signed statement verifies, but what it signed is not the record shown";
+var UNBOUND_STATEMENT_DETAIL="not checked — a signed statement verifies, but this page cannot tell whether it is about the record shown";
+var UNBOUND_REASONS={
+  type:" (its content type is not one this page reads)",
+  repeated:" (it repeats a JSON key)",
+  id:" (this page cannot compute the capsule_id to compare)"
+};
+/* The id of a record's content, leaving out the statement it travels with.
+ * fromEntries keeps a member named __proto__, which assignment would drop. */
+async function _contentId(record){
+  var body=Object.fromEntries(Object.entries(record).filter(function(e){return e[0]!=="signed_statement";}));
+  return AacCrypto.computeCapsuleId(body);
+}
+/* "same", "other", or the UNBOUND_REASONS key saying why this page cannot tell. */
+async function statementSignsRecord(statementBytes,item){
+  try{
+    var parts=_cborDecode(statementBytes,0).value.value;
+    var type=_cborDecode(parts[0],0).value.get(3),payload=parts[2],signed;
+    if(type===CAPSULE_ID_TYPE){
+      signed=Array.from(payload,function(b){return(b+256).toString(16).slice(1);}).join("");
+    }else if(typeof type==="string"&&(type==="application/json"||type.split(";")[0].trim()===CAPSULE_JSON_TYPE)){
+      var text=new TextDecoder("utf-8",{fatal:true}).decode(payload);
+      var value=JSON.parse(text);
+      if(repeatsKey(text))return "repeated";
+      signed=await _contentId(value);
+    }else return "type";
+    /* drawn as a two-party record and unwrapped as an envelope: which of the
+     * two the statement would be about is not one question */
+    if(item!==unwrapEnvelope(item)&&item.buyer_capsule&&item.seller_capsule)return "id";
+    /* the id of the body as it is, not the one it states */
+    return signed===await _contentId(unwrapEnvelope(item))?"same":"other";
+  }catch(ex){
+    console.error("statement not compared with its record",ex);
+    return "id";
+  }
 }
 
 /* Authenticity is three-valued, mirroring what Sequence does above: a
@@ -1668,9 +1791,17 @@ async function verifyStatementEd25519(statementBytes,pubkeyPem){
  * only when its backend lacks ML-DSA); this browser check never verifies it
  * and always says so. */
 async function checkAuthenticity(capsules){
-  var sidecars=capsules.map(function(c){return c.signed_statement;}).filter(Boolean);
+  /* a Disclosure Envelope may carry a statement, and so may the record in it */
+  var carriers=[],sidecars=[];
+  capsules.forEach(function(c){
+    if(!c)return;
+    var inner=unwrapEnvelope(c);
+    [c.signed_statement,inner!==c?inner.signed_statement:undefined].forEach(function(sc){
+      if(sc){carriers.push(c);sidecars.push(sc);}
+    });
+  });
   if(!sidecars.length)return{status:"skip",detail:"not checked — no signed statement provided for this bundle"};
-  var mlDsaNotChecked=false;
+  var mlDsaNotChecked=false,foreign=false,unbound=null;
   for(var i=0;i<sidecars.length;i++){
     var sc=sidecars[i]||{};
     try{
@@ -1685,11 +1816,16 @@ async function checkAuthenticity(capsules){
       if(!sc.pubkey_pem)throw new Error("no pubkey_pem supplied");
       var ok=await verifyStatementEd25519(stmtBytes,sc.pubkey_pem);
       if(!ok)throw new Error("signature did not verify");
+      var signs=await statementSignsRecord(stmtBytes,carriers[i]);
+      if(signs==="other")foreign=true;
+      else if(signs!=="same")unbound=unbound||signs;
     }catch(ex){
       return{status:"fail",detail:"at least one signature did not verify"};
     }
   }
+  if(foreign)return{status:"fail",detail:FOREIGN_STATEMENT_DETAIL};
   if(mlDsaNotChecked)return{status:"skip",detail:ML_DSA_NOT_CHECKED_DETAIL};
+  if(unbound)return{status:"skip",detail:UNBOUND_STATEMENT_DETAIL+UNBOUND_REASONS[unbound]};
   return{status:"skip",
     detail:"signature verifies against a key supplied with the record — this shows the bytes are unaltered since signing, not who signed them"};
 }
@@ -1747,7 +1883,7 @@ function checkWitness(w,total){
  * This states, in English, what the records say AND what they don't establish.
  * It never asserts more than the fields carry. */
 function describeBundle(capsules,partial){
-  var caps=capsules.map(unwrapEnvelope).filter(function(c){return c&&c.capsule_id;});
+  var caps=capsules.map(drawn).filter(function(c){return c.capsule_id;});
   if(!caps.length)return null;
   var n=caps.length,parts=[];
 
@@ -1803,26 +1939,21 @@ function describeBundle(capsules,partial){
 }
 
 @@SIGNATURE_JS@@
-async function evaluateRitual(capsules,witness,integrity,grades){
+async function evaluateRitual(capsules,witness,integrity,grades,asGiven){
   var stages=[],finding=null;
   var alteredIds={},firstMismatch=null,firstMismatchIsBody=false;
+  integrity=integrity||await Promise.all(capsules.map(verifyCapsuleId));
+  await compareDisclosures(capsules,integrity);
   for(var i=0;i<capsules.length;i++){
-    var c=capsules[i];
-    /* Unwrap for the capsule_id/alteration bookkeeping only — parseAac(c)
-     * below still gets the raw (possibly enveloped) item, since it needs the
-     * sibling "disclosures" key to check revealed-payload digests itself. */
-    var cu=unwrapEnvelope(c);
-    var idr=integrity&&integrity[i];
-    if(!isH64(cu.capsule_id)&&!(idr&&idr.binding))continue;
-    if(idr&&idr.ok===false){
+    var cu=unwrapEnvelope(capsules[i]);
+    var idr=integrity[i];
+    if(!isH64(cu.capsule_id)&&!idr.binding)continue;
+    if(idr.ok===false){
       alteredIds[cu.capsule_id||idr.stated]=true;
       /* a body that differs is reported ahead of a record that is only invalid */
       if(!firstMismatch||(firstMismatch.invalid&&!idr.invalid)){firstMismatch=idr;firstMismatchIsBody=true;}
     }
-    var g=idr&&idr.binding?await verifyCapsuleDigests(cu):parseAac(c);
-    if(notRun(g)&&integrity&&idr&&idr.ok!==false)integrity[i]={ok:null,stated:idr.stated,recomputed:null,unchecked:true,binding:idr.binding};
-    var bad=g.privlog.filter(function(e){return e.matchOk===false;});
-    if(bad.length){alteredIds[cu.capsule_id||"record "+(i+1)]=true;if(!firstMismatch){firstMismatch=bad[0];firstMismatchIsBody=false;}}
+    if(idr.differs){alteredIds[cu.capsule_id||"record "+(i+1)]=true;if(!firstMismatch){firstMismatch=idr.differs;firstMismatchIsBody=false;}}
   }
   var unusable=unusableIdDetail(capsules);
   if(Object.keys(alteredIds).length){
@@ -1844,8 +1975,7 @@ async function evaluateRitual(capsules,witness,integrity,grades){
         meta:"failed stage: digest_mismatch · field group: "+firstMismatch.ctx+" · digest "+firstMismatch.digest.slice(0,8)+"…"};
     }
   }else{
-    stages.push(unusable?{name:"Integrity",status:"fail",detail:unusable}:
-      notComparedStage(integrity)||{name:"Integrity",status:"pass",detail:"every record matches its fingerprint"});
+    stages.push(unusable?{name:"Integrity",status:"fail",detail:unusable}:unfailedIntegrityStage(capsules,integrity));
   }
   if(unusable&&Object.keys(alteredIds).length)stages[0].detail+=" · "+unusable;
 
@@ -1896,7 +2026,7 @@ async function evaluateRitual(capsules,witness,integrity,grades){
     stages.push({name:"Sequence",status:"pass",detail:"unbroken — every record names the one before it"});
   }
 
-  var auth=await checkAuthenticity(capsules);
+  var auth=await checkAuthenticity(asGiven||capsules);
   stages.push({name:"Authenticity",status:auth.status,detail:auth.detail});
   var wit=checkWitness(witness,capsules.length);
   stages.push({name:"Witness",status:wit.status,detail:wit.detail});
@@ -1910,6 +2040,7 @@ var _renderSeq=0,_anchorWitness=null;
 async function renderRitual(bundle,witness){
   var mount=$("ritualMount");if(!mount||!bundle||!bundle.length)return;
   var seq=++_renderSeq;
+  var asGiven=bundle;
   bundle=bundle.map(displayable);
   var integrity=null;
   integrity=await Promise.all(bundle.map(verifyCapsuleId));
@@ -1920,7 +2051,7 @@ async function renderRitual(bundle,witness){
       return idOf(unwrapEnvelope(r))===capsuleId&&!!integrity&&integrity[i].ok===true;});
     witness=(matches||_anchorWitness.reachable===false)?_anchorWitness:{reachable:true};
   }
-  var summary=await evaluateRitual(bundle,witness,integrity,grades);
+  var summary=await evaluateRitual(bundle,witness,integrity,grades,asGiven);
   if(seq!==_renderSeq)return;
   var marks={pass:"✓",fail:"✕",skip:"–"};
   var h="<div class='ritual-stages'>";
@@ -1953,7 +2084,7 @@ async function renderRitual(bundle,witness){
       rh+="<tr class='rec-row rec-gap'><td>—</td><td>gap — record "+(gp.beforeIdx+1)+" → record "+(i+1)+", missing parent <code>"+safe(gp.missingParent.slice(0,8))+"…</code></td><td>⌗ chain_gap</td></tr>";
     }
     var n=notes[i],s=_capSummary(cap),idr=integrity&&integrity[i];
-    var own=_capMismatched(cap)?MISMATCH_NOTE:integrityNote(idr);
+    var own=integrityNote(idr);
     var altered=own===MISMATCH_NOTE||own===INVALID_NOTE;
     var noteText=lacksUsableId(unwrapEnvelope(cap))?NO_ID_NOTE:own||rowNote(grades[i],n.citesAltered);
     rh+="<tr class='rec-row"+(altered?" rec-altered":(n.citesAltered?" rec-flagged":""))+"'>"
@@ -2053,8 +2184,8 @@ $("linkBtn").addEventListener("click",function(){
 /* ---------- bundle / chain navigation ---------- */
 var _bundle=null,_bundleIdx=0;
 
-function _capSummary(cap){
-  cap=unwrapEnvelope(displayable(cap));
+function _capSummary(record){
+  var cap=drawn(record);
   var d=cap.disposition||{};
   return{
     capsule_id:idOf(cap),
@@ -2172,7 +2303,8 @@ function drawAnchorBanner(){
   _showBanner("anchor-loading","Checking anchor status…");
   var inclusion=$("inclusionSection");
   if(inclusion){inclusion.style.display="none";document.title=_pageTitle;}
-  return Promise.all(own.map(verifyCapsuleId)).then(function(results){
+  return Promise.all(own.map(verifyCapsuleId)).then(async function(results){
+    await compareDisclosures(own,results);
     if(seq!==_bannerSeq)return;
     var bad=results.filter(bodyDiffers)[0]||results.filter(function(r){return r.ok===false;})[0];
     if(bad&&bad.invalid){
@@ -2183,6 +2315,10 @@ function drawAnchorBanner(){
     if(bad){
       _showBanner("anchor-fail","<span class='anchor-fail'>✕ CAPSULE ID MISMATCH</span> — this body does not hash to its stated <code>capsule_id</code>"
         +"<div class='anchor-fail-detail'>stated&nbsp;&nbsp;<code>"+safe(bad.stated)+"</code><br>recomputed <code>"+safe(bad.recomputed||"(could not be computed)")+"</code></div>");
+      return;
+    }
+    if(results.some(function(r){return r.differs;})){
+      _showBanner("anchor-fail","<span class='anchor-fail'>✕ DISCLOSED VALUE MISMATCH</span> — a value disclosed for this record is not the one it committed to");
       return;
     }
     var other=results.filter(function(r){return r.unsupported!=null;})[0];
@@ -2205,6 +2341,10 @@ function drawAnchorBanner(){
     }
     if(loaded&&!results.some(function(r){return r.ok===true;})){
       _showBanner("anchor-offline","<span class='anchor-offline'>In the anchor log, not checked here</span> — log index <code>"+safe(s.log_index)+"</code> holds the id in this address, but no record shown here with that id could be checked");
+      return;
+    }
+    if(results.some(function(r){return r.uncommitted;})){
+      _showBanner("anchor-offline","<span class='anchor-offline'>In the anchor log, not fully checked here</span> — log index <code>"+safe(s.log_index)+"</code> holds the id in this address, but a value disclosed for this record has no committed digest to compare it with");
       return;
     }
     _showBanner(_ri.cls,"<span class='"+_ri.innerCls+"'>✓ "+_ri.label+"</span> log index <code>"+safe(s.log_index)+"</code>"
@@ -2730,7 +2870,7 @@ _BUNDLE_CSS = """
 #: can still embed one) — either way this script never performs a network
 #: request with bundle content in it.
 #:
-#: ``isH64``/``sh``/``safe``/``KNOWN_TYPES``/``parseAac``/``_capMismatched``/
+#: ``isH64``/``sh``/``safe``/``KNOWN_TYPES``/``parseAac``/
 #: ``findChainGaps``/``annotateRecords`` below are a **verbatim port** of the
 #: same-named functions in ``CAPSULE_JS`` (the existing single-capsule verify
 #: page) — copied, not reinvented, because a ledger bundle's ``records`` are
@@ -2866,18 +3006,18 @@ function readAac(data){
     var _actxW=p+"compute_attestation — payload not carried in the record";
     var _actxR="payload carried in fragment; recomputed against committed digest";
     var other=unsupportedFormat(cap)!==null,first=privlog.length;
-    var ai=ca.agent_input_digest||"",aiPre=disclosures.agent_input,aiRev=aiPre!=null;
-    if(isH64(ai)&&addN(ai,"agent_input","agent input "+sh(ai),!aiRev,aiRev?aiPre:null)){
+    var ai=ca.agent_input_digest||"",aiPre=disclosures.agent_input,aiRev=Object.prototype.hasOwnProperty.call(disclosures,"agent_input");
+    if(isH64(ai)&&(addN(ai,"agent_input","agent input "+sh(ai),!aiRev,aiRev?aiPre:null)||aiRev)){
       privlog.push({id:"agent input",type:"agent_input",digest:ai,withheld:!aiRev,isKnown:true,matchOk:null,
                     ctx:aiRev?_actxR:_actxW,_revPayload:aiRev?aiPre:null});addEdge(capId,ai,"attests_over");}
-    var ao=ca.agent_output_digest||"",aoPre=disclosures.agent_output,aoRev=aoPre!=null;
-    if(isH64(ao)&&addN(ao,"agent_output","agent output "+sh(ao),!aoRev,aoRev?aoPre:null)){
+    var ao=ca.agent_output_digest||"",aoPre=disclosures.agent_output,aoRev=Object.prototype.hasOwnProperty.call(disclosures,"agent_output");
+    if(isH64(ao)&&(addN(ao,"agent_output","agent output "+sh(ao),!aoRev,aoRev?aoPre:null)||aoRev)){
       privlog.push({id:"agent output",type:"agent_output",digest:ao,withheld:!aoRev,isKnown:true,matchOk:null,
                     ctx:aoRev?_actxR:_actxW,_revPayload:aoRev?aoPre:null});addEdge(capId,ao,"attests_over");}
     var eff=cap.effect||{},resp=eff.response_digest||"";
     if(isH64(resp)){addArt(resp,"response","response",p+"effect.response_digest");addEdge(capId,resp,"effect_response");}
     (Array.isArray(cap.constraints)?cap.constraints:[]).forEach(function(c){
-      var ev=c.evidence_digest||"",cid=c.id||"constraint";
+      var ev=(c&&c.evidence_digest)||"",cid=c&&typeof c.id==="string"&&c.id||"constraint";
       if(isH64(ev)){addArt(ev,"wicket_manifest","manifest ["+cid+"]",p+"constraints["+cid+"].evidence_digest");addEdge(capId,ev,"commits_to");}
     });
     if(other)privlog.slice(first).forEach(function(e){e.unsupported=true;});
@@ -2912,11 +3052,6 @@ function readAac(data){
   return{nodes:nodes,edges:edges,privlog:privlog,unk:unk,isB:isB};
 }
 
-function _capMismatched(cap){
-  var g=parseAac(cap);
-  return g.privlog.some(function(e){return e.matchOk===false;});
-}
-
 function findChainGaps(capsules){
   /* Unwrap first: a Disclosure-Envelope-wrapped bundle item carries capsule_id
    * and chain nested under "capsule", not at the top level — without this,
@@ -2933,16 +3068,15 @@ function findChainGaps(capsules){
 }
 
 function annotateRecords(capsules,integrity){
-  /* Same unwrap as findChainGaps — _capMismatched still receives the raw
-   * (possibly enveloped) item, since parseAac needs the sibling "disclosures"
-   * key to check revealed-payload digests. */
+  /* Same unwrap as findChainGaps. */
   var caps=capsules.map(unwrapEnvelope);
   var alteredIds={};
   capsules.forEach(function(c,i){
     var cid=idOf(caps[i]);
     if(!isH64(cid))return;
     var idr=integrity&&integrity[i];
-    if(bodyDiffers(idr)||_capMismatched(c))alteredIds[cid]=true;
+    /* a disclosed value that differs leaves the cited body as it was */
+    if(bodyDiffers(idr))alteredIds[cid]=true;
   });
   var byId={};
   caps.forEach(function(c){if(isH64(c.capsule_id))byId[c.capsule_id]=c;});
@@ -3168,7 +3302,7 @@ async function crossCheckSelfReport(bundle,records,integrity,grades){
  * This states, in English, what the records say AND what they don't establish.
  * It never asserts more than the fields carry. */
 function describeBundle(capsules,partial){
-  var caps=capsules.map(unwrapEnvelope).filter(function(c){return c&&c.capsule_id;});
+  var caps=capsules.map(drawn).filter(function(c){return c.capsule_id;});
   if(!caps.length)return null;
   var n=caps.length,parts=[];
 
@@ -3229,18 +3363,17 @@ async function evaluateBundleRitual(records,completeness,crossCheck,integrity,di
   var stages=[],finding=null;
   var alteredIds={},firstMismatch=null,firstMismatchIsBody=false;
   disclosures=disclosures||{};
+  integrity=integrity||await Promise.all(records.map(verifyCapsuleId));
+  await compareDisclosures(records,integrity,disclosures);
   for(var idx=0;idx<records.length;idx++){
-    var c=records[idx];
-    var idr=integrity&&integrity[idx];
-    if(!isH64(c.capsule_id)&&!(idr&&idr.binding))continue;
-    if(idr&&idr.ok===false){
+    var c=unwrapEnvelope(records[idx]);
+    var idr=integrity[idx];
+    if(!isH64(c.capsule_id)&&!idr.binding)continue;
+    if(idr.ok===false){
       alteredIds[c.capsule_id||idr.stated]=true;
       if(!firstMismatch||(firstMismatch.invalid&&!idr.invalid)){firstMismatch=idr;firstMismatchIsBody=true;}
     }
-    var g=await verifyCapsuleDigests(c,disclosures[c.capsule_id]);
-    if(notRun(g)&&integrity&&idr&&idr.ok!==false)integrity[idx]={ok:null,stated:idr.stated,recomputed:null,unchecked:true,binding:idr.binding};
-    var bad=g.privlog.filter(function(e){return e.matchOk===false;});
-    if(bad.length){alteredIds[c.capsule_id||"record "+(idx+1)]=true;if(!firstMismatch){firstMismatch=bad[0];firstMismatchIsBody=false;}}
+    if(idr.differs){alteredIds[c.capsule_id||"record "+(idx+1)]=true;if(!firstMismatch){firstMismatch=idr.differs;firstMismatchIsBody=false;}}
   }
   var unusable=unusableIdDetail(records);
   if(Object.keys(alteredIds).length){
@@ -3262,8 +3395,7 @@ async function evaluateBundleRitual(records,completeness,crossCheck,integrity,di
         meta:"failed stage: digest_mismatch · field group: "+firstMismatch.ctx+" · digest "+firstMismatch.digest.slice(0,8)+"…"};
     }
   }else{
-    stages.push(unusable?{name:"Integrity",status:"fail",detail:unusable}:
-      notComparedStage(integrity)||{name:"Integrity",status:"pass",detail:"every record matches its fingerprint"});
+    stages.push(unusable?{name:"Integrity",status:"fail",detail:unusable}:unfailedIntegrityStage(records,integrity));
   }
   if(unusable&&Object.keys(alteredIds).length)stages[0].detail+=" · "+unusable;
 
@@ -3318,7 +3450,7 @@ async function buildBundlePrivlog(records,disclosures){
   var rows=[];
   disclosures=disclosures||{};
   for(var i=0;i<records.length;i++){
-    var g=await verifyCapsuleDigests(records[i],disclosures[idOf(records[i])]);
+    var g=await checkRecordDisclosures(records[i],disclosures);
     g.privlog.forEach(function(e){
       rows.push({record_index:i,capsule_id:idOf(records[i]),entry:e});
     });
@@ -3392,33 +3524,40 @@ function renderRecordsTable(records,integrity,bundle,grades){
   var notes=annotateRecords(records,integrity);
   // Render the records as a PROVENANCE TREE from the bundle root, following each
   // record's references[] (acted_on) and chain parent, rather than a flat list.
-  var byId=Object.create(null),noteFor=Object.create(null);
+  var views=records.map(drawn);
+  var byId=Object.create(null),noteFor=Object.create(null),chosen=Object.create(null);
   var rowNotes=records.map(function(cap,i){
     var idr=integrity&&integrity[i];
     if(lacksUsableId(unwrapEnvelope(cap)))return NO_ID_NOTE;
-    return (_capMismatched(cap)?MISMATCH_NOTE:integrityNote(idr))||rowNote(grades[i],notes[i].citesAltered);
+    return integrityNote(idr)||rowNote(grades[i],notes[i].citesAltered);
   });
   /* Two records may state one id: each keeps its own note. */
   var copies=Object.create(null);
   records.forEach(function(cap,i){
-    (copies[idOf(cap)]=copies[idOf(cap)]||[]).push(i);
+    var id=idOf(views[i]);
+    (copies[id]=copies[id]||[]).push(i);
   });
   Object.keys(copies).forEach(function(id){
     var own=copies[id];
-    /* the tree's type and references come from a copy that is its id's content */
-    var sound=own.filter(function(i){return[MISMATCH_NOTE,INVALID_NOTE,FORMAT_NOTE,UNCHECKED_NOTE,NO_ID_NOTE].indexOf(rowNotes[i])<0;});
-    byId[id]=records[sound.length?sound[0]:own[0]];
+    /* the tree's type and references come from a copy whose body is its id's
+     * content, whatever was disclosed beside it; failing that, one this page
+     * could not compare, before one that differs */
+    var body=function(i){var r=integrity&&integrity[i];return!r||bodyVerdict(r)===true?0:bodyVerdict(r)===false?2:1;};
+    var sound=own.slice().sort(function(a,b){return body(a)-body(b);});
+    chosen[id]=sound[0];
+    byId[id]=views[chosen[id]];
     noteFor[id]=own.length===1?rowNotes[own[0]]:
-      own.map(function(i){return "record "+(i+1)+" "+safe(records[i].action_type||"")+": "+rowNotes[i];}).join("; ");
+      own.map(function(i){return "record "+(i+1)+" "+safe(views[i].action_type||"")+": "+rowNotes[i];}).join("; ");
   });
-  var disc=(bundle&&bundle.disclosures)||{};
   function kindOf(id){
-    var ai=(disc[id]||{}).agent_input,sv=(ai&&ai.spec_version)||"";
+    var r=byId[id]&&integrity&&integrity[chosen[id]];
+    var ai=r&&bodyVerdict(r)===true&&r.matched&&r.matched.agent_input?r.matched.agent_input.value:null;
+    var sv=ai&&typeof ai.spec_version==="string"?ai.spec_version:"";
     return sv.indexOf("evaluation-summary")===0?"aggregate":sv.indexOf("evaluation-report")===0?"report":byId[id]?"interaction":"missing";
   }
   function children(id){
     var c=byId[id];if(!c)return [];var kids=[];
-    (Array.isArray(c.references)?c.references:[]).forEach(function(r){if(r&&typeof r.digest==="string"&&r.type==="agent-action-capsule")kids.push(r.digest);});
+    (c.references||[]).forEach(function(r){if(r.digest&&r.type==="agent-action-capsule")kids.push(r.digest);});
     if(c.chain&&c.chain.parent_capsule_id)kids.push(c.chain.parent_capsule_id);
     return kids;
   }
@@ -3435,7 +3574,7 @@ function renderRecordsTable(records,integrity,bundle,grades){
   }
   function flat(indexes){
     return "<ul class='records-tree'>"+indexes.map(function(i){
-      var cap=records[i];
+      var cap=views[i];
       return "<li><code>"+safe(idOf(cap).slice(0,16))+"…</code> <span class='rt-at'>"+safe(cap.action_type||"")+"</span> <span class='rt-note'>"+rowNotes[i]+"</span></li>";
     }).join("")+"</ul>";
   }
@@ -3444,7 +3583,7 @@ function renderRecordsTable(records,integrity,bundle,grades){
   if(root&&byId[root]){
     var seen=Object.create(null);
     var html="<ul class='records-tree'>"+node(root,seen)+"</ul>";
-    var outside=all.filter(function(i){return !seen[idOf(records[i])];});
+    var outside=all.filter(function(i){return !seen[idOf(views[i])];});
     if(outside.length)html+="<p class='rt-cycle'>Not reached from the root:</p>"+flat(outside);
     el.innerHTML=html;
   }else{
@@ -3551,10 +3690,17 @@ function permalinkBase(){
   return location.origin+location.pathname;
 }
 
-function refuseBundle(why){
+var UNREADABLE_BUNDLE="this page could not read it.";
+/* detail: the technical cause, kept out of the line and behind "more". */
+function refuseBundle(why,detail){
   var err=$("parseErr");
   if(!err)return;
   err.textContent="Bundle not loaded: "+why;
+  if(detail&&err.appendChild){
+    var more=document.createElement("details"),summary=document.createElement("summary"),text=document.createElement("div");
+    summary.textContent="more";text.textContent=String(detail.message||detail);
+    if(more.appendChild){more.appendChild(summary);more.appendChild(text);err.appendChild(more);}
+  }
   if(err.scrollIntoView)err.scrollIntoView({block:"center"});
 }
 
@@ -3589,7 +3735,8 @@ async function loadBundle(data,fragmentB64u,ticket){
       (v2?"":" · range "+range[0]+"–"+range[1]+
       " · checkpoint #"+(ckpt.tree_size!=null?ckpt.tree_size:"?"));
   }catch(ex){
-    if(seq===_inputSeq)refuseBundle(ex.message);
+    console.error("bundle not checked",ex);
+    if(seq===_inputSeq)refuseBundle(UNREADABLE_BUNDLE,ex);
     return;
   }
   if(seq<_acceptedSeq)return;
@@ -3608,7 +3755,8 @@ async function loadBundle(data,fragmentB64u,ticket){
   }catch(ex){
     mounts.forEach(function(m,i){m.innerHTML=before[i];});
     if(section)section.style.display=shown;
-    if(seq===_inputSeq)refuseBundle(ex.message);
+    console.error("bundle not drawn",ex);
+    if(seq===_inputSeq)refuseBundle(UNREADABLE_BUNDLE,ex);
     return;
   }
   _acceptedSeq=seq;
