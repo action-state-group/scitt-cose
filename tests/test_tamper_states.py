@@ -120,7 +120,7 @@ def test_witness_downgrade_is_skip_not_fail():
         assert _stage(summary.stages, name).status == "pass"
     auth = _stage(summary.stages, "Authenticity")
     assert auth.status == "skip"  # verifies, but only against a self-asserted key
-    assert auth.detail == aac.AUTHENTICITY_SELF_ASSERTED_DETAIL
+    assert auth.detail == aac.UNBOUND_STATEMENT_DETAIL
     w = _stage(summary.stages, "Witness")
     assert w.status == "skip"  # unreached witnesses are never disproven
     assert "1 of 3" in w.detail
@@ -218,7 +218,7 @@ def test_offline_pass_verifies_locally_witness_skipped_not_failed():
         assert _stage(summary.stages, name).status == "pass"
     auth = _stage(summary.stages, "Authenticity")
     assert auth.status == "skip"  # verifies, but only against a self-asserted key
-    assert auth.detail == aac.AUTHENTICITY_SELF_ASSERTED_DETAIL
+    assert auth.detail == aac.UNBOUND_STATEMENT_DETAIL
     w = _stage(summary.stages, "Witness")
     assert w.status == "skip"
     assert "unreachable" in w.detail
@@ -255,8 +255,8 @@ def test_authenticity_self_asserted_verifying_signature_is_skip_not_pass():
     stage = aac._check_authenticity(bundle)
     assert stage.status == "skip"
     assert stage.status != "pass"
-    assert stage.detail == aac.AUTHENTICITY_SELF_ASSERTED_DETAIL
-    assert "not who signed them" in stage.detail
+    assert stage.detail == aac.UNBOUND_STATEMENT_DETAIL
+    assert "cannot tell whether it is about the record shown" in stage.detail
 
 
 def test_authenticity_skip_when_no_signature_present():

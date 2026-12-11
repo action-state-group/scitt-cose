@@ -430,36 +430,10 @@ AUTHENTICITY_SELF_ASSERTED_DETAIL = (
 )
 
 
-FOREIGN_STATEMENT_DETAIL = "a signed statement verifies, but what it signed is not the record shown"
 UNBOUND_STATEMENT_DETAIL = (
     "not checked — a signed statement verifies, but this page cannot tell whether it is about the record shown"
+    " (this page cannot compute the capsule_id to compare)"
 )
-_CAPSULE_JSON_TYPE = "application/vnd.agent-action-capsule+json"
-
-
-def _statement_signs_record(parsed: dict, capsule: dict) -> bool | None:
-    """Whether a verified statement signed the record it came with: ``None``
-    when that cannot be told here. As the page's ``statementSignsRecord()``,
-    except that a capsule-id payload is "cannot tell": there is no RFC 8785
-    recompute here to compare it with."""
-    content_type = parsed.get("content_type")
-    if not isinstance(content_type, str) or (
-        content_type != "application/json" and content_type.split(";")[0].strip() != _CAPSULE_JSON_TYPE
-    ):
-        return None
-
-    def unique(pairs):
-        if len({k for k, _ in pairs}) != len(pairs):
-            raise ValueError("an object names one key twice")
-        return dict(pairs)
-
-    try:
-        signed = json.loads(parsed["payload"].decode("utf-8"), object_pairs_hook=unique)
-        body = {k: v for k, v in _unwrap(capsule).items() if k != "signed_statement"}
-        # dumps tells 1, 1.0 and true apart, which == does not
-        return json.dumps(signed, sort_keys=True) == json.dumps(body, sort_keys=True)
-    except (ValueError, TypeError, KeyError, AttributeError, RecursionError):
-        return None
 
 
 def _check_authenticity(capsules: list[dict]) -> RitualStage:
@@ -482,7 +456,12 @@ def _check_authenticity(capsules: list[dict]) -> RitualStage:
     but that tier has no data source yet (tracked as a separate, later task) —
     so a verified signature can only ever land in the middle tier here.
     """
-    sidecars = [c.get("signed_statement") for c in capsules if c.get("signed_statement")]
+    # a Disclosure Envelope may carry a statement, and so may the record in it
+    sidecars = []
+    for c in capsules:
+        inner = _unwrap(c)
+        sidecars += [x["signed_statement"] for x in ([c] if inner is c else [c, inner])
+                     if isinstance(x, dict) and x.get("signed_statement")]
     if not sidecars:
         return RitualStage(
             "Authenticity", "skip", "not checked — no signed statement provided for this bundle"
@@ -493,9 +472,7 @@ def _check_authenticity(capsules: list[dict]) -> RitualStage:
     from scitt_cose.statement import parse_signed_statement
 
     not_checked: str | None = None
-    foreign = unbound = False
-    for capsule in (c for c in capsules if c.get("signed_statement")):
-        sc = capsule["signed_statement"]
+    for sc in sidecars:
         try:
             stmt_bytes = base64.b64decode(sc.get("statement_b64", ""))
             # An ML-DSA statement this backend cannot verify is "not checked",
@@ -510,18 +487,13 @@ def _check_authenticity(capsules: list[dict]) -> RitualStage:
             parsed = parse_signed_statement(stmt_bytes, public_key_pem=pub_bytes)
             if parsed.get("signature_verified") is not True:
                 return RitualStage("Authenticity", "fail", "at least one signature did not verify")
-            signs = _statement_signs_record(parsed, capsule)
-            foreign = foreign or signs is False
-            unbound = unbound or signs is None
         except Exception:  # noqa: BLE001 - malformed sidecar counts as a fail, not a crash
             return RitualStage("Authenticity", "fail", "at least one signature did not verify")
-    if foreign:
-        return RitualStage("Authenticity", "fail", FOREIGN_STATEMENT_DETAIL)
     if not_checked:
         return RitualStage("Authenticity", "skip", f"not checked — {not_checked}")
-    if unbound:
-        return RitualStage("Authenticity", "skip", UNBOUND_STATEMENT_DETAIL)
-    return RitualStage("Authenticity", "skip", AUTHENTICITY_SELF_ASSERTED_DETAIL)
+    # Whether a statement is about its record takes an RFC 8785 recompute of
+    # the capsule_id, which this mirror does not have: the page does that.
+    return RitualStage("Authenticity", "skip", UNBOUND_STATEMENT_DETAIL)
 
 
 #: RECEIPT grade (register row 5) -> its rendered word — words, not codes,

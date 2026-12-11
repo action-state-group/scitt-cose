@@ -28,10 +28,11 @@ All notable changes to this project will be documented in this file.
   where the result depended on the browser. They no longer need Ed25519 in the
   browser.
 - **Hosted pages: a signed statement must be about the record shown** (#174).
-  A statement that verifies but signed something else now fails Authenticity.
-  One whose content type the page cannot compare with the record reads "not
-  checked". Before, any verifying statement attached to a record was reported
-  as that record's.
+  The page compares `capsule_id`s, computed from the signed content and from
+  the record shown. A statement that verifies but signed another record now
+  fails Authenticity; where either id cannot be computed the row reads "not
+  checked" and says why. Before, any verifying statement attached to a record
+  was reported as that record's.
 - **Hosted `/verify` base64** (#141). `statement_b64` and `receipt_b64` take the
   standard or the URL-safe alphabet, with or without padding. Anything else,
   a mix of the two included, is now HTTP 400 naming the field, where it was

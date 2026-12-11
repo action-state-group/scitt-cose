@@ -501,7 +501,7 @@ def test_an_input_refused_while_being_checked_leaves_the_load_in_flight_alone(tm
 def test_a_bundle_that_cannot_be_drawn_leaves_the_page_as_it_was(tmp_path):
     page = _loads(tmp_path, {"paste": OLDER}, COPY, {"snapshot": True}, {"breakDraw": True}, {"paste": NEWER}, COPY)
     before = page["snapshots"][0]
-    assert page["parseErr"] == "Bundle not loaded: it holds a value this page cannot read."
+    assert page["parseErr"] == "Bundle not loaded: this page could not read it."
     for key in (*[i for i in LOAD_IDS if i != "parseErr"], "url", "copied"):
         assert page[key] == before[key], key
 

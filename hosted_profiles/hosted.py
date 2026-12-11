@@ -857,11 +857,11 @@ async function checkRecordDisclosures(item,table){
 async function compareDisclosures(records,integrity,table){
   for(var i=0;i<records.length;i++){
     var g=await checkRecordDisclosures(records[i],table);
-    var idr=integrity[i];
+    var idr=integrity[i],body=idr.ok;
     if(notRun(g)&&idr.ok!==false)idr={ok:null,stated:idr.stated,recomputed:null,unchecked:true,binding:idr.binding};
     var matched={};
     g.privlog.forEach(function(e){if(e.matchOk===true)matched[e.type]={value:e._revPayload};});
-    integrity[i]=Object.assign({},idr,{differs:g.privlog.filter(function(e){return e.matchOk===false;})[0]||null,
+    integrity[i]=Object.assign({},idr,{body:body,differs:g.privlog.filter(function(e){return e.matchOk===false;})[0]||null,
       uncommitted:g.uncommitted||0,matched:matched});
   }
 }
@@ -882,6 +882,8 @@ function unfailedIntegrityStage(records,integrity){
   return{name:"Integrity",status:"pass",detail:"every record matches its fingerprint"};
 }
 
+/* The body's own verdict, whatever its disclosures came to. */
+function bodyVerdict(r){return r.body!==undefined?r.body:r.ok;}
 var SIGNATURE_ROW={
   unsigned:"– unsigned, not verified evidence",
   invalid:"✕ producer signature does not verify, not verified evidence",
@@ -920,7 +922,7 @@ var NOT_COUNTED={
   invalid:["has a producer signature that does not verify","have a producer signature that does not verify"],
   unchecked:["has a producer signature this page could not check","have a producer signature this page could not check"],
   mismatch:["does not match its capsule_id","do not match their capsule_id"],
-  disclosure:["discloses a value that does not match its committed digest","disclose a value that does not match its committed digest"],
+  disclosure:null, /* worded in summarizeBundle */
   format:["uses a format this page does not support","use a format this page does not support"],
   invalid_record:["is not a valid record","are not valid records"],
   uncompared:["could not be compared with its capsule_id","could not be compared with their capsule_id"],
@@ -942,6 +944,9 @@ function summarizeBundle(records,grades,integrity){
   });
   var lines=Object.keys(NOT_COUNTED).filter(function(g){return left[g];}).map(function(g){
     var n=left[g].length;
+    if(g==="disclosure")return n+(n===1?" record discloses a value that does not match its committed digest and is":
+      " records disclose values that do not match their committed digests and are")+
+      " left out of "+(counted.length?"the counts above":"this summary's counts")+": "+left[g].join(", ")+".";
     return n+" record"+(n===1?" "+NOT_COUNTED[g][0]+" and is":"s "+NOT_COUNTED[g][1]+" and are")+
       " not counted: "+left[g].join(", ")+".";
   });
@@ -996,10 +1001,8 @@ var _MM_PINNED_DIGESTS=[
  * as 1, so every object the page parses keeps a twin holding the source text:
  * each string prefixed "s", each number a string prefixed "n". */
 var _jsonTwins=new WeakMap();
-/* Objects from a source text in which some object names one key twice: which
- * value a reader takes then depends on the reader. */
-var _jsonRepeated=new WeakSet();
-/* For text JSON.parse accepts. */
+/* Whether some object in the text names one key twice, so that which value a
+ * reader takes depends on the reader. For text JSON.parse accepts. */
 function repeatsKey(text){
   var open=[],string=null,marks=/["{}\[\]:]/g,m;
   while((m=marks.exec(text))){
@@ -1020,7 +1023,6 @@ function repeatsKey(text){
 }
 function parsePageJson(text){
   var value=JSON.parse(text);
-  var repeated=repeatsKey(text);
   /* one short token at a time: a regex matching a whole string overflows on a
    * large one */
   var inString=false;
@@ -1033,7 +1035,6 @@ function parsePageJson(text){
     var pair=todo.pop(),v=pair[0],t=pair[1];
     if(!v||typeof v!=="object")continue;
     _jsonTwins.set(v,t);
-    if(repeated)_jsonRepeated.add(v);
     Object.keys(v).forEach(function(k){todo.push([v[k],t[Array.isArray(v)?k:"s"+k]]);});
   }
   return value;
@@ -1573,7 +1574,10 @@ function _cborDecode(bytes,offset){
   if(major===5){
     lr=_cborReadLen(view,offset,ai);len=lr[0];offset=lr[1];
     var m=new Map();
-    for(var j=0;j<len;j++){var kr=_cborDecode(bytes,offset);offset=kr.next;var vr=_cborDecode(bytes,offset);offset=vr.next;
+    for(var j=0;j<len;j++){var keyType=bytes[offset]>>5;
+      /* a COSE label is an integer or text: a float 3.0 is not label 3 */
+      if(keyType!==0&&keyType!==1&&keyType!==3)throw new Error("cbor: a map key is not an integer or text");
+      var kr=_cborDecode(bytes,offset);offset=kr.next;var vr=_cborDecode(bytes,offset);offset=vr.next;
       if(m.has(kr.value))throw new Error("cbor: a map names one key twice");
       m.set(kr.value,vr.value);}
     return{value:m,next:offset};
@@ -1727,43 +1731,42 @@ function _rawEd25519Key(pem){
   return der.subarray(12);
 }
 
-/* What a verified statement signed, against the record it came with. The
- * content type is under the signature, and says how the record was signed. */
+/* Whether a verified statement is about the record it came with: both name a
+ * capsule_id, which is the format's own meaning of "the same record". The
+ * content type is under the signature, and says what was signed. */
 var CAPSULE_ID_TYPE="application/agent-action-capsule-id";
 var CAPSULE_JSON_TYPE="application/vnd.agent-action-capsule+json";
 var FOREIGN_STATEMENT_DETAIL="a signed statement verifies, but what it signed is not the record shown";
 var UNBOUND_STATEMENT_DETAIL="not checked — a signed statement verifies, but this page cannot tell whether it is about the record shown";
-/* The record as given, without the statement it travels with, in one spelling:
- * keys sorted and each number as its source wrote it. */
-function _signedBodyText(value){
-  var twin=value&&typeof value==="object"&&_jsonTwins.get(value);
-  if(!twin)twin=_jsonTwins.get(parsePageJson(JSON.stringify(value)));
-  if(!twin)return null;
-  var body=Array.isArray(twin)?twin:Object.fromEntries(Object.entries(twin).filter(function(e){return e[0]!=="ssigned_statement";}));
-  return _canonicalTwin(body);
+var UNBOUND_REASONS={
+  type:" (its content type is not one this page reads)",
+  repeated:" (it repeats a JSON key)",
+  id:" (this page cannot compute the capsule_id to compare)"
+};
+/* The id of a record's content, leaving out the statement it travels with.
+ * fromEntries keeps a member named __proto__, which assignment would drop. */
+async function _contentId(record){
+  var body=Object.fromEntries(Object.entries(record).filter(function(e){return e[0]!=="signed_statement";}));
+  return AacCrypto.computeCapsuleId(body);
 }
-/* true: the statement signed this record; false: it signed something else;
- * null: this page cannot tell. */
+/* "same", "other", or the UNBOUND_REASONS key saying why this page cannot tell. */
 async function statementSignsRecord(statementBytes,item){
   try{
     var parts=_cborDecode(statementBytes,0).value.value;
-    var type=_cborDecode(parts[0],0).value.get(3),payload=parts[2];
-    var record=unwrapEnvelope(item);
-    if(typeof type!=="string"||_jsonRepeated.has(item)||_jsonRepeated.has(record))return null;
+    var type=_cborDecode(parts[0],0).value.get(3),payload=parts[2],signed;
     if(type===CAPSULE_ID_TYPE){
-      /* the id of the body as it is, not the one it states */
-      var body=Object.assign({},record);delete body.signed_statement;
-      var id=await AacCrypto.computeCapsuleId(body);
-      return payload.length===32&&Array.from(payload,function(b){return(b+256).toString(16).slice(1);}).join("")===id;
-    }
-    if(type!=="application/json"&&type.split(";")[0].trim()!==CAPSULE_JSON_TYPE)return null;
-    var text=new TextDecoder("utf-8",{fatal:true}).decode(payload);
-    var signed=parsePageJson(text);
-    if(!signed||typeof signed!=="object"||_jsonRepeated.has(signed))return signed&&typeof signed==="object"?null:false;
-    return _signedBodyText(signed)===_signedBodyText(record);
+      signed=Array.from(payload,function(b){return(b+256).toString(16).slice(1);}).join("");
+    }else if(typeof type==="string"&&(type==="application/json"||type.split(";")[0].trim()===CAPSULE_JSON_TYPE)){
+      var text=new TextDecoder("utf-8",{fatal:true}).decode(payload);
+      var value=JSON.parse(text);
+      if(repeatsKey(text))return "repeated";
+      signed=await _contentId(value);
+    }else return "type";
+    /* the id of the body as it is, not the one it states */
+    return signed===await _contentId(unwrapEnvelope(item))?"same":"other";
   }catch(ex){
     console.error("statement not compared with its record",ex);
-    return null;
+    return "id";
   }
 }
 
@@ -1783,10 +1786,17 @@ async function statementSignsRecord(statementBytes,item){
  * only when its backend lacks ML-DSA); this browser check never verifies it
  * and always says so. */
 async function checkAuthenticity(capsules){
-  var carriers=capsules.filter(function(c){return c&&c.signed_statement;});
-  var sidecars=carriers.map(function(c){return c.signed_statement;});
+  /* a Disclosure Envelope may carry a statement, and so may the record in it */
+  var carriers=[],sidecars=[];
+  capsules.forEach(function(c){
+    if(!c)return;
+    var inner=unwrapEnvelope(c);
+    [c.signed_statement,inner!==c?inner.signed_statement:undefined].forEach(function(sc){
+      if(sc){carriers.push(c);sidecars.push(sc);}
+    });
+  });
   if(!sidecars.length)return{status:"skip",detail:"not checked — no signed statement provided for this bundle"};
-  var mlDsaNotChecked=false,foreign=false,unbound=false;
+  var mlDsaNotChecked=false,foreign=false,unbound=null;
   for(var i=0;i<sidecars.length;i++){
     var sc=sidecars[i]||{};
     try{
@@ -1802,15 +1812,15 @@ async function checkAuthenticity(capsules){
       var ok=await verifyStatementEd25519(stmtBytes,sc.pubkey_pem);
       if(!ok)throw new Error("signature did not verify");
       var signs=await statementSignsRecord(stmtBytes,carriers[i]);
-      if(signs===false)foreign=true;
-      else if(signs===null)unbound=true;
+      if(signs==="other")foreign=true;
+      else if(signs!=="same")unbound=unbound||signs;
     }catch(ex){
       return{status:"fail",detail:"at least one signature did not verify"};
     }
   }
   if(foreign)return{status:"fail",detail:FOREIGN_STATEMENT_DETAIL};
   if(mlDsaNotChecked)return{status:"skip",detail:ML_DSA_NOT_CHECKED_DETAIL};
-  if(unbound)return{status:"skip",detail:UNBOUND_STATEMENT_DETAIL};
+  if(unbound)return{status:"skip",detail:UNBOUND_STATEMENT_DETAIL+UNBOUND_REASONS[unbound]};
   return{status:"skip",
     detail:"signature verifies against a key supplied with the record — this shows the bytes are unaltered since signing, not who signed them"};
 }
@@ -2303,7 +2313,7 @@ function drawAnchorBanner(){
       return;
     }
     if(results.some(function(r){return r.differs;})){
-      _showBanner("anchor-fail","<span class='anchor-fail'>✕ DISCLOSED VALUE MISMATCH</span> — a value disclosed for this record is not the one it committed");
+      _showBanner("anchor-fail","<span class='anchor-fail'>✕ DISCLOSED VALUE MISMATCH</span> — a value disclosed for this record is not the one it committed to");
       return;
     }
     var other=results.filter(function(r){return r.unsupported!=null;})[0];
@@ -2329,7 +2339,7 @@ function drawAnchorBanner(){
       return;
     }
     if(results.some(function(r){return r.uncommitted;})){
-      _showBanner("anchor-offline","<span class='anchor-offline'>In the anchor log, not fully checked here</span> — log index <code>"+safe(s.log_index)+"</code> holds the id in this address, but a value disclosed for this record was not compared");
+      _showBanner("anchor-offline","<span class='anchor-offline'>In the anchor log, not fully checked here</span> — log index <code>"+safe(s.log_index)+"</code> holds the id in this address, but a value disclosed for this record has no committed digest to compare it with");
       return;
     }
     _showBanner(_ri.cls,"<span class='"+_ri.innerCls+"'>✓ "+_ri.label+"</span> log index <code>"+safe(s.log_index)+"</code>"
@@ -3527,7 +3537,7 @@ function renderRecordsTable(records,integrity,bundle,grades){
     /* the tree's type and references come from a copy whose body is its id's
      * content, whatever was disclosed beside it; failing that, one this page
      * could not compare, before one that differs */
-    var body=function(i){var r=integrity&&integrity[i];return!r||r.ok===true?0:r.ok===false?2:1;};
+    var body=function(i){var r=integrity&&integrity[i];return!r||bodyVerdict(r)===true?0:bodyVerdict(r)===false?2:1;};
     var sound=own.slice().sort(function(a,b){return body(a)-body(b);});
     chosen[id]=sound[0];
     byId[id]=views[chosen[id]];
@@ -3536,7 +3546,7 @@ function renderRecordsTable(records,integrity,bundle,grades){
   });
   function kindOf(id){
     var r=byId[id]&&integrity&&integrity[chosen[id]];
-    var ai=r&&r.ok===true&&r.matched&&r.matched.agent_input?r.matched.agent_input.value:null;
+    var ai=r&&bodyVerdict(r)===true&&r.matched&&r.matched.agent_input?r.matched.agent_input.value:null;
     var sv=ai&&typeof ai.spec_version==="string"?ai.spec_version:"";
     return sv.indexOf("evaluation-summary")===0?"aggregate":sv.indexOf("evaluation-report")===0?"report":byId[id]?"interaction":"missing";
   }
@@ -3675,11 +3685,17 @@ function permalinkBase(){
   return location.origin+location.pathname;
 }
 
-var UNREADABLE_BUNDLE="it holds a value this page cannot read.";
-function refuseBundle(why){
+var UNREADABLE_BUNDLE="this page could not read it.";
+/* detail: the technical cause, kept out of the line and behind "more". */
+function refuseBundle(why,detail){
   var err=$("parseErr");
   if(!err)return;
   err.textContent="Bundle not loaded: "+why;
+  if(detail&&err.appendChild){
+    var more=document.createElement("details"),summary=document.createElement("summary"),text=document.createElement("div");
+    summary.textContent="more";text.textContent=String(detail.message||detail);
+    if(more.appendChild){more.appendChild(summary);more.appendChild(text);err.appendChild(more);}
+  }
   if(err.scrollIntoView)err.scrollIntoView({block:"center"});
 }
 
@@ -3715,7 +3731,7 @@ async function loadBundle(data,fragmentB64u,ticket){
       " · checkpoint #"+(ckpt.tree_size!=null?ckpt.tree_size:"?"));
   }catch(ex){
     console.error("bundle not checked",ex);
-    if(seq===_inputSeq)refuseBundle(UNREADABLE_BUNDLE);
+    if(seq===_inputSeq)refuseBundle(UNREADABLE_BUNDLE,ex);
     return;
   }
   if(seq<_acceptedSeq)return;
@@ -3735,7 +3751,7 @@ async function loadBundle(data,fragmentB64u,ticket){
     mounts.forEach(function(m,i){m.innerHTML=before[i];});
     if(section)section.style.display=shown;
     console.error("bundle not drawn",ex);
-    if(seq===_inputSeq)refuseBundle(UNREADABLE_BUNDLE);
+    if(seq===_inputSeq)refuseBundle(UNREADABLE_BUNDLE,ex);
     return;
   }
   _acceptedSeq=seq;

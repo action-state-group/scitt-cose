@@ -848,8 +848,8 @@ def test_a_disclosure_with_no_committed_digest_is_not_checked(tmp_path, disclosu
 def test_a_signed_record_with_a_differing_disclosure_is_left_out_of_the_summary(tmp_path):
     for page in _both(tmp_path, SIGNED, {"agent_input": "another payload"}):
         assert _row(page, "Integrity")[0] == "fail"
-        assert ("1 record discloses a value that does not match its committed digest and is not counted: "
-                + SIGNED["capsule_id"][:16]) in page["ritualMount"]
+        assert ("1 record discloses a value that does not match its committed digest and is left out of "
+                "this summary&#39;s counts: " + SIGNED["capsule_id"][:16]) in page["ritualMount"].replace("'", "&#39;")
 
 
 def test_a_binding_whose_terms_differ_fails_integrity(tmp_path):
