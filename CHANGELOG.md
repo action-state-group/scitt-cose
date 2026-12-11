@@ -6,6 +6,17 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- **`/bundle` Cross-check** (#155). It now compares the verification report the
+  bundle carries only with what the page recomputes itself, each signed record's
+  `capsule_id`, and counts only the records it compared. A record the report
+  marks as failing is listed apart, and with nothing to compare the stage is
+  skipped, not passed. It no longer calls that report the producer's.
+- **Summary note** (#155). The line under "What these records say" is now in
+  plain words.
+- **Python ritual** (#155). `hosted_profiles.aac.evaluate_ritual` fails
+  Integrity, naming the record, when a `capsule_id` is missing or not 64 hex,
+  and `annotate_records` no longer marks that record "verifies" or raises on a
+  non-string id.
 - **Verification pages** (#152). On `/v/<id>`, every paste now redraws the check
   panel for the pasted record, and the Witness row uses the anchor's answer only
   for the URL's own record. On `/v/<id>` and `/bundle`, Integrity now fails,

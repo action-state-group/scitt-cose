@@ -64,7 +64,7 @@ async function main() {
       result = await checkCompleteness(op.bundle);
       break;
     case "crossCheckSelfReport":
-      result = await crossCheckSelfReport(op.bundle, op.records);
+      result = await crossCheckSelfReport(op.bundle, op.records, op.integrity, op.grades);
       break;
     case "evaluateBundleRitual":
       result = await evaluateBundleRitual(op.records, op.completeness, op.crossCheck, op.integrity, op.disclosures);

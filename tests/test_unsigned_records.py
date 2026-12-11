@@ -218,7 +218,7 @@ def test_a_partial_summary_says_its_claims_cover_the_counted_records(tmp_path):
     accepted = {**_unsigned(), "disposition": {"decision": "accept"}, "assurance": {"attestation_mode": "self_attested"}}
     script = (
         "const vm=require('vm');const src=require('fs').readFileSync(0,'utf8');"
-        "const from=src.indexOf('function describeBundle'),end='did not check\\\"};\\n}',to=src.indexOf(end,from)+end.length;"
+        "const from=src.indexOf('function describeBundle'),end='check of its own\\\"};\\n}',to=src.indexOf(end,from)+end.length;"
         "const f=vm.runInNewContext('function unwrapEnvelope(c){return c}'+src.slice(from,to)+';describeBundle');"
         "console.log(f(JSON.parse(process.argv[1]),true).text)"
     )
@@ -289,3 +289,14 @@ def test_a_browser_that_cannot_verify_says_not_checked_on_the_witness_card(tmp_p
     page = _open(tmp_path, HOSTED, bundle=FIXTURE, ids=[*IDS, "witnessMount"], **{runtime: True})
     assert "Checkpoint signature not checked" in page["witnessMount"]
     assert "FAILED" not in page["witnessMount"] and "does not verify" not in page["witnessMount"]
+
+
+@pytest.mark.parametrize("record, ok, status", [
+    (SIGNED, True, "pass"),
+    ({**SIGNED, "capsule_id": "d" * 64}, True, "fail"),  # signed; the id alone was swapped
+    (SIGNED, False, "skip"),
+    (_unsigned(), True, "skip"),
+])
+def test_the_page_draws_the_cross_check_verdict(tmp_path, record, ok, status):
+    bundle = {**_bundle(record), "verification": {record["capsule_id"]: {"ok": ok}}}
+    assert _row(_open(tmp_path, HOSTED, bundle=bundle), "Cross-check")[0] == status

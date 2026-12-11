@@ -8,7 +8,7 @@ Acceptance cases (see the task brief):
 2. Completeness certificate: absent -> honest "skip", never a fabricated
    pass; present+genuine -> "pass"; present+corrupted -> "fail" (mutant test).
 3. Every record's own structural integrity is checked independently of the
-   bundle producer's self-reported ``verification`` field (cross-check).
+   ``verification`` report the bundle carries (cross-check).
 4. Both delivery modes (hosted route, offline self-contained file) render
    from the exact same ``BUNDLE_JS``/``MMR_JS`` — checked by asserting the
    offline shell inlines the identical script bodies the hosted routes serve.
@@ -95,7 +95,7 @@ def test_bundle_js_shared_helpers_match_capsule_js():
     # describeBundle — the plain-language summary makes user-facing claims about
     # what records say; two independently-maintained copies would let the capsule
     # and bundle surfaces describe the same bundle differently.
-    describe_end = 'meta:"plain-language summary of the fields carried; it makes no claim the ritual did not check"};\n}'
+    describe_end = 'meta:"plain-language summary of the fields carried; it adds no check of its own"};\n}'
     assert _slice_between(CAPSULE_JS, "function describeBundle(capsules,partial){", describe_end) == _slice_between(
         BUNDLE_JS, "function describeBundle(capsules,partial){", describe_end
     )
@@ -427,25 +427,111 @@ def test_completeness_fails_on_replaced_interior_record(js_paths):
     assert got["status"] == "fail", got
 
 
+SIGNED = json.loads((HERE / "fixtures" / "witness" / "v2-bundle.json").read_text())["records"][0]
+# The producer signature covers the body, not the stated id, so swapping the id
+# leaves a signed record whose recomputed capsule_id differs.
+SWAPPED = {**SIGNED, "capsule_id": "d" * 64}
+
+
+def _cross_check(js_paths, records, report, **extra):
+    bundle = {"verification": report, **extra}
+    return _run_js(js_paths, {"fn": "crossCheckSelfReport", "bundle": bundle, "records": records})
+
+
+def _report(record, ok):
+    return {record["capsule_id"]: {"ok": ok, "findings": []}}
+
+
 @pytestmark_node
-def test_cross_check_flags_producer_disagreement(js_paths):
-    # producer claims ok=True but the capsule's own committed digest doesn't match --
-    # our independent recompute must catch this and flag the disagreement.
-    tampered = json.loads(json.dumps(CAPSULE_A))
-    tampered["model_attestation"]["compute_attestation"]["agent_input_digest"] = "c" * 64
-    bundle = {
-        "verification": {tampered["capsule_id"]: {"ok": True, "findings": []}},
-        "disclosures": {tampered["capsule_id"]: {"agent_input": "not the preimage"}},
-    }
-    got = _run_js(js_paths, {"fn": "crossCheckSelfReport", "bundle": bundle, "records": [tampered]})
+def test_cross_check_fails_when_a_record_reported_ok_does_not_match_its_id(js_paths):
+    got = _cross_check(js_paths, [SWAPPED], _report(SWAPPED, True))
     assert got["status"] == "fail"
+    assert got["detail"].startswith("the report carried in this bundle marks 1 record ok")
+    assert "producer" not in got["detail"]
 
 
 @pytestmark_node
-def test_cross_check_passes_when_no_self_report_present(js_paths):
-    bundle = {}
-    got = _run_js(js_paths, {"fn": "crossCheckSelfReport", "bundle": bundle, "records": [CAPSULE_A]})
+def test_cross_check_passes_and_counts_only_what_it_compared(js_paths):
+    report = {**_report(SIGNED, True), "e" * 64: {"ok": True}, "f" * 64: {"note": "metadata only"}}
+    got = _cross_check(js_paths, [SIGNED], report)
+    assert got == {
+        "status": "pass",
+        "detail": "the report carried in this bundle marks 1 record ok, and this page's "
+        "recomputed capsule_id matches",
+    }
+
+
+@pytestmark_node
+def test_cross_check_words_a_plural_match_per_record(js_paths):
+    got = _cross_check(js_paths, [SIGNED, SIGNED], _report(SIGNED, True))
+    assert got["detail"].endswith("marks 2 records ok, and this page's recomputed capsule_id matches for each of them")
+
+
+@pytestmark_node
+def test_cross_check_does_not_compare_a_record_reported_failing(js_paths):
+    # e.g. the report found a missing parent, which this page does not recompute
+    got = _cross_check(js_paths, [SIGNED], _report(SIGNED, False))
+    assert got["status"] == "skip"
+    assert "1 record as failing" in got["detail"] and "not compared" in got["detail"]
+
+
+@pytestmark_node
+def test_cross_check_a_failing_report_entry_does_not_hide_a_match(js_paths):
+    report = {**_report(SIGNED, True), **_report(SWAPPED, False)}
+    got = _cross_check(js_paths, [SIGNED, SWAPPED], report)
     assert got["status"] == "pass"
+    assert "marks 1 record ok" in got["detail"] and "1 record as failing" in got["detail"]
+
+
+@pytestmark_node
+def test_cross_check_a_failure_still_names_the_records_reported_failing(js_paths):
+    report = {**_report(SWAPPED, True), **_report(SIGNED, False)}
+    got = _cross_check(js_paths, [SWAPPED, SIGNED], report)
+    assert got["status"] == "fail"
+    assert "marks 1 record ok that" in got["detail"] and "1 record as failing" in got["detail"]
+
+
+@pytestmark_node
+def test_cross_check_compares_the_digest_not_the_class_1_verdict(js_paths):
+    cid = SIGNED["capsule_id"]
+    got = _run_js(js_paths, {
+        "fn": "crossCheckSelfReport", "bundle": {"verification": _report(SIGNED, True)}, "records": [SIGNED],
+        "integrity": [{"ok": False, "stated": cid, "recomputed": cid}], "grades": ["signed"],
+    })
+    assert got["status"] == "pass"
+
+
+@pytestmark_node
+def test_cross_check_leaves_a_bad_disclosure_to_integrity(js_paths):
+    got = _cross_check(
+        js_paths, [SIGNED], _report(SIGNED, True),
+        disclosures={SIGNED["capsule_id"]: {"agent_input": "not the preimage"}},
+    )
+    assert got["status"] == "pass"
+
+
+@pytestmark_node
+@pytest.mark.parametrize("record, report", [
+    (CAPSULE_A, _report(CAPSULE_A, True)),  # unsigned
+    (SIGNED, {"e" * 64: {"ok": True}}),  # orphan key
+    (SIGNED, {SIGNED["capsule_id"]: {"ok": "yes"}}),  # no boolean verdict
+])
+def test_cross_check_skips_when_nothing_could_be_compared(js_paths, record, report):
+    got = _cross_check(js_paths, [record], report)
+    assert got["status"] == "skip"
+    assert got["detail"].startswith("no signed record here could be compared")
+
+
+@pytestmark_node
+def test_cross_check_skips_when_no_report_present(js_paths):
+    got = _run_js(js_paths, {"fn": "crossCheckSelfReport", "bundle": {}, "records": [SIGNED]})
+    assert got == {"status": "skip", "detail": "this bundle carries no verification report to compare"}
+
+
+@pytest.mark.parametrize("page_js", [BUNDLE_JS, CAPSULE_JS])
+def test_summary_note_is_in_plain_words(page_js):
+    assert "ritual did not check" not in page_js
+    assert "meta:\"plain-language summary of the fields carried; it adds no check of its own\"" in page_js
 
 
 @pytestmark_node

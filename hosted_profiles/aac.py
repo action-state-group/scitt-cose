@@ -67,6 +67,42 @@ def _unwrap(cap: dict) -> dict:
     return inner if isinstance(inner, dict) else cap
 
 
+def _usable_id(cap: dict) -> str | None:
+    """The unwrapped record's ``capsule_id`` if it is 64 hex characters."""
+    c = _unwrap(cap)
+    cid = c.get("capsule_id") if isinstance(c, dict) else None
+    return cid if _is_hex64(cid) else None
+
+
+def _lacks_usable_id(cap: dict) -> bool:
+    """True when a record should have a usable id and does not. A binding whose
+    two sides both have one, and a Machine-Mandate (``is_machine_mandate``),
+    carry none by design, as in the pages' ``lacksUsableId()``."""
+    if _usable_id(cap):
+        return False
+    c = _unwrap(cap)
+    if not isinstance(c, dict) or "capsule_id" in c:
+        return True
+    from .machine_mandate import is_machine_mandate  # lazy to avoid circular
+
+    sides = (c.get("buyer_capsule"), c.get("seller_capsule"))
+    binding = all(isinstance(s, dict) and _is_hex64(s.get("capsule_id")) for s in sides)
+    return not (binding or is_machine_mandate(c))
+
+
+def _unusable_id_detail(capsules: list[dict]) -> str:
+    """Name the records with no usable id, or ``""``. Same words as the
+    pages' ``unusableIdDetail()``."""
+    bad = [str(i + 1) for i, c in enumerate(capsules) if _lacks_usable_id(c)]
+    if not bad:
+        return ""
+    one = len(bad) == 1
+    return (
+        f"record{' ' if one else 's '}{', '.join(bad)}: capsule_id is missing or not 64 hex "
+        f"characters, so {'its fingerprint' if one else 'their fingerprints'} cannot be checked"
+    )
+
+
 # ---------------------------------------------------------------------------
 # Data model
 # ---------------------------------------------------------------------------
@@ -528,18 +564,23 @@ def evaluate_ritual(
 
     # Integrity: any revealed artifact whose recomputed digest disagrees with
     # its committed digest fails the stage. First mismatch becomes the finding.
+    # So does a record with no usable capsule_id: there is nothing to match.
+    unusable = _unusable_id_detail(capsules)
     mismatches = [e for v in views for e in v.privilege_log if e.match_ok is False]
     if mismatches:
         e = mismatches[0]
         stages.append(RitualStage(
             "Integrity", "fail",
-            f"record fails at stage digest_mismatch — {e.context} no longer matches its fingerprint",
+            f"record fails at stage digest_mismatch — {e.context} no longer matches its fingerprint"
+            + (f" · {unusable}" if unusable else ""),
         ))
         finding = Finding(
             code="digest_mismatch", stage="Integrity", label="The finding",
             text=f"{e.artifact_id} ({e.context}) is not the value that was sealed.",
             meta=f"failed stage: digest_mismatch · field group: {e.context} · digest {e.digest[:8]}…",
         )
+    elif unusable:
+        stages.append(RitualStage("Integrity", "fail", unusable))
     else:
         stages.append(RitualStage("Integrity", "pass", "every record matches its fingerprint"))
 
@@ -548,8 +589,8 @@ def evaluate_ritual(
     gaps = find_chain_gaps(capsules)
     if gaps:
         g = gaps[0]
-        before_id = _unwrap(capsules[g.before_index]).get("capsule_id", "")
-        after_id = _unwrap(capsules[g.after_index]).get("capsule_id", "")
+        before_id = _usable_id(capsules[g.before_index]) or "?"
+        after_id = _usable_id(capsules[g.after_index]) or "?"
         stages.append(RitualStage(
             "Sequence", "fail",
             f"gap between record {g.before_index + 1} and record {g.after_index + 1} "
@@ -583,7 +624,7 @@ def evaluate_ritual(
 @dataclass
 class RecordNote:
     index: int
-    note: str            # "verifies" | "digest_mismatch" | "cites an altered record"
+    note: str            # "verifies" | "digest_mismatch" | "cites an altered record" | "no usable capsule_id"
     is_altered: bool      # this record itself failed Integrity
     cites_altered: bool   # this record chains (directly or transitively) to an altered one
 
@@ -595,21 +636,22 @@ def annotate_records(capsules: list[dict], views: list[GraphView]) -> list[Recor
     doesn't fail itself but chains — directly or transitively, via
     ``chain.parent_capsule_id`` — to an altered record still verifies on its
     own terms, so it is FLAGGED ("cites an altered record"), never failed.
+    A record with no usable ``capsule_id`` cannot be said to verify.
     Each item is unwrapped first — see ``find_chain_gaps``.
     """
     caps = [_unwrap(c) for c in capsules]
-    altered_ids = {
-        caps[i].get("capsule_id", "")
-        for i, v in enumerate(views)
-        if any(e.match_ok is False for e in v.privilege_log) and _is_hex64(caps[i].get("capsule_id", ""))
-    }
-    by_id = {c.get("capsule_id", ""): c for c in caps if _is_hex64(c.get("capsule_id", ""))}
+    ids = [_usable_id(c) for c in capsules]
+    mismatched = {i for i, v in enumerate(views) if any(e.match_ok is False for e in v.privilege_log)}
+    altered_ids = {ids[i] for i in mismatched if ids[i]}
+    by_id = {cid: c for cid, c in zip(ids, caps) if cid}
 
     notes: list[RecordNote] = []
     for i, cap in enumerate(caps):
-        cid = cap.get("capsule_id", "")
-        if cid in altered_ids:
+        if i in mismatched or ids[i] in altered_ids:
             notes.append(RecordNote(i, "digest_mismatch", True, False))
+            continue
+        if _lacks_usable_id(capsules[i]):
+            notes.append(RecordNote(i, "no usable capsule_id", False, False))
             continue
         cites = False
         seen: set[str] = set()

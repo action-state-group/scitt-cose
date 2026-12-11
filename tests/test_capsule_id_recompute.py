@@ -186,7 +186,7 @@ def test_bundle_ritual_integrity_fails_with_stated_vs_recomputed_in_the_finding(
     records = [_load_capsule("capsule-1"), _load_capsule("capsule-2-tampered"), _load_capsule("capsule-3")]
     integrity = _integrity_for(js_paths, records)
     completeness = {"status": "skip", "detail": "no completeness certificate in this bundle"}
-    cross_check = {"status": "pass", "detail": "no producer self-report present"}
+    cross_check = {"status": "pass", "detail": "no verification report present"}
     summary = _run_js(js_paths, {
         "fn": "evaluateBundleRitual", "records": records,
         "completeness": completeness, "crossCheck": cross_check, "integrity": integrity,
@@ -210,7 +210,7 @@ def test_bundle_ritual_mutant_check_all_clean_passes(js_paths):
     integrity = _integrity_for(js_paths, records)
     assert all(i["ok"] for i in integrity)
     completeness = {"status": "skip", "detail": "no completeness certificate in this bundle"}
-    cross_check = {"status": "pass", "detail": "no producer self-report present"}
+    cross_check = {"status": "pass", "detail": "no verification report present"}
     summary = _run_js(js_paths, {
         "fn": "evaluateBundleRitual", "records": records,
         "completeness": completeness, "crossCheck": cross_check, "integrity": integrity,
