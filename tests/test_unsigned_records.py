@@ -484,7 +484,7 @@ def test_a_download_saves_the_bundle_shown_at_the_click(tmp_path):
 
 
 # passes the entry checks and then cannot be checked, or cannot be drawn
-UNCHECKABLE = json.dumps({**FIXTURE, "records": [{**SIGNED, "constraints": [None]}]})
+UNCHECKABLE = json.dumps({**FIXTURE, "bundle_kind": "x", "range": [{"toString": None}, 1]})
 UNDRAWABLE = json.dumps({**FIXTURE, "root": SIGNED["capsule_id"],
                          "disclosures": {SIGNED["capsule_id"]: {"agent_input": {"spec_version": 7}}}})
 

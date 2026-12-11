@@ -163,7 +163,7 @@ def test_a_binding_of_bare_ids_is_not_checked(tmp_path):
     for page in (_open(tmp_path, CAPSULE, steps=[_paste(record)]),
                  _open(tmp_path, HOSTED, steps=[_paste(_bundle(SIGNED, record))])):
         assert _row(page, "Integrity") == (
-            "skip", "not checked — a side of this binding carries only its capsule_id, so there is no body to compare")
+            "skip", "not checked — a side of this two-party record carries only its capsule_id, so there is no body to compare")
 
 
 @pytest.mark.parametrize("record", [
@@ -535,7 +535,7 @@ def test_a_disclosure_on_another_format_is_neither_a_match_nor_a_mismatch(tmp_pa
     bundle["disclosures"] = {record["capsule_id"]: {"agent_input": payload}}
     for scripts, op in ((CAPSULE, {"fragment": envelope}), (HOSTED, {"bundle": bundle})):
         page = _open(tmp_path, scripts, ids=DETAIL_IDS, **op)
-        assert "REVEALED · unsupported format, not checked" in page["privlogContent"]
+        assert "REVEALED · not checked: unsupported record format" in page["privlogContent"]
         assert _row(page, "Integrity") == ("skip", OLD_DETAIL)
         _nothing_called_altered(page)
 
@@ -725,3 +725,32 @@ def test_a_bindings_disclosure_is_compared_with_its_own_side(tmp_path, page_name
     shown = page["privlogContent"]
     assert ("✓ match" in shown) == (status == "pass"), shown
     assert ("MISMATCH" in shown) == (status == "fail"), shown
+
+
+_FLOAT_TERMS = {"buyer_capsule": OTHER, "seller_capsule": _unsigned("act-seller"),
+                "sealed_terms_hash": "a" * 64, "terms": 1.25}
+_NULL_CONSTRAINT = {**_unsigned("act-null"), "constraints": [None]}  # the page's reader throws on it
+
+
+def _pasted_on_both_pages(*records):
+    """Pasted, since the harness's own fragment encoder refuses a float."""
+    return ((CAPSULE, {"records": list(records)}), (HOSTED, {"steps": [_paste(_bundle(*records))]}))
+
+
+@pytest.mark.parametrize("bad", [_FLOAT_TERMS, _NULL_CONSTRAINT], ids=["float-terms", "null-constraint"])
+def test_a_record_that_cannot_be_read_does_not_take_the_panel_with_it(tmp_path, bad):
+    for scripts, op in _pasted_on_both_pages(SIGNED, bad):
+        page = _open(tmp_path, scripts, ids=[*DETAIL_IDS, "parseErr"], **op)
+        assert page["parseErr"] == ""
+        assert _row(page, "Integrity")[0] != "pass"
+        table = page["recordsTableContent"] or page["ritualMount"]
+        assert "✓ verifies" in table  # the good record beside it keeps its own result
+        assert "digest_mismatch" not in table or bad is _NULL_CONSTRAINT
+
+
+def test_terms_that_cannot_be_hashed_are_not_checked(tmp_path):
+    for scripts, op in _pasted_on_both_pages(_FLOAT_TERMS):
+        page = _open(tmp_path, scripts, ids=DETAIL_IDS, **op)
+        assert _row(page, "Integrity") == ("skip", "not checked — this browser cannot compute the digest")
+        assert "REVEALED · not checked" in page["privlogContent"] or scripts is CAPSULE
+        _nothing_called_altered(page)
