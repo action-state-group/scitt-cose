@@ -710,3 +710,18 @@ def test_a_reference_digest_that_is_no_string_still_gets_a_verdict(tmp_path):
     page = _open(tmp_path, HOSTED, ids=[*DETAIL_IDS, "parseErr"], bundle={**_bundle(record), "root": URL_ID})
     assert page["parseErr"] == ""
     assert _row(page, "Integrity")[0] == "fail"
+
+
+@pytest.mark.parametrize("payload,status", [("published payload", "pass"), ("different payload", "fail")],
+                         ids=["matching", "differing"])
+@pytest.mark.parametrize("page_name", ["capsule", "bundle"])
+def test_a_bindings_disclosure_is_compared_with_its_own_side(tmp_path, page_name, payload, status):
+    binding = {"buyer_capsule": _disclosing("4"), "seller_capsule": OTHER,
+               "disclosures": {"buyer": {"agent_input": payload}}}
+    scripts, op = ((CAPSULE, {"fragment": binding}) if page_name == "capsule"
+                   else (HOSTED, {"bundle": _bundle(binding)}))
+    page = _open(tmp_path, scripts, ids=DETAIL_IDS, **op)
+    assert _row(page, "Integrity")[0] == status
+    shown = page["privlogContent"]
+    assert ("✓ match" in shown) == (status == "pass"), shown
+    assert ("MISMATCH" in shown) == (status == "fail"), shown

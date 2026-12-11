@@ -736,6 +736,50 @@ function notComparedStage(integrity){
   return null;
 }
 
+/* ---------- authoritative digest verification (async — crypto.subtle) ----------
+ * parseAac's privlog entries carry matchOk:null until a REVEALED field's
+ * payload is actually hashed and compared against its committed digest.
+ * This is the single, awaited source of truth for that comparison — both
+ * the displayed privilege log (buildBundlePrivlog) and the verdict logic
+ * (crossCheckSelfReport, evaluateBundleRitual's Integrity stage) call this
+ * rather than each re-deriving (or worse, silently skipping) it. A prior
+ * version of this file computed the digest only inside the DOM-rendering
+ * path — after the ritual/cross-check verdicts had already been decided —
+ * so a genuine digest mismatch could never flip either verdict. Fixed here:
+ * a verification check that can't reject anything isn't a check. */
+async function verifyCapsuleDigests(cap,disclosures){
+  if(isBinding(cap)){
+    /* each side's disclosure is compared with that side; the terms are the binding's own */
+    var own=cap.disclosures||{};
+    var terms=await compareDisclosed(parseAac({buyer_capsule:{capsule_id:cap.buyer_capsule.capsule_id},
+      seller_capsule:{capsule_id:cap.seller_capsule.capsule_id},sealed_terms_hash:cap.sealed_terms_hash,terms:cap.terms}),cap,null);
+    var buyer=await verifyCapsuleDigests(cap.buyer_capsule,own.buyer);
+    var seller=await verifyCapsuleDigests(cap.seller_capsule,own.seller);
+    return{privlog:terms.privlog.concat(buyer.privlog,seller.privlog)};
+  }
+  return compareDisclosed(parseAac(disclosures?{capsule:cap,disclosures:disclosures}:cap),cap,disclosures);
+}
+async function compareDisclosed(g,cap,disclosures){
+  if(typeof crypto==="undefined"||!crypto.subtle)return g;  // no WebCrypto: leave matchOk null (skip, not a fabricated pass)
+  var envelope=await AacCrypto.verifyDisclosureEnvelope({capsule:cap,disclosures:disclosures||{}});
+  var de3={};
+  envelope.disclosureFindings.forEach(function(f){de3[f.member]=f.code;});
+  for(var i=0;i<g.privlog.length;i++){
+    var e=g.privlog[i];
+    if(e.withheld||e._revPayload==null||e.unsupported)continue;
+    var member=e.id==="agent input"?"agent_input":e.id==="agent output"?"agent_output":null;
+    if(member){
+      e.matchOk=(de3[member]==="disclosure_match");
+      e._recomputedDigest=e.matchOk?e.digest:null;
+      continue;
+    }
+    var hex=await AacCrypto.jsonDigest(e._revPayload);
+    e.matchOk=(hex===e.digest);
+    e._recomputedDigest=hex;
+  }
+  return g;
+}
+
 var SIGNATURE_ROW={
   unsigned:"– unsigned, not verified evidence",
   invalid:"✕ producer signature does not verify, not verified evidence",
@@ -1203,6 +1247,13 @@ function renderPrivlog(g){
 async function renderAac(data){
   var seq=_detailSeq;
   var g=parseAac(data);
+  if(isBinding(data)){
+    var checked=await verifyCapsuleDigests(data);
+    if(seq!==_detailSeq)return;
+    checked.privlog.forEach(function(e){e._de3=true;});
+    renderGraph(g);renderPrivlog({privlog:checked.privlog,unk:g.unk});
+    return;
+  }
   var envelope=await AacCrypto.verifyDisclosureEnvelope(data&&data.capsule?data:{capsule:data,disclosures:{}});
   if(seq!==_detailSeq)return;
   var findings={};
@@ -1725,22 +1776,23 @@ function describeBundle(capsules,partial){
 async function evaluateRitual(capsules,witness,integrity,grades){
   var stages=[],finding=null;
   var alteredIds={},firstMismatch=null,firstMismatchIsBody=false;
-  capsules.forEach(function(c,i){
+  for(var i=0;i<capsules.length;i++){
+    var c=capsules[i];
     /* Unwrap for the capsule_id/alteration bookkeeping only — parseAac(c)
      * below still gets the raw (possibly enveloped) item, since it needs the
      * sibling "disclosures" key to check revealed-payload digests itself. */
     var cu=unwrapEnvelope(c);
     var idr=integrity&&integrity[i];
-    if(!isH64(cu.capsule_id)&&!(idr&&idr.binding))return;
+    if(!isH64(cu.capsule_id)&&!(idr&&idr.binding))continue;
     if(idr&&idr.ok===false){
       alteredIds[cu.capsule_id||idr.stated]=true;
       /* a body that differs is reported ahead of a record that is only invalid */
       if(!firstMismatch||(firstMismatch.invalid&&!idr.invalid)){firstMismatch=idr;firstMismatchIsBody=true;}
     }
-    var g=parseAac(c);
+    var g=idr&&idr.binding?await verifyCapsuleDigests(cu):parseAac(c);
     var bad=g.privlog.filter(function(e){return e.matchOk===false;});
-    if(bad.length){alteredIds[cu.capsule_id]=true;if(!firstMismatch){firstMismatch=bad[0];firstMismatchIsBody=false;}}
-  });
+    if(bad.length){alteredIds[cu.capsule_id||"record "+(i+1)]=true;if(!firstMismatch){firstMismatch=bad[0];firstMismatchIsBody=false;}}
+  }
   var unusable=unusableIdDetail(capsules);
   if(Object.keys(alteredIds).length){
     if(firstMismatchIsBody&&firstMismatch.invalid){
@@ -3038,39 +3090,6 @@ async function checkCompleteness(bundle){
   }
 }
 
-/* ---------- authoritative digest verification (async — crypto.subtle) ----------
- * parseAac's privlog entries carry matchOk:null until a REVEALED field's
- * payload is actually hashed and compared against its committed digest.
- * This is the single, awaited source of truth for that comparison — both
- * the displayed privilege log (buildBundlePrivlog) and the verdict logic
- * (crossCheckSelfReport, evaluateBundleRitual's Integrity stage) call this
- * rather than each re-deriving (or worse, silently skipping) it. A prior
- * version of this file computed the digest only inside the DOM-rendering
- * path — after the ritual/cross-check verdicts had already been decided —
- * so a genuine digest mismatch could never flip either verdict. Fixed here:
- * a verification check that can't reject anything isn't a check. */
-async function verifyCapsuleDigests(cap,disclosures){
-  var g=parseAac(disclosures?{capsule:cap,disclosures:disclosures}:cap);
-  if(typeof crypto==="undefined"||!crypto.subtle)return g;  // no WebCrypto: leave matchOk null (skip, not a fabricated pass)
-  var envelope=await AacCrypto.verifyDisclosureEnvelope({capsule:cap,disclosures:disclosures||{}});
-  var de3={};
-  envelope.disclosureFindings.forEach(function(f){de3[f.member]=f.code;});
-  for(var i=0;i<g.privlog.length;i++){
-    var e=g.privlog[i];
-    if(e.withheld||e._revPayload==null||e.unsupported)continue;
-    var member=e.id==="agent input"?"agent_input":e.id==="agent output"?"agent_output":null;
-    if(member){
-      e.matchOk=(de3[member]==="disclosure_match");
-      e._recomputedDigest=e.matchOk?e.digest:null;
-      continue;
-    }
-    var hex=await AacCrypto.jsonDigest(e._revPayload);
-    e.matchOk=(hex===e.digest);
-    e._recomputedDigest=hex;
-  }
-  return g;
-}
-
 /* ---------- cross-check against the verification report the bundle carries ----------
  * `capsule bundle` embeds a verdict per record in bundle.verification[id]. No
  * signature covers it, so it is the bundle's report, not the producer's. The one
@@ -3181,7 +3200,7 @@ async function evaluateBundleRitual(records,completeness,crossCheck,integrity,di
     }
     var g=await verifyCapsuleDigests(c,disclosures[c.capsule_id]);
     var bad=g.privlog.filter(function(e){return e.matchOk===false;});
-    if(bad.length){alteredIds[c.capsule_id]=true;if(!firstMismatch){firstMismatch=bad[0];firstMismatchIsBody=false;}}
+    if(bad.length){alteredIds[c.capsule_id||"record "+(idx+1)]=true;if(!firstMismatch){firstMismatch=bad[0];firstMismatchIsBody=false;}}
   }
   var unusable=unusableIdDetail(records);
   if(Object.keys(alteredIds).length){
