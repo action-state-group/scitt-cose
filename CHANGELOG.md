@@ -4,7 +4,33 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking: Ed25519 is verified strictly** (#103), in the Python package, the
+  Go verifier and the Rust crate (`scitt-cose-receipt` 0.3.0, not yet
+  published). A public key or `R` that is not a canonical encoding or is of
+  small order, and `S >= L`, are refused. Before, a signature anyone can make
+  without a private key verified under a small-order key. Honest signatures are
+  unaffected.
+- **Breaking: CBOR map keys** (#102). The Python package refuses a message with
+  map keys that are distinct in CBOR and equal in Python (`1`, `true`, `1.0`),
+  at any depth, and with a header label or CWT claim key that is not an integer
+  or a text string; signing refuses such keys too. The Go verifier now refuses
+  such CWT claim keys.
+- **Hosted `/verify` base64** (#141). `statement_b64` and `receipt_b64` take the
+  standard or the URL-safe alphabet, with or without padding. Anything else,
+  a mix of the two included, is now HTTP 400 naming the field, where it was
+  decoded loosely and reported as a failed verification.
+
 ### Fixed
+
+- **Records of another format** (#168). `/v/<id>` and `/bundle` say a record
+  whose `format_version` is not `"4"` was not checked, instead of reporting
+  that its body does not match its `capsule_id`. A format `"4"` record that is
+  invalid is reported as invalid, not as altered, and the Integrity row no
+  longer passes when the browser cannot compute the digest.
+- **Neutrality self-test** (#128). It no longer runs git against the repository
+  named by an exported `GIT_DIR`.
 
 - **Anchor banner** (#161). On `/v/<id>` the banner is now judged on the loaded
   records that state the URL's `capsule_id`, whichever record is selected, and
