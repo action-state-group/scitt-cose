@@ -3278,28 +3278,16 @@ function permalinkBase(){
   return location.origin+location.pathname;
 }
 
-/* The input's own text for a member written as a plain whole number, else null.
- * The parsed number would not do: JSON.parse rounds 2.0000000000000001 to 2. */
-function sourceInteger(parent,key){
-  var twin=_jsonTwins.get(parent);
-  var source=twin&&twin[Array.isArray(parent)?key:"s"+key];
-  return /^n(0|[1-9]\d*)$/.test(source)?source.slice(1):null;
-}
-
 async function loadBundle(data,fragmentB64u){
   _bundleData=data;
   _fragmentB64u=fragmentB64u||encodeFragment(data);
   var records=data.records||[];
   var ckpt=data.checkpoint||{};
-  /* A v2 bundle need not carry a range or a tree size: show only what it has. */
-  var v2=data.bundle_kind==="evidence-bundle/v2";
   var range=data.range||[0,-1];
-  var treeSize=ckpt.tree_size;
-  if(v2){
-    var ends=Array.isArray(data.range)&&data.range.length===2?[sourceInteger(data.range,0),sourceInteger(data.range,1)]:[null];
-    range=ends.indexOf(null)<0?ends:null;
-    treeSize=sourceInteger(ckpt,"tree_size");
-  }
+  var ckpt=data.checkpoint||{};
+  /* A v2 bundle's header shows its records alone: it need not carry a range or
+   * a tree size. */
+  var v2=data.bundle_kind==="evidence-bundle/v2";
 
   $("emptyState")&&($("emptyState").style.display="none");
   $("pasteSection")&&($("pasteSection").style.display="none");
@@ -3308,8 +3296,8 @@ async function loadBundle(data,fragmentB64u){
   function header(without){
     summaryEl.textContent=records.length+" record"+(records.length===1?"":"s")+
       (without?" ("+without+" without a verified producer signature)":"")+
-      (range?" · range "+range[0]+"–"+range[1]:"")+
-      (v2&&treeSize==null?"":" · checkpoint #"+(treeSize!=null?treeSize:"?"));
+      (v2?"":" · range "+range[0]+"–"+range[1]+
+      " · checkpoint #"+(ckpt.tree_size!=null?ckpt.tree_size:"?"));
   }
   if(summaryEl)header(0);
   var permalinkEl=$("permalinkText");

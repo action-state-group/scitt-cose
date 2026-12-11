@@ -128,34 +128,39 @@ def test_mixed_bundle_names_the_unsigned_record_and_leaves_it_out(tmp_path):
     assert _row(page, "Producer signatures") == ("skip", "1 of 2 records has no producer signature")
 
 
-@pytest.mark.parametrize("members,tail", [
-    ({"range": [1, 4]}, " · range 1–4"),
-    ({"checkpoint": {**FIXTURE["checkpoint"], "tree_size": 9}}, " · checkpoint #9"),
-    ({"range": [1, 4], "checkpoint": {**FIXTURE["checkpoint"], "tree_size": 9}}, " · range 1–4 · checkpoint #9"),
-], ids=["range", "tree-size", "both"])
-def test_a_v2_header_shows_the_members_the_bundle_carries(tmp_path, members, tail):
-    page = _open(tmp_path, HOSTED, bundle={**FIXTURE, **members})
-    assert page["bundleSummary"] == "1 record" + tail
+# what a v2 bundle may put in range and checkpoint.tree_size, as source text
+V2_MEMBERS = {
+    "whole": ("[1,4]", "9"),
+    "decimal": ("[1,2.0000000000000001]", "2.0000000000000001"),
+    "point-zero": ("[1,2.0]", "2.0"),
+    "exponent": ("[1,2e0]", "2e0"),
+    "minus-zero": ("[-0,-0]", "-0"),
+    "past-2^53": ("[1,9007199254740993]", "9007199254740993"),
+    "nested": ("[1,[2]]", "[3]"),
+    "empty": ("[]", '""'),
+    "missing": (None, None),
+}
 
 
-@pytest.mark.parametrize("range_", [[], [1], [1, None], {"0": 1, "1": 4}, "1-4"])
-def test_a_v2_header_shows_no_range_without_two_endpoints(tmp_path, range_):
-    page = _open(tmp_path, HOSTED, bundle={**FIXTURE, "range": range_})
-    assert page["bundleSummary"] == "1 record"
+def _v2_text(range_, size):
+    bundle = copy.deepcopy(FIXTURE)
+    if range_ is not None:
+        bundle["range"] = "@range"
+        bundle["checkpoint"]["tree_size"] = "@size"
+    text = json.dumps(bundle)
+    return text if range_ is None else text.replace('"@range"', range_).replace('"@size"', size)
 
 
-@pytest.mark.parametrize("end,size,tail", [
-    # beyond 2^53: shown as written, not as JavaScript rounds it
-    ("9007199254740993", "9007199254740993", " · range 1–9007199254740993 · checkpoint #9007199254740993"),
-    # JavaScript reads these as the integers 2 and 3
-    ("2.0000000000000001", "3.0000000000000001", ""),
-    ("-2", '"3"', ""),
-], ids=["big", "decimal", "negative-or-text"])
-def test_a_v2_header_prints_only_whole_numbers_as_the_bundle_writes_them(tmp_path, end, size, tail):
-    bundle = {**FIXTURE, "range": [1, "@end"], "checkpoint": {**FIXTURE["checkpoint"], "tree_size": "@size"}}
-    text = json.dumps(bundle).replace('"@end"', end).replace('"@size"', size)
-    page = _open(tmp_path, HOSTED, steps=[{"paste": text}])
-    assert page["bundleSummary"] == "1 record" + tail
+@pytest.mark.parametrize("entry", ["paste", "link", "dropped"])
+@pytest.mark.parametrize("name", V2_MEMBERS)
+def test_a_v2_header_shows_neither_range_nor_checkpoint(tmp_path, name, entry):
+    text = _v2_text(*V2_MEMBERS[name])
+    op = {
+        "paste": {"steps": [{"paste": text}]},
+        "link": {"hash": base64.urlsafe_b64encode(text.encode()).decode().rstrip("=")},
+        "dropped": {"dropped": text},
+    }[entry]
+    assert _open(tmp_path, HOSTED, **op)["bundleSummary"] == "1 record"
 
 
 @pytest.mark.parametrize("members,tail", [
