@@ -46,7 +46,7 @@ def test_a_paste_draws_the_panel_for_the_pasted_record(tmp_path, fragment):
     assert SIGNED["action_type"] in page["ritualMount"]
 
 
-@pytest.mark.parametrize("value", [[], True, None, "text"])
+@pytest.mark.parametrize("value", [[], True, "text"])
 def test_a_paste_that_is_no_record_leaves_no_panel(tmp_path, value):
     # the anchor call answers after the paste: it must not redraw the fragment
     page = _open(tmp_path, CAPSULE, fragment={"x": 1}, capsuleId=URL_ID,
@@ -415,11 +415,14 @@ def test_a_chain_with_a_null_entry_is_refused(tmp_path, fragment):
 
 
 @pytest.mark.parametrize("answer_first", [True, False], ids=["answer-then-paste", "paste-then-answer"])
-def test_a_pasted_null_gets_no_green_banner(tmp_path, answer_first):
+def test_a_pasted_null_is_refused_and_changes_nothing(tmp_path, answer_first):
     steps = [{"anchor": ANCHORED}, _paste(None)]
     if not answer_first:
         steps.reverse()
-    _assert_banner(_banner(tmp_path, *steps, fragment=URL_ID_ALTERED), UNCHECKED)
+    page = _open(tmp_path, CAPSULE, fragment=URL_ID_ALTERED, capsuleId=URL_ID,
+                 ids=["parseErr", "anchorBanner"], steps=steps)
+    assert page["parseErr"] == "Record not loaded: it is null."
+    _assert_banner(page["anchorBanner"], MISMATCH)
 
 
 def test_a_null_link_is_refused(tmp_path):

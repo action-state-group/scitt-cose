@@ -1840,6 +1840,8 @@ $("loadBtn").addEventListener("click",function(){
   var txt=$("capsuleJson").value.trim();
   try{
     var data=parsePageJson(txt);
+    /* Refused before anything is replaced: the page and its link stay. */
+    if(data===null){$("parseErr").textContent="Record not loaded: it is null.";return;}
     /* The pasted input replaces whatever the fragment left on the page. */
     _fragData=data;_bundle=null;_bundleWitness=null;_renderSeq++;_bodyGiven=true;
     $("ritualSection").style.display="none";$("chainNav").style.display="none";
@@ -3354,7 +3356,7 @@ async function loadBundle(data,fragmentB64u,ticket){
    * a tree size. */
   var v2=data.bundle_kind==="evidence-bundle/v2";
 
-  var integrity,grades,privlog,completeness,ritual;
+  var integrity,grades,privlog,completeness,ritual,heading;
   try{
     integrity=await Promise.all(records.map(verifyCapsuleId));
     grades=await gradeProducerSignatures(records);
@@ -3362,6 +3364,11 @@ async function loadBundle(data,fragmentB64u,ticket){
     completeness=await checkCompleteness(data);
     var crossCheck=await crossCheckSelfReport(data,records,integrity,grades);
     ritual=await evaluateBundleRitual(records,completeness,crossCheck,integrity,data.disclosures,grades);
+    var without=grades.filter(function(g){return g!=="signed";}).length;
+    heading=records.length+" record"+(records.length===1?"":"s")+
+      (without?" ("+without+" without a verified producer signature)":"")+
+      (v2?"":" · range "+range[0]+"–"+range[1]+
+      " · checkpoint #"+(ckpt.tree_size!=null?ckpt.tree_size:"?"));
   }catch(ex){
     if(seq===_inputSeq)refuseBundle(ex.message);
     return;
@@ -3373,6 +3380,8 @@ async function loadBundle(data,fragmentB64u,ticket){
   var before=mounts.map(function(m){return m.innerHTML;});
   var section=$("privlogSection"),shown=section&&section.style.display;
   try{
+    /* renderPrivlog shows the section only when it has rows to show */
+    if(section)section.style.display="none";
     renderPrivlog(privlog);
     renderRecordsTable(records,integrity,data,grades);
     renderCompletenessCard(completeness);
@@ -3391,12 +3400,7 @@ async function loadBundle(data,fragmentB64u,ticket){
   $("emptyState")&&($("emptyState").style.display="none");
   $("pasteSection")&&($("pasteSection").style.display="none");
 
-  var summaryEl=$("bundleSummary");
-  var without=grades.filter(function(g){return g!=="signed";}).length;
-  if(summaryEl)summaryEl.textContent=records.length+" record"+(records.length===1?"":"s")+
-    (without?" ("+without+" without a verified producer signature)":"")+
-    (v2?"":" · range "+range[0]+"–"+range[1]+
-    " · checkpoint #"+(ckpt.tree_size!=null?ckpt.tree_size:"?"));
+  $("bundleSummary")&&($("bundleSummary").textContent=heading);
   var permalinkEl=$("permalinkText");
   if(permalinkEl)permalinkEl.textContent=permalinkBase()+"#"+_fragmentB64u.slice(0,24)+"…";
   var dl=$("downloadBtn");if(dl){dl.disabled=false;dl.style.opacity="1";}

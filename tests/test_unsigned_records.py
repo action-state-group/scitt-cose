@@ -501,3 +501,18 @@ def test_a_bundle_that_cannot_be_drawn_leaves_the_page_as_it_was(tmp_path):
     assert page["parseErr"].startswith("Bundle not loaded")
     for key in (*[i for i in LOAD_IDS if i != "parseErr"], "url", "copied"):
         assert page[key] == before[key], key
+
+
+def test_a_bundle_whose_heading_cannot_be_written_leaves_the_page_as_it_was(tmp_path):
+    unprintable = json.dumps({"records": [SIGNED], "range": [{"toString": None, "valueOf": None}, 1]})
+    page = _loads(tmp_path, {"paste": OLDER}, COPY, {"snapshot": True}, {"paste": unprintable}, COPY)
+    before = page["snapshots"][0]
+    assert page["parseErr"].startswith("Bundle not loaded")
+    for key in (*[i for i in LOAD_IDS if i != "parseErr"], "url", "copied"):
+        assert page[key] == before[key], key
+
+
+def test_an_empty_bundle_hides_the_privilege_log_of_the_one_before(tmp_path):
+    page = _loads(tmp_path, {"paste": NEWER}, {"snapshot": True}, {"paste": json.dumps({"records": []})})
+    assert page["snapshots"][0]["display"]["privlogSection"] == "block"
+    assert page["display"]["privlogSection"] == "none"
