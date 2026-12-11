@@ -606,3 +606,30 @@ def test_a_capsule_id_in_capitals_is_invalid_not_altered(tmp_path):
 def test_the_invalid_reason_is_the_errors_own_words(tmp_path):
     detail = _row(_v(tmp_path, _invalid(timestamp=None)), "Integrity")[1]
     assert "timestamp" in detail.split(": ", 1)[1], detail
+
+
+@pytest.mark.parametrize("change", [
+    {"timestamp": 7}, {"action_type": {"toString": None}}, {"disposition": "x"}, {"chain": 7},
+    {"references": [{"digest": 7, "type": "agent-action-capsule"}]}, {"model_attestation": 7},
+], ids=["timestamp", "action-type", "disposition", "chain", "reference-digest", "model-attestation"])
+def test_no_field_type_of_another_format_stops_the_page(tmp_path, change):
+    record = {**OLD, **change}
+    bundle = {**_bundle(record), "root": URL_ID}
+    for scripts, op in ((CAPSULE, {"records": [record]}), (CAPSULE, {"fragment": record}), (HOSTED, {"bundle": bundle})):
+        assert _row(_open(tmp_path, scripts, **op), "Integrity") == ("skip", OLD_DETAIL)
+
+
+@pytest.mark.parametrize("parent", [URL_ID, "d" * 64], ids=["parent-present", "parent-absent"])
+@pytest.mark.parametrize("own_id", [True, False], ids=["with-id", "no-id"])
+def test_an_unchecked_records_link_gives_no_sequence_verdict(tmp_path, parent, own_id):
+    child = {**OTHER, "format_version": "2", "chain": {"parent_capsule_id": parent}}
+    if not own_id:
+        del child["capsule_id"]
+    for scripts, op in ((CAPSULE, {"records": [SIGNED, child]}), (HOSTED, {"bundle": _bundle(SIGNED, child)})):
+        assert _row(_open(tmp_path, scripts, **op), "Sequence")[0] == "skip"
+
+
+def test_cross_check_does_not_call_a_capital_id_another_digest(tmp_path):
+    record = {**SIGNED, "capsule_id": URL_ID.upper()}
+    bundle = {**_bundle(record), "verification": {record["capsule_id"]: {"ok": True}}}
+    assert _row(_open(tmp_path, HOSTED, bundle=bundle), "Cross-check")[0] == "skip"

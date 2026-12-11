@@ -667,6 +667,18 @@ var SUPPORTED_FORMAT="4";
 function unsupportedFormat(c){
   return c&&typeof c.format_version==="string"&&c.format_version!==SUPPORTED_FORMAT?c.format_version:null;
 }
+/* A record of another format may put any type in any field, so the page draws
+ * only these, and only when they are strings. */
+function displayable(item){
+  var c=item&&unwrapEnvelope(item);
+  if(!c||unsupportedFormat(c)===null)return item;
+  var strings=function(o,keys){var out={};keys.forEach(function(k){if(o&&typeof o[k]==="string")out[k]=o[k];});return out;};
+  var r=strings(c,["capsule_id","format_version","action_type","timestamp","signature","key_id"]);
+  r.chain=strings(c.chain,["parent_capsule_id"]);
+  r.model_attestation={compute_attestation:strings((c.model_attestation||{}).compute_attestation,["agent_input_digest","agent_output_digest"])};
+  if(c===item){r.signed_statement=item.signed_statement;return r;}
+  return{capsule:r,disclosures:item.disclosures,signed_statement:item.signed_statement};
+}
 function formatDetail(versions){
   var n=versions.length,named=versions.filter(function(v,i){return versions.indexOf(v)===i;});
   return "not checked — "+n+" record"+(n===1?" uses":"s use")+" a format this page does not support (format_version "
@@ -692,6 +704,9 @@ function integrityNote(idr){
   return idr.invalid?INVALID_NOTE:MISMATCH_NOTE;
 }
 /* The Integrity row when nothing failed but not every record was compared. */
+function checkedGaps(gaps,integrity){
+  return gaps.filter(function(g){var r=integrity&&integrity[g.afterIdx];return!r||(r.unsupported==null&&!r.unchecked);});
+}
 function notComparedStage(integrity){
   var results=integrity||[];
   var versions=results.filter(function(r){return r&&r.unsupported!=null;}).map(function(r){return r.unsupported;});
@@ -925,9 +940,9 @@ async function computeCapsuleId(capsule){
 async function verifyCapsuleId(cap){
   var c=unwrapEnvelope(cap);
   var stated=(c&&c.capsule_id)||"";
-  if(!isH64(stated))return{ok:null,stated:stated,recomputed:null};
   var format=unsupportedFormat(c);
   if(format!==null)return{ok:null,stated:stated,recomputed:null,unsupported:format};
+  if(!isH64(stated))return{ok:null,stated:stated,recomputed:null};
   if(typeof crypto==="undefined"||!crypto.subtle)return{ok:null,stated:stated,recomputed:null,unchecked:true};
   var recomputed=null;
   try{
@@ -1062,8 +1077,7 @@ function parseAac(data){
                     ctx:aoRev?_actxR:_actxW,_revPayload:aoRev?aoPre:null});addEdge(capId,ao,"attests_over");}
     var eff=cap.effect||{},resp=eff.response_digest||"";
     if(isH64(resp)){addArt(resp,"response","response",p+"effect.response_digest");addEdge(capId,resp,"effect_response");}
-    /* another format may shape this differently: it is not read */
-    (other?[]:cap.constraints||[]).forEach(function(c){
+    (cap.constraints||[]).forEach(function(c){
       var ev=c.evidence_digest||"",cid=c.id||"constraint";
       if(isH64(ev)){addArt(ev,"wicket_manifest","manifest ["+cid+"]",p+"constraints["+cid+"].evidence_digest");addEdge(capId,ev,"commits_to");}
     });
@@ -1270,7 +1284,7 @@ function renderRegPanel(data,hasReceipt){
   function checkSd(cap){
     var _ca=cap&&((cap.model_attestation||{}).compute_attestation)||{};
     return cap&&(cap.withheld_commitments
-      ||(Array.isArray(cap.constraints)&&cap.constraints.some(function(c){return c&&c.evidence_digest;}))
+      ||(cap.constraints&&cap.constraints.some(function(c){return c.evidence_digest;}))
       ||isH64(_ca.agent_input_digest)||isH64(_ca.agent_output_digest));
   }
   if((envCap&&envCap.sealed_terms_hash&&!envCap.terms)||checkSd(envCap)||checkSd(envCap&&envCap.buyer_capsule)||checkSd(envCap&&envCap.seller_capsule))
@@ -1744,7 +1758,7 @@ async function evaluateRitual(capsules,witness,integrity,grades){
   });
   var _expectedLinks=Math.max(0,_capsForSeq.length-1);
 
-  var gaps=findChainGaps(capsules);
+  var gaps=checkedGaps(findChainGaps(capsules),integrity);
   if(_capsForSeq.length<2){
     stages.push({name:"Sequence",status:"skip",
       detail:"single record — nothing to sequence"});
@@ -1789,6 +1803,7 @@ var _renderSeq=0,_anchorWitness=null;
 async function renderRitual(bundle,witness){
   var mount=$("ritualMount");if(!mount||!bundle||!bundle.length)return;
   var seq=++_renderSeq;
+  bundle=bundle.map(displayable);
   var integrity=null;
   integrity=await Promise.all(bundle.map(verifyCapsuleId));
   var grades=await gradeProducerSignatures(bundle);
@@ -1856,8 +1871,8 @@ function loadCapsule(data){
     $("graphSection").style.display="block";
     return;
   }
-  renderer(data);
-  renderRegPanel(data,false);
+  renderer(displayable(data));
+  renderRegPanel(displayable(data),false);
   applyReceipt();
   try{
     var frag=btoa(unescape(encodeURIComponent(pageStringify(data))));
@@ -1932,7 +1947,7 @@ $("linkBtn").addEventListener("click",function(){
 var _bundle=null,_bundleIdx=0;
 
 function _capSummary(cap){
-  cap=unwrapEnvelope(cap);
+  cap=unwrapEnvelope(displayable(cap));
   var d=cap.disposition||{};
   return{
     capsule_id:idOf(cap),
@@ -2677,9 +2692,9 @@ async function computeCapsuleId(capsule){
 async function verifyCapsuleId(cap){
   var c=unwrapEnvelope(cap);
   var stated=(c&&c.capsule_id)||"";
-  if(!isH64(stated))return{ok:null,stated:stated,recomputed:null};
   var format=unsupportedFormat(c);
   if(format!==null)return{ok:null,stated:stated,recomputed:null,unsupported:format};
+  if(!isH64(stated))return{ok:null,stated:stated,recomputed:null};
   if(typeof crypto==="undefined"||!crypto.subtle)return{ok:null,stated:stated,recomputed:null,unchecked:true};
   var recomputed=null;
   try{
@@ -2743,8 +2758,7 @@ function parseAac(data){
                     ctx:aoRev?_actxR:_actxW,_revPayload:aoRev?aoPre:null});addEdge(capId,ao,"attests_over");}
     var eff=cap.effect||{},resp=eff.response_digest||"";
     if(isH64(resp)){addArt(resp,"response","response",p+"effect.response_digest");addEdge(capId,resp,"effect_response");}
-    /* another format may shape this differently: it is not read */
-    (other?[]:cap.constraints||[]).forEach(function(c){
+    (cap.constraints||[]).forEach(function(c){
       var ev=c.evidence_digest||"",cid=c.id||"constraint";
       if(isH64(ev)){addArt(ev,"wicket_manifest","manifest ["+cid+"]",p+"constraints["+cid+"].evidence_digest");addEdge(capId,ev,"commits_to");}
     });
@@ -2964,7 +2978,7 @@ async function checkCompleteness(bundle){
   if(!cc){
     return{status:"skip",detail:"no range membership certificate in this bundle — the claimed record "+
       "range and checkpoint are producer-asserted only, not cryptographically proven here."+
-      (uncompared.length?"":" Every capsule that IS present still verifies on its own (see Integrity, above).")};
+      " Whether each record present matches its capsule_id is checked under Integrity, above."};
   }
   try{
     var rp=cc.range_proof;
@@ -2977,7 +2991,7 @@ async function checkCompleteness(bundle){
     var okRange=await MMR.verifyRange(cc.range_root,rp.from_seq,rp.to_seq,bodyDigests,rp);
     if(!okRange){
       return{status:"fail",detail:"range proof did not verify — this bundle's claimed records "+
-        rp.from_seq+"–"+rp.to_seq+" are not provably present and unaltered under its cited root"};
+        rp.from_seq+"–"+rp.to_seq+" are not provably present under its cited root"};
     }
     if(cc.consistency_proof){
       var okC=await MMR.verifyConsistency(cc.range_root,rp.size,cc.checkpoint_root,cc.checkpoint_size,cc.consistency_proof);
@@ -2989,9 +3003,9 @@ async function checkCompleteness(bundle){
     if(uncompared.length)return{status:"skip",detail:"the range proof holds for the capsule_ids listed here; "+
       formatDetail(uncompared)+", so their bodies were not compared"};
     var ckpt=bundle.checkpoint||{};
-    return{status:"pass",detail:"records "+rp.from_seq+"–"+rp.to_seq+" are present, unaltered, and bound to checkpoint "+
+    return{status:"pass",detail:"records "+rp.from_seq+"–"+rp.to_seq+" are present by capsule_id and bound to checkpoint "+
       cc.range_root.slice(0,12)+"…"+(cc.consistency_proof?(" · extends to checkpoint #"+(ckpt.tree_size!=null?ckpt.tree_size:cc.checkpoint_size)):"")+
-      " — this does not show that no other records exist"};
+      " — this does not show that no other records exist, and bodies are checked under Integrity"};
   }catch(e){
     return{status:"fail",detail:"range membership certificate malformed or unverifiable: "+e.message};
   }
@@ -3045,7 +3059,8 @@ async function crossCheckSelfReport(bundle,records,integrity,grades){
   var matched=0,differed=0,failing=0;
   records.forEach(function(record,i){
     var c=unwrapEnvelope(record),cid=c&&c.capsule_id,idr=integrity[i];
-    if(grades[i]!=="signed"||!isH64(cid)||!idr||!idr.recomputed)return;
+    /* an id in capitals is invalid, not another digest */
+    if(grades[i]!=="signed"||!isH64(cid)||!idr||!idr.recomputed||(idr.invalid&&idr.recomputed!==idr.stated))return;
     var entry=report[cid];
     if(!entry||typeof entry.ok!=="boolean")return;
     if(!entry.ok)failing++;
@@ -3178,7 +3193,7 @@ async function evaluateBundleRitual(records,completeness,crossCheck,integrity,di
   });
   var _expectedLinks=Math.max(0,_capsForSeq.length-1);
 
-  var gaps=findChainGaps(records);
+  var gaps=checkedGaps(findChainGaps(records),integrity);
   if(_capsForSeq.length<2){
     stages.push({name:"Sequence",status:"skip",detail:"single record — nothing to sequence"});
   }else if(_declared===0){
@@ -3317,7 +3332,7 @@ function renderRecordsTable(records,integrity,bundle,grades){
   }
   function children(id){
     var c=byId[id];if(!c)return [];var kids=[];
-    (Array.isArray(c.references)?c.references:[]).forEach(function(r){if(r&&r.digest&&r.type==="agent-action-capsule")kids.push(r.digest);});
+    (c.references||[]).forEach(function(r){if(r&&r.digest&&r.type==="agent-action-capsule")kids.push(r.digest);});
     if(c.chain&&c.chain.parent_capsule_id)kids.push(c.chain.parent_capsule_id);
     return kids;
   }
@@ -3467,7 +3482,7 @@ async function loadBundle(data,fragmentB64u,ticket){
   var fragment=fragmentB64u||encodeFragment(data);
   var seq=ticket||++_inputSeq;
   if(err)err.textContent="";
-  var records=data.records;
+  var records=data.records.map(displayable);
   var range=data.range||[0,-1];
   var ckpt=data.checkpoint||{};
   /* A v2 bundle's header shows its records alone: it need not carry a range or
