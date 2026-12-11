@@ -397,3 +397,18 @@ def test_a_body_that_cannot_be_checked_gets_no_green_banner(tmp_path):
 
 def test_with_no_body_the_banner_still_reports_the_log_entry(tmp_path):
     _assert_banner(_banner(tmp_path, {"anchor": ANCHORED}), GREEN)
+
+
+# ---------- a chain with a null entry is refused whole (issue #166) ----------
+
+
+@pytest.mark.parametrize("fragment", [
+    [SIGNED, None], [None, SIGNED], {"bundle": [SIGNED, None]},
+], ids=["null-last", "null-first", "wrapped"])
+def test_a_chain_with_a_null_entry_is_refused(tmp_path, fragment):
+    page = _open(tmp_path, CAPSULE, fragment=fragment, capsuleId=URL_ID,
+                 ids=["parseErr", "ritualMount", "chainTableContent", "anchorBanner"],
+                 steps=[{"anchor": ANCHORED}])
+    assert page["parseErr"] == "Chain not loaded: it holds a null entry."
+    assert page["ritualMount"] == page["chainTableContent"] == ""
+    _assert_banner(page["anchorBanner"], UNCHECKED)

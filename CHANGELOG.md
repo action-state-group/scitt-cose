@@ -15,6 +15,8 @@ All notable changes to this project will be documented in this file.
   step, and a download saves the bundle shown when it was clicked. A bundle with
   a `null` record is refused.
 - **Spelling** (#165). The verification page says "unrecognised" throughout.
+- **Null chain entry** (#166). A `/v/<id>` chain link that holds a `null` entry
+  is refused with an error, instead of failing partway through drawing the page.
 - **Unrecognised record** (#158). On `/v/<id>`, selecting a record the page
   does not recognise now says so and removes the digest graph, privilege log and
   regulatory context of the record selected before, instead of leaving them on

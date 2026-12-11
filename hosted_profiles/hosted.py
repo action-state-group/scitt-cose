@@ -1805,11 +1805,16 @@ function loadCapsule(data){
 }
 
 /* auto-load from fragment (single capsule object; arrays handled by bundle section below) */
-var hash=location.hash.slice(1);
+var hash=location.hash.slice(1),_chainRefused=false;
 if(hash){
   try{
     _fragData=parsePageJson(decodeURIComponent(escape(atob(hash))));
-    if(!Array.isArray(_fragData)){
+    var chain=Array.isArray(_fragData)?_fragData:_isRecord(_fragData)?_fragData.bundle:null;
+    if(Array.isArray(chain)&&chain.indexOf(null)>=0){
+      /* refused whole: something was loaded, and no record of it is shown */
+      _chainRefused=true;_fragData=[];
+      $("parseErr").textContent="Chain not loaded: it holds a null entry.";
+    }else if(!Array.isArray(_fragData)){
       loadCapsule(_fragData);
       /* renderRitual's own helpers (verifyCapsuleId/findChainGaps/annotateRecords/
        * _capSummary) unwrap a Disclosure Envelope internally now, so passing the
@@ -1943,7 +1948,7 @@ renderGraph=function(g){_origRenderGraph(g);_patchGraphPriorLinks();};
  * bundles) or {bundle:[...], witness:{...}} (declares witness config for a
  * self-contained tamper-states fixture; never a live network fetch). */
 var hash=location.hash.slice(1);
-if(hash){
+if(hash&&!_chainRefused){
   try{
     var decoded=parsePageJson(decodeURIComponent(escape(atob(hash))));
     var arr=null,wit=null;
