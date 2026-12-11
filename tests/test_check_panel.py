@@ -336,13 +336,17 @@ def test_a_mandate_does_not_keep_the_privilege_log_of_the_record_before(tmp_path
     assert page["privlogContent"] == "" and page["display"]["privlogSection"] == "none"
 
 
-@pytest.mark.parametrize("answered_on", [0, 1, 2], ids=["its-record", "unrecognised", "another-record"])
+@pytest.mark.parametrize("answered_on", [0, 1, 2, 3], ids=["its-record", "unrecognised", "another-record", "altered"])
 def test_the_receipt_rows_go_only_to_the_urls_record(tmp_path, answered_on):
-    records = [SIGNED, UNKNOWN, OTHER]
-    steps = [{"row": answered_on}, {"anchor": ANCHORED}]
-    for i in range(3):
+    altered = {**SIGNED, "action_type": "act-altered"}  # the URL's id on another body
+    records = [SIGNED, UNKNOWN, OTHER, altered]
+    # the first look is taken as the answer lands, before anything is selected again
+    steps = [{"row": answered_on}, {"anchor": ANCHORED}, {"snapshot": True}]
+    for i in range(len(records)):
         steps += [{"row": i}, {"snapshot": True}]
-    own, unknown, other = _chain(tmp_path, records, *steps, capsuleId=URL_ID)["snapshots"]
+    landed, own, unknown, other, changed = _chain(tmp_path, records, *steps, capsuleId=URL_ID)["snapshots"]
+    assert (RECEIPT_ROW in landed["regPanelMount"]) == (answered_on == 0)
     assert RECEIPT_ROW in own["regPanelMount"]
     _assert_unrecognised(unknown)
-    assert other["regPanelMount"] and RECEIPT_ROW not in other["regPanelMount"]
+    for view in (other, changed):
+        assert view["regPanelMount"] and RECEIPT_ROW not in view["regPanelMount"]

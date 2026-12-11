@@ -120,6 +120,7 @@ const shown = (id) => (elements[id]?.innerHTML || "") || (elements[id]?.textCont
 const view = () => ({
   ...Object.fromEntries(op.ids.map((id) => [id, shown(id)])),
   display: Object.fromEntries(Object.entries(elements).map(([id, el]) => [id, el.style.display || ""])),
+  url, copied,
 });
 const snapshots = [];
 let release = null, releaseDetail = null;
@@ -172,5 +173,4 @@ process.stdout.write(JSON.stringify({
   ...view(),
   snapshots,
   ritualDisplay: elements.ritualSection?.style.display || "",
-  url, copied,
 }));
