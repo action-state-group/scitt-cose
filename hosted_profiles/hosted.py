@@ -749,20 +749,84 @@ function signatureStage(grades){
 """
 
 #: JS for the capsule verification page (served at /static/capsule.js).
-MANDATE_JS = r"""/* _mmIsPinnedAepOrEar: fixture-scoped detection for AEP/EAR types.
+MANDATE_JS = r"""/* The pinned AEP and EARs are recognised by the whole file, as Python's
+ * is_machine_mandate does: SHA-256 of its canonical JSON (sorted keys, compact).
  * Generic eat_profile/action_hash shapes are NOT claimed (neutrality boundary:
  * those patterns would attribute third-party payloads to MachineMandate without
- * the profile owner's consent). Only these three exact pinned files are recognised.
- * Identified by unique field combinations that cannot match any other fixture.
+ * the profile owner's consent).
  * Source: tyche-institute/machine-mandate@524e6a3 */
+var _MM_PINNED_DIGESTS=[
+  "63bc7577d7929da79db0d6b045dd1cbdd2e9fb0a708618e3a5093869b8c2bdce", /* demo.aep.json */
+  "8cd9e0588b83416891ff1c4480767daeeaa2d82324dc01bda4114f6c2e98c2b3", /* ear-A_good_fresh.json */
+  "4ac69f7b8524a7084be503196d3b0a3aaedac99b42422ae6fe5be198ffb3b2a2"  /* ear-B_outcome_swapped.json */
+];
+
+/* JSON.parse rounds an integer beyond 2^53 (the EARs carry one) and reads 1.0
+ * as 1, so every object the page parses keeps a twin holding the source text:
+ * each string prefixed "s", each number a string prefixed "n". */
+var _jsonTwins=new WeakMap();
+function parsePageJson(text){
+  var value=JSON.parse(text);
+  /* one short token at a time: a regex matching a whole string overflows on a
+   * large one */
+  var inString=false;
+  var twin=JSON.parse(text.replace(/\\.|"|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g,function(t){
+    if(t==='"'){inString=!inString;return inString?'"s':t;}
+    return inString||t.charAt(0)==="\\"?t:'"n'+t+'"';
+  }));
+  var todo=[[value,twin]];
+  while(todo.length){
+    var pair=todo.pop(),v=pair[0],t=pair[1];
+    if(!v||typeof v!=="object")continue;
+    _jsonTwins.set(v,t);
+    Object.keys(v).forEach(function(k){todo.push([v[k],t[Array.isArray(v)?k:"s"+k]]);});
+  }
+  return value;
+}
+/* Compact JSON of a parsed value. A loop, not recursion, so no depth of
+ * nesting stops it. keysOf orders an object's keys, nameOf spells one, and
+ * leaf spells any other value. */
+function _writeJson(root,keysOf,nameOf,leaf){
+  var out=[],todo=[{v:root}];
+  while(todo.length){
+    var next=todo.pop();
+    if(typeof next==="string"){out.push(next);continue;}
+    var v=next.v;
+    if(!v||typeof v!=="object"){out.push(leaf(v,next.holder,next.key));continue;}
+    var list=Array.isArray(v),keys=list?Object.keys(v):keysOf(v);
+    todo.push(list?"]":"}");
+    for(var i=keys.length-1;i>=0;i--){
+      todo.push({v:v[keys[i]],holder:v,key:keys[i]});
+      if(!list)todo.push(JSON.stringify(nameOf(keys[i]))+":");
+      if(i)todo.push(",");
+    }
+    todo.push(list?"[":"{");
+  }
+  return out.join("");
+}
+/* JSON.stringify, with each parsed number written as its source had it, so a
+ * permalink carries the same file. */
+function pageStringify(value){
+  return _writeJson(value,Object.keys,String,function(v,holder,key){
+    var twin=typeof v==="number"&&holder&&_jsonTwins.get(holder);
+    return twin?twin[Array.isArray(holder)?key:"s"+key].slice(1):JSON.stringify(v);
+  });
+}
+/* A twin as Python writes it. Where the two escape a string differently
+ * (non-ASCII, DEL), neither can spell a pinned file, which has no such string. */
+function _canonicalTwin(twin){
+  return _writeJson(twin,function(o){return Object.keys(o).sort();},function(k){return k.slice(1);},function(t){
+    if(typeof t!=="string")return JSON.stringify(t);
+    return t.charAt(0)!=="n"?JSON.stringify(t.slice(1)):t==="n-0"?"0":t.slice(1);
+  });
+}
+/* An object parsePageJson did not read has no twin and is never recognised. */
 function _mmIsPinnedAepOrEar(d){
-  /* demo.aep.json — nonce + action_id combination is unique to this file */
-  if(d.nonce==="a9f3c21e88b04d17"&&d.action_id==="review-clause-4.3-gdpr-art22")return true;
-  /* ear-A_good_fresh.json — eat_nonce unique to this file */
-  if(d.eat_nonce==="jcw5yPcdEW_JM_QrRekL18i5FFjBFr2o-_txjW_AGO0=")return true;
-  /* ear-B_outcome_swapped.json — eat_nonce unique to this file */
-  if(d.eat_nonce==="aiWKHMeQ4uPUMkXwzlQjR5k6syZwgsWpwZEBQcPTsgo=")return true;
-  return false;
+  var t=_jsonTwins.get(d);
+  if(!t||typeof d.eat_profile!=="string")return false;
+  var digest=AacCrypto.sha256(new TextEncoder().encode(_canonicalTwin(t)));
+  var hex=Array.from(digest,function(b){return(b+256).toString(16).slice(1);}).join("");
+  return _MM_PINNED_DIGESTS.indexOf(hex)>=0;
 }
 function isMachineMandate(d){
   var vct="https://vocab.tyche.institute/vct/machine-mandate";
@@ -1697,7 +1761,7 @@ function loadCapsule(data){
   renderer(data);
   renderRegPanel(data,false);
   try{
-    var frag=btoa(unescape(encodeURIComponent(JSON.stringify(data))));
+    var frag=btoa(unescape(encodeURIComponent(pageStringify(data))));
     history.replaceState(null,"",location.pathname+location.search+"#"+frag);
     $("linkBtn").disabled=false;$("linkBtn").style.opacity="1";
   }catch(ex){}
@@ -1710,7 +1774,7 @@ function loadCapsule(data){
 var hash=location.hash.slice(1);
 if(hash){
   try{
-    _fragData=JSON.parse(decodeURIComponent(escape(atob(hash))));
+    _fragData=parsePageJson(decodeURIComponent(escape(atob(hash))));
     if(!Array.isArray(_fragData)){
       loadCapsule(_fragData);
       /* renderRitual's own helpers (verifyCapsuleId/findChainGaps/annotateRecords/
@@ -1734,7 +1798,7 @@ function _redrawWitness(w){_anchorWitness=w;var rb=_ritualBundle();if(rb)renderR
 $("loadBtn").addEventListener("click",function(){
   var txt=$("capsuleJson").value.trim();
   try{
-    var data=JSON.parse(txt);
+    var data=parsePageJson(txt);
     /* The pasted input replaces whatever the fragment left on the page. */
     _fragData=data;_bundle=null;_bundleWitness=null;_renderSeq++;
     $("ritualSection").style.display="none";$("chainNav").style.display="none";
@@ -1746,7 +1810,7 @@ $("loadBtn").addEventListener("click",function(){
 $("linkBtn").addEventListener("click",function(){
   if(navigator.clipboard){
     var payload=_bundle?(_bundleWitness?{bundle:_bundle,witness:_bundleWitness}:_bundle):null;
-    var txt=payload?btoa(unescape(encodeURIComponent(JSON.stringify(payload)))):location.hash.slice(1);
+    var txt=payload?btoa(unescape(encodeURIComponent(pageStringify(payload)))):location.hash.slice(1);
     var url=location.origin+location.pathname+"#"+txt;
     navigator.clipboard.writeText(url).then(function(){
       $("linkBtn").textContent="Copied!";
@@ -1846,7 +1910,7 @@ renderGraph=function(g){_origRenderGraph(g);_patchGraphPriorLinks();};
 var hash=location.hash.slice(1);
 if(hash){
   try{
-    var decoded=JSON.parse(decodeURIComponent(escape(atob(hash))));
+    var decoded=parsePageJson(decodeURIComponent(escape(atob(hash))));
     var arr=null,wit=null;
     if(Array.isArray(decoded)&&decoded.length>0){arr=decoded;}
     else if(decoded&&Array.isArray(decoded.bundle)&&decoded.bundle.length>0){arr=decoded.bundle;wit=decoded.witness||null;}
@@ -2642,10 +2706,10 @@ function decodeFragment(hash){
   var bin=atob(std);
   var bytes=new Uint8Array(bin.length);
   for(var i=0;i<bin.length;i++)bytes[i]=bin.charCodeAt(i);
-  return JSON.parse(new TextDecoder("utf-8").decode(bytes));
+  return parsePageJson(new TextDecoder("utf-8").decode(bytes));
 }
 function encodeFragment(obj){
-  var bytes=new TextEncoder().encode(JSON.stringify(obj));
+  var bytes=new TextEncoder().encode(pageStringify(obj));
   var bin="";
   for(var i=0;i<bytes.length;i++)bin+=String.fromCharCode(bytes[i]);
   return stdToB64u(btoa(bin));
@@ -2663,7 +2727,7 @@ function extractDroppedBundle(text){
   var t=text.replace(/^\uFEFF/,"").trim();
   var value;
   if(t.charAt(0)==="{"){
-    value=JSON.parse(t);
+    value=parsePageJson(t);
   }else{
     var marker="window.__BUNDLE__ = ";
     var i=t.indexOf(marker);
@@ -2671,7 +2735,7 @@ function extractDroppedBundle(text){
     var rest=t.slice(i+marker.length);
     var j=rest.indexOf(";<\/script>"); /* "<\/" is "</": a literal close tag would end this script when inlined */
     if(j<0)throw new Error("the report page's embedded bundle is cut off");
-    value=JSON.parse(rest.slice(0,j));
+    value=parsePageJson(rest.slice(0,j));
   }
   if(!value||typeof value!=="object"||Array.isArray(value))throw new Error("the bundle is not a JSON object");
   return value;
@@ -3220,6 +3284,9 @@ async function loadBundle(data,fragmentB64u){
   var records=data.records||[];
   var range=data.range||[0,-1];
   var ckpt=data.checkpoint||{};
+  /* A v2 bundle's header shows its records alone: it need not carry a range or
+   * a tree size. */
+  var v2=data.bundle_kind==="evidence-bundle/v2";
 
   $("emptyState")&&($("emptyState").style.display="none");
   $("pasteSection")&&($("pasteSection").style.display="none");
@@ -3227,8 +3294,9 @@ async function loadBundle(data,fragmentB64u){
   var summaryEl=$("bundleSummary");
   function header(without){
     summaryEl.textContent=records.length+" record"+(records.length===1?"":"s")+
-      (without?" ("+without+" without a verified producer signature)":"")+" · range "+range[0]+"–"+range[1]+
-      " · checkpoint #"+(ckpt.tree_size!=null?ckpt.tree_size:"?");
+      (without?" ("+without+" without a verified producer signature)":"")+
+      (v2?"":" · range "+range[0]+"–"+range[1]+
+      " · checkpoint #"+(ckpt.tree_size!=null?ckpt.tree_size:"?"));
   }
   if(summaryEl)header(0);
   var permalinkEl=$("permalinkText");
@@ -3308,7 +3376,7 @@ function bootstrapLoad(){
 
 $("loadBtn")&&$("loadBtn").addEventListener("click",function(){
   var txt=$("bundleJson").value.trim();
-  try{ loadBundle(JSON.parse(txt)); }
+  try{ loadBundle(parsePageJson(txt)); }
   catch(ex){ $("parseErr").textContent="JSON error: "+ex.message; }
 });
 

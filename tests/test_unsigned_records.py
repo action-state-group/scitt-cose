@@ -106,7 +106,7 @@ def test_the_fixture_ids_are_the_pages_own(tmp_path):
 def test_all_signed_bundle_counts_every_record(tmp_path):
     page = _open(tmp_path, HOSTED, bundle=FIXTURE)
     assert "without a verified producer signature" not in page["bundleSummary"]
-    assert page["bundleSummary"].startswith("1 record · ")
+    assert page["bundleSummary"] == "1 record"
     assert _summary(page).startswith("1 record, ") and "not counted" not in _summary(page)
     assert "counted here" not in _summary(page)
     assert _notes(page) == ["✓ verifies"]
@@ -117,7 +117,7 @@ def test_all_signed_bundle_counts_every_record(tmp_path):
 def test_mixed_bundle_names_the_unsigned_record_and_leaves_it_out(tmp_path):
     unsigned = _unsigned()
     page = _open(tmp_path, HOSTED, bundle=_bundle(SIGNED, unsigned))
-    assert page["bundleSummary"].startswith("2 records (1 without a verified producer signature) · ")
+    assert page["bundleSummary"] == "2 records (1 without a verified producer signature)"
     text = _summary(page)
     assert text.startswith("1 record, ")
     assert "Every record counted here is self-attested" in text
@@ -126,6 +126,51 @@ def test_mixed_bundle_names_the_unsigned_record_and_leaves_it_out(tmp_path):
     assert "Not reached from the root" in page["recordsTableContent"]
     assert _notes(page) == ["✓ verifies", "– unsigned, not verified evidence"]
     assert _row(page, "Producer signatures") == ("skip", "1 of 2 records has no producer signature")
+
+
+# what a v2 bundle may put in range and checkpoint.tree_size, as source text
+V2_MEMBERS = {
+    "whole": ("[1,4]", "9"),
+    "decimal": ("[1,2.0000000000000001]", "2.0000000000000001"),
+    "point-zero": ("[1,2.0]", "2.0"),
+    "exponent": ("[1,2e0]", "2e0"),
+    "minus-zero": ("[-0,-0]", "-0"),
+    "past-2^53": ("[1,9007199254740993]", "9007199254740993"),
+    "nested": ("[1,[2]]", "[3]"),
+    "empty": ("[]", '""'),
+    "missing": (None, None),
+}
+
+
+def _v2_text(range_, size):
+    bundle = copy.deepcopy(FIXTURE)
+    if range_ is not None:
+        bundle["range"] = "@range"
+        bundle["checkpoint"]["tree_size"] = "@size"
+    text = json.dumps(bundle)
+    return text if range_ is None else text.replace('"@range"', range_).replace('"@size"', size)
+
+
+@pytest.mark.parametrize("entry", ["paste", "link", "dropped"])
+@pytest.mark.parametrize("name", V2_MEMBERS)
+def test_a_v2_header_shows_neither_range_nor_checkpoint(tmp_path, name, entry):
+    text = _v2_text(*V2_MEMBERS[name])
+    op = {
+        "paste": {"steps": [{"paste": text}]},
+        "link": {"hash": base64.urlsafe_b64encode(text.encode()).decode().rstrip("=")},
+        "dropped": {"dropped": text},
+    }[entry]
+    assert _open(tmp_path, HOSTED, **op)["bundleSummary"] == "1 record"
+
+
+@pytest.mark.parametrize("members,tail", [
+    ({"range": {"0": 1, "1": 4}}, " · range 1–4 · checkpoint #?"),
+    ({"range": [1, 4], "checkpoint": {"tree_size": 9}}, " · range 1–4 · checkpoint #9"),
+    ({}, " · range 0–-1 · checkpoint #?"),
+], ids=["indexed-range", "complete", "bare"])
+def test_a_v1_header_reads_as_before(tmp_path, members, tail):
+    page = _open(tmp_path, HOSTED, bundle={"records": [SIGNED], **members})
+    assert page["bundleSummary"] == "1 record" + tail
 
 
 def test_all_unsigned_bundle_counts_nothing(tmp_path):

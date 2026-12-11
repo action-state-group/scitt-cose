@@ -24,15 +24,15 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import subprocess
-import sys
 from pathlib import Path
 
 import pytest
 
 from hosted_profiles import aac as _aac
 from hosted_profiles import machine_mandate as mm
-from hosted_profiles.hosted import CAPSULE_JS
+from hosted_profiles.hosted import AAC_CRYPTO_JS, CAPSULE_JS
 
 # ---------------------------------------------------------------------------
 # Fixture loading — byte-verbatim from pinned commit
@@ -200,34 +200,19 @@ def test_negative_modified_ear_nonce():
 # ---------------------------------------------------------------------------
 
 def _run_detect_js(json_obj: dict) -> str:
-    """Run detectProfile JS function against json_obj via Node.js. Returns the profile string."""
-    # Extract _mmIsPinnedAepOrEar + detectProfile from CAPSULE_JS
-    js_src = CAPSULE_JS
-    # Find _mmIsPinnedAepOrEar start
-    helper_start = js_src.find("function _mmIsPinnedAepOrEar(")
-    detect_start = js_src.find("function detectProfile(")
-    # Find end of detectProfile: next line starting with 'function ' or '/* '
-    detect_end_candidates = [
-        js_src.find("\nfunction isH64(", detect_start),
-        js_src.find("\n/* ", detect_start),
-        js_src.find("\nvar ", detect_start),
-    ]
-    detect_end = min(c for c in detect_end_candidates if c > detect_start)
-
-    functions_js = js_src[helper_start:detect_end].strip()
+    """The page's detectProfile on json_obj, read as the page reads input."""
+    start = CAPSULE_JS.find("var _MM_PINNED_DIGESTS=")
+    detect = CAPSULE_JS.find("function detectProfile(")
+    end = CAPSULE_JS.find("\n/* ", detect)
     harness = (
-        functions_js
-        + "\nvar result = detectProfile("
-        + json.dumps(json_obj)
-        + ");\nprocess.stdout.write(result);\n"
+        AAC_CRYPTO_JS
+        + CAPSULE_JS[start:end]
+        + "\nprocess.stdout.write(detectProfile(parsePageJson("
+        + json.dumps(json.dumps(json_obj))
+        + ")));\n"
     )
-    result = subprocess.check_output(
-        [sys.executable, "-c",
-         f"import subprocess,sys; r=subprocess.check_output(['node','-e',"
-         f"{repr(harness)}]); print(r.decode().strip())"],
-        timeout=10,
-    )
-    return result.decode().strip()
+    result = subprocess.run(["node"], input=harness, capture_output=True, text=True, timeout=30, check=True)
+    return result.stdout.strip()
 
 
 def _node_available() -> bool:
@@ -412,6 +397,9 @@ def test_capsule_js_has_machine_mandate_renderer():
     assert "detectProfile" in CAPSULE_JS
     assert "PROFILE_RENDERERS" in CAPSULE_JS
     assert "_mmIsPinnedAepOrEar" in CAPSULE_JS
+    pinned = CAPSULE_JS.split("var _MM_PINNED_DIGESTS=[", 1)[1].split("];", 1)[0]
+    # the page pins the same files, and no other
+    assert set(re.findall(r'"([0-9a-f]{64})"', pinned)) == mm._MM_PINNED_CANONICAL_DIGESTS
     assert "eat_profile" in CAPSULE_JS
     assert "ear.status" in CAPSULE_JS
     assert "credential_claims" in CAPSULE_JS
