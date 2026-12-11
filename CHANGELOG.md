@@ -6,6 +6,17 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- **Anchor banner** (#161). On `/v/<id>` the banner is now judged on the loaded
+  records that state the URL's `capsule_id`, whichever record is selected, and
+  is judged again after a paste. With a body on the page it shows the anchored
+  state only if such a record passes the integrity check.
+- **`/bundle` load order** (#162). Only the newest accepted bundle writes the
+  page: an earlier load that finishes late is discarded, the page changes in one
+  step, and a download saves the bundle shown when it was clicked. A bundle with
+  a `null` record is refused.
+- **Spelling** (#165). The verification page says "unrecognised" throughout.
+- **Null chain entry** (#166). A `/v/<id>` chain link that holds a `null` entry
+  is refused with an error, instead of failing partway through drawing the page.
 - **Unrecognised record** (#158). On `/v/<id>`, selecting a record the page
   does not recognise now says so and removes the digest graph, privilege log and
   regulatory context of the record selected before, instead of leaving them on

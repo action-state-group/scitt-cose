@@ -46,7 +46,7 @@ def test_a_paste_draws_the_panel_for_the_pasted_record(tmp_path, fragment):
     assert SIGNED["action_type"] in page["ritualMount"]
 
 
-@pytest.mark.parametrize("value", [[], True, None, "text"])
+@pytest.mark.parametrize("value", [[], True, "text"])
 def test_a_paste_that_is_no_record_leaves_no_panel(tmp_path, value):
     # the anchor call answers after the paste: it must not redraw the fragment
     page = _open(tmp_path, CAPSULE, fragment={"x": 1}, capsuleId=URL_ID,
@@ -350,3 +350,94 @@ def test_the_receipt_rows_go_only_to_the_urls_record(tmp_path, answered_on):
     _assert_unrecognised(unknown)
     for view in (other, changed):
         assert view["regPanelMount"] and RECEIPT_ROW not in view["regPanelMount"]
+
+
+# ---------- the anchor banner is about the URL's record (issue #161) ----------
+
+URL_ID_ALTERED = {**SIGNED, "action_type": "act-altered"}  # the URL's id on another body
+GREEN, MISMATCH, UNCHECKED = "inclusion proof verified", "CAPSULE ID MISMATCH", "In the anchor log, not checked here"
+
+
+def _banner(tmp_path, *steps, **op):
+    page = _open(tmp_path, CAPSULE, ids=["anchorBanner"], capsuleId=URL_ID, steps=list(steps), **op)
+    return page["anchorBanner"]
+
+
+def _assert_banner(banner, expected):
+    assert [s for s in (GREEN, MISMATCH, UNCHECKED) if s in banner] == [expected], banner
+
+
+@pytest.mark.parametrize("records,moves,expected", [
+    ([URL_ID_ALTERED, OTHER], [{"row": 1}], MISMATCH),
+    ([OTHER, URL_ID_ALTERED], [], MISMATCH),
+    ([SIGNED, URL_ID_ALTERED], [], MISMATCH),
+    ([{**OTHER, "action_type": "act-changed"}, SIGNED], [], GREEN),
+    ([SIGNED, OTHER], [{"row": 1}], GREEN),
+    ([OTHER], [], UNCHECKED),
+], ids=["moved-off-altered", "altered-not-first", "one-copy-altered", "sound-not-first",
+        "moved-off-sound", "absent"])
+def test_the_banner_judges_the_urls_record_whatever_is_selected(tmp_path, records, moves, expected):
+    _assert_banner(_banner(tmp_path, *moves, {"anchor": ANCHORED}, records=records), expected)
+
+
+@pytest.mark.parametrize("anchor_first", [True, False], ids=["answer-then-paste", "paste-then-answer"])
+@pytest.mark.parametrize("pasted,expected", [
+    (URL_ID_ALTERED, MISMATCH), (OTHER, UNCHECKED), ({"x": 1}, UNCHECKED), ([URL_ID_ALTERED], UNCHECKED), (SIGNED, GREEN),
+], ids=["altered", "another-record", "unknown", "a-list", "the-same"])
+def test_a_paste_has_the_banner_judged_again(tmp_path, anchor_first, pasted, expected):
+    steps = [{"anchor": ANCHORED}, _paste(pasted)]
+    if not anchor_first:
+        steps.reverse()
+    _assert_banner(_banner(tmp_path, *steps, fragment=SIGNED), expected)
+
+
+def test_a_body_that_cannot_be_checked_gets_no_green_banner(tmp_path):
+    _assert_banner(_banner(tmp_path, {"anchor": ANCHORED}, fragment=SIGNED, noSubtle=True), UNCHECKED)
+
+
+def test_with_no_body_the_banner_still_reports_the_log_entry(tmp_path):
+    _assert_banner(_banner(tmp_path, {"anchor": ANCHORED}), GREEN)
+
+
+# ---------- a chain with a null entry is refused whole (issue #166) ----------
+
+
+@pytest.mark.parametrize("fragment", [
+    [SIGNED, None], [None, SIGNED], {"bundle": [SIGNED, None]},
+], ids=["null-last", "null-first", "wrapped"])
+def test_a_chain_with_a_null_entry_is_refused(tmp_path, fragment):
+    page = _open(tmp_path, CAPSULE, fragment=fragment, capsuleId=URL_ID,
+                 ids=["parseErr", "ritualMount", "chainTableContent", "anchorBanner"],
+                 steps=[{"anchor": ANCHORED}])
+    assert page["parseErr"] == "Chain not loaded: it holds a null entry."
+    assert page["ritualMount"] == page["chainTableContent"] == ""
+    _assert_banner(page["anchorBanner"], UNCHECKED)
+
+
+@pytest.mark.parametrize("answer_first", [True, False], ids=["answer-then-paste", "paste-then-answer"])
+def test_a_pasted_null_is_refused_and_changes_nothing(tmp_path, answer_first):
+    steps = [{"anchor": ANCHORED}, _paste(None)]
+    if not answer_first:
+        steps.reverse()
+    page = _open(tmp_path, CAPSULE, fragment=URL_ID_ALTERED, capsuleId=URL_ID,
+                 ids=["parseErr", "anchorBanner"], steps=steps)
+    assert page["parseErr"] == "Record not loaded: it is null."
+    _assert_banner(page["anchorBanner"], MISMATCH)
+
+
+def test_a_null_link_is_refused(tmp_path):
+    page = _open(tmp_path, CAPSULE, records=None, hash="bnVsbA==", capsuleId=URL_ID,
+                 ids=["parseErr", "anchorBanner"], steps=[{"anchor": ANCHORED}])
+    assert page["parseErr"] == "Record not loaded: it is null."
+    _assert_banner(page["anchorBanner"], UNCHECKED)
+
+
+def test_an_altered_copy_under_the_id_in_capitals_fails_the_banner(tmp_path):
+    capitals = {**URL_ID_ALTERED, "capsule_id": URL_ID.upper()}
+    _assert_banner(_banner(tmp_path, {"anchor": ANCHORED}, records=[SIGNED, capitals]), MISMATCH)
+
+
+def test_the_log_index_is_written_as_text(tmp_path):
+    for fragment in (SIGNED, OTHER):
+        banner = _banner(tmp_path, {"anchor": {**ANCHORED, "log_index": "<em>1</em>"}}, fragment=fragment)
+        assert "<em>" not in banner and "&lt;em&gt;" in banner

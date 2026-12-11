@@ -1054,7 +1054,8 @@ def test_capsule_page_has_inclusion_section():
     assert "inclLeaf" in html
     assert "inclTree" in html
     assert "inclReceipt" in html
-    assert "unrecognized" in html
+    assert "unrecognised" in html
+    assert "unrecognized" not in html.split("inclusionSection", 1)[1]
     assert "opaque bytes" in html
 
 
