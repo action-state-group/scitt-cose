@@ -754,3 +754,16 @@ def test_terms_that_cannot_be_hashed_are_not_checked(tmp_path):
         assert _row(page, "Integrity") == ("skip", "not checked — this browser cannot compute the digest")
         assert "REVEALED · not checked" in page["privlogContent"] or scripts is CAPSULE
         _nothing_called_altered(page)
+
+
+@pytest.mark.parametrize("page_name", ["capsule", "bundle"])
+def test_a_fractional_disclosure_is_a_mismatch_on_purpose(tmp_path, page_name):
+    """A float cannot occur in a digest-bearing field (draft-mih-scitt-agent-action-capsule
+    section 5.1), so this payload cannot be the sealed one; the AAC library says
+    disclosure_mismatch and the page keeps its verdict."""
+    binding = {"buyer_capsule": _disclosing("4"), "seller_capsule": OTHER,
+               "disclosures": {"buyer": {"agent_input": 1.25}}}
+    scripts, op = ((CAPSULE, {"records": [binding]}) if page_name == "capsule"
+                   else (HOSTED, {"steps": [_paste(_bundle(binding))]}))
+    page = _open(tmp_path, scripts, ids=DETAIL_IDS, **op)
+    assert _row(page, "Integrity")[0] == "fail"
