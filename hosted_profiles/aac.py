@@ -74,10 +74,26 @@ def _usable_id(cap: dict) -> str | None:
     return cid if _is_hex64(cid) else None
 
 
+def _lacks_usable_id(cap: dict) -> bool:
+    """True when a record should have a usable id and does not. A binding whose
+    two sides both have one, and a Machine-Mandate, carry none by design.
+    Mirrors the pages' ``lacksUsableId()``."""
+    if _usable_id(cap):
+        return False
+    c = _unwrap(cap)
+    if not isinstance(c, dict) or "capsule_id" in c:
+        return True
+    from .machine_mandate import is_machine_mandate  # lazy to avoid circular
+
+    sides = (c.get("buyer_capsule"), c.get("seller_capsule"))
+    binding = all(isinstance(s, dict) and _is_hex64(s.get("capsule_id")) for s in sides)
+    return not (binding or is_machine_mandate(c))
+
+
 def _unusable_id_detail(capsules: list[dict]) -> str:
     """Name the records with no usable id, or ``""``. Same words as the
     pages' ``unusableIdDetail()``."""
-    bad = [str(i + 1) for i, c in enumerate(capsules) if _usable_id(c) is None]
+    bad = [str(i + 1) for i, c in enumerate(capsules) if _lacks_usable_id(c)]
     if not bad:
         return ""
     one = len(bad) == 1
@@ -634,7 +650,7 @@ def annotate_records(capsules: list[dict], views: list[GraphView]) -> list[Recor
         if i in mismatched or ids[i] in altered_ids:
             notes.append(RecordNote(i, "digest_mismatch", True, False))
             continue
-        if ids[i] is None:
+        if _lacks_usable_id(capsules[i]):
             notes.append(RecordNote(i, "no usable capsule_id", False, False))
             continue
         cites = False

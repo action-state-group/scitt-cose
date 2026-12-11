@@ -478,6 +478,14 @@ def test_cross_check_a_failing_report_entry_does_not_hide_a_match(js_paths):
 
 
 @pytestmark_node
+def test_cross_check_a_failure_still_names_the_records_reported_failing(js_paths):
+    report = {**_report(SWAPPED, True), **_report(SIGNED, False)}
+    got = _cross_check(js_paths, [SWAPPED, SIGNED], report)
+    assert got["status"] == "fail"
+    assert "marks 1 record ok, but" in got["detail"] and "1 record as failing" in got["detail"]
+
+
+@pytestmark_node
 def test_cross_check_compares_the_digest_not_the_class_1_verdict(js_paths):
     cid = SIGNED["capsule_id"]
     got = _run_js(js_paths, {

@@ -166,7 +166,8 @@ page serving the check:
 |---|---|---|
 | Integrity (body matches its id) | recompute the digest in your own tab | no |
 | Sequence (chain has no gaps) | walk `chain.parent_capsule_id` locally | no |
-| Range membership / Cross-check (bundle page) | Merkle range-proof + digest recompute locally -- proves the claimed records are present and unaltered, not that no others exist | no |
+| Range membership (bundle page) | Merkle range-proof + digest recompute locally -- proves the claimed records are present and unaltered, not that no others exist | no |
+| Cross-check (bundle page) | compare the verification report the bundle carries (no signature covers it) with your own `capsule_id` recompute, for signed records it marks ok; skipped when none can be compared | no |
 | Authenticity (COSE signature) | not evaluated by this browser page yet — `permalink --check` or `scitt-cose` locally | no, via the CLI · yes, via the hosted `/verify` tool |
 | Witness (a third party saw it) | RFC 9162 inclusion proof against the witness's published key | yes — and skips honestly when absent |
 

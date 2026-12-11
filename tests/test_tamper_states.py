@@ -306,3 +306,19 @@ def test_digest_mismatch_detail_also_names_an_unusable_capsule_id():
     summary, _ = _run(bundle, None, _load("digest_mismatch")[3])
     detail = _stage(summary.stages, "Integrity").detail
     assert "digest_mismatch" in detail and f"record {len(bundle)}: capsule_id" in detail
+
+
+@pytest.mark.parametrize("record", [
+    {"buyer_capsule": {"capsule_id": "b" * 64}, "seller_capsule": {"capsule_id": "c" * 64}},
+    {"vct": "https://vocab.tyche.institute/vct/machine-mandate"},
+])
+def test_inputs_that_carry_no_capsule_id_by_design_still_pass(record):
+    views = [aac.parse_capsule(record)]
+    assert _stage(aac.evaluate_ritual([record], views).stages, "Integrity").status == "pass"
+    assert [n.note for n in aac.annotate_records([record], views)] == ["verifies"]
+
+
+def test_a_binding_with_an_unusable_side_fails_integrity():
+    record = {"buyer_capsule": {"capsule_id": "b" * 64}, "seller_capsule": {"capsule_id": "bad"}}
+    stage = _stage(aac.evaluate_ritual([record], [aac.parse_capsule(record)]).stages, "Integrity")
+    assert stage.status == "fail"

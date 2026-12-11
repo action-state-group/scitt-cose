@@ -289,3 +289,14 @@ def test_a_browser_that_cannot_verify_says_not_checked_on_the_witness_card(tmp_p
     page = _open(tmp_path, HOSTED, bundle=FIXTURE, ids=[*IDS, "witnessMount"], **{runtime: True})
     assert "Checkpoint signature not checked" in page["witnessMount"]
     assert "FAILED" not in page["witnessMount"] and "does not verify" not in page["witnessMount"]
+
+
+@pytest.mark.parametrize("record, ok, status", [
+    (SIGNED, True, "pass"),
+    ({**SIGNED, "capsule_id": "d" * 64}, True, "fail"),  # signed; the id alone was swapped
+    (SIGNED, False, "skip"),
+    (_unsigned(), True, "skip"),
+])
+def test_the_page_draws_the_cross_check_verdict(tmp_path, record, ok, status):
+    bundle = {**_bundle(record), "verification": {record["capsule_id"]: {"ok": ok}}}
+    assert _row(_open(tmp_path, HOSTED, bundle=bundle), "Cross-check")[0] == status
