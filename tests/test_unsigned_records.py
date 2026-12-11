@@ -144,11 +144,18 @@ def test_a_v2_header_shows_no_range_without_two_endpoints(tmp_path, range_):
     assert page["bundleSummary"] == "1 record"
 
 
-def test_a_v2_header_shows_no_number_javascript_would_round(tmp_path):
-    big = 2**53 + 1
-    bundle = {**FIXTURE, "range": [1, big], "checkpoint": {**FIXTURE["checkpoint"], "tree_size": big}}
-    page = _open(tmp_path, HOSTED, steps=[{"paste": json.dumps(bundle)}])
-    assert page["bundleSummary"] == "1 record"
+@pytest.mark.parametrize("end,size,tail", [
+    # beyond 2^53: shown as written, not as JavaScript rounds it
+    ("9007199254740993", "9007199254740993", " · range 1–9007199254740993 · checkpoint #9007199254740993"),
+    # JavaScript reads these as the integers 2 and 3
+    ("2.0000000000000001", "3.0000000000000001", ""),
+    ("-2", '"3"', ""),
+], ids=["big", "decimal", "negative-or-text"])
+def test_a_v2_header_prints_only_whole_numbers_as_the_bundle_writes_them(tmp_path, end, size, tail):
+    bundle = {**FIXTURE, "range": [1, "@end"], "checkpoint": {**FIXTURE["checkpoint"], "tree_size": "@size"}}
+    text = json.dumps(bundle).replace('"@end"', end).replace('"@size"', size)
+    page = _open(tmp_path, HOSTED, steps=[{"paste": text}])
+    assert page["bundleSummary"] == "1 record" + tail
 
 
 @pytest.mark.parametrize("members,tail", [
