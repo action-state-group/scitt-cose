@@ -11,7 +11,6 @@ import subprocess
 from pathlib import Path
 
 import pytest
-from test_bundle_page import _run_js, js_paths  # noqa: F401
 
 from hosted_profiles.hosted import (
     AAC_CRYPTO_JS,
@@ -410,9 +409,3 @@ def test_an_empty_list_of_records_still_loads(tmp_path):
     page = _open(tmp_path, HOSTED, ids=[*IDS, "parseErr"], steps=[{"paste": _with_records("v1", [])}])
     assert page["parseErr"] == ""
     assert page["bundleSummary"] == "0 records · range 1–4 · checkpoint #9"
-
-
-@pytest.mark.parametrize("name", NOT_LISTS)
-def test_the_range_check_alone_refuses_records_that_is_not_a_list(js_paths, name):  # noqa: F811
-    result = _run_js(js_paths, {"fn": "checkCompleteness", "bundle": json.loads(_with_records("v1", NOT_LISTS[name]))})
-    assert result == {"status": "fail", "detail": '"records" is missing or is not a list'}

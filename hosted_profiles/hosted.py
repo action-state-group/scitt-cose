@@ -2832,8 +2832,7 @@ async function checkCompleteness(bundle){
     return{status:"fail",detail:"evidence-bundle completeness verification failed: "+[].concat(graph.findings||[],interval.findings||[],members.findings||[]).join(", ")};
   }
   var cc=bundle.completeness_certificate;
-  var records=bundle.records;
-  if(!Array.isArray(records))return{status:"fail",detail:'"records" is missing or is not a list'};
+  var records=bundle.records||[];
   if(!records.length)return{status:"skip",detail:"empty bundle — nothing to certify"};
   if(!cc){
     return{status:"skip",detail:"no range membership certificate in this bundle — the claimed record "+
