@@ -1,7 +1,34 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
-# scitt-cose
+<p align="center">
+  <img src="https://raw.githubusercontent.com/action-state-group/scitt-cose/main/docs/assets/aac-mark.svg" alt="Agent Action Capsule mark" width="120">
+  &nbsp;&nbsp;&nbsp;
+  <img src="https://raw.githubusercontent.com/action-state-group/scitt-cose/main/docs/assets/aac-secretary-bird.svg" alt="secretary bird" title="secretary bird" width="132">
+</p>
 
-[![CI](https://github.com/action-state-group/scitt-cose/actions/workflows/ci.yml/badge.svg)](https://github.com/action-state-group/scitt-cose/actions/workflows/ci.yml)
+<h1 align="center">scitt-cose</h1>
+
+<p align="center">Build and verify SCITT Signed Statements and COSE Receipts, with RFC 9162 inclusion and consistency proofs.</p>
+
+<p align="center">
+  <a href="https://pypi.org/project/scitt-cose/"><img alt="PyPI scitt-cose" src="https://img.shields.io/pypi/v/scitt-cose?label=PyPI&color=0B8F6C"></a>
+  <a href="https://github.com/action-state-group/scitt-cose/blob/main/LICENSE"><img alt="License" src="https://img.shields.io/github/license/action-state-group/scitt-cose"></a>
+  <a href="https://github.com/action-state-group/scitt-cose/actions/workflows/ci.yml"><img alt="Build" src="https://img.shields.io/github/actions/workflow/status/action-state-group/scitt-cose/ci.yml?branch=main&label=build"></a>
+</p>
+
+<p align="center">
+  <a href="https://agentactioncapsule.org">agentactioncapsule.org</a> ·
+  <a href="https://agentactioncapsule.org/docs/specifications.html">Read the drafts</a> ·
+  <a href="https://agentactioncapsule.org/docs/verify-a-capsule.html">Verify a capsule</a>
+</p>
+
+## Part of Agent Action Capsule
+
+Agent Action Capsule is [proposed to AAIF](https://github.com/aaif/project-proposals/issues/80)
+as one project with four verbs: **RECORD** what an agent did, **ASK** another party for exactly
+the records you need, **VERIFY** them offline without trusting the sender, and **SHOW** them to
+a person.
+
+This repository serves **VERIFY** and **SHOW**: COSE Receipts, and a viewer for the records.
 
 A generic, **payload-agnostic** IETF **SCITT + COSE Receipts** substrate for Python:
 build/verify COSE_Sign1 **Signed Statements**, verify **Receipts** and RFC 9162
@@ -91,7 +118,8 @@ Three things an adopter should know up front:
    gate (`tests/test_iana_codepoints.py`) enforces that this stays true.
 3. **Foundation intent.** We intend to contribute this project to a neutral
    open-source foundation so its governance does not rest with any single
-   vendor. Which foundation is deliberately not yet decided; until then it is
+   vendor. It is [proposed to AAIF](https://github.com/aaif/project-proposals/issues/80)
+   as part of Agent Action Capsule; until a decision it is
    governed in the open under DCO + Apache-2.0 (see
    [CONTRIBUTING.md](CONTRIBUTING.md)).
 4. **Development.** This project is built and maintained by Action State
