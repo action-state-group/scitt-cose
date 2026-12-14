@@ -43,6 +43,7 @@ if (op.failDigest) {
     calls++;
     if (op.failDigest.call !== "all" && calls !== op.failDigest.call) return real(...args);
     if (op.failDigest.mode === "throw") throw new Error("digest unavailable");
+    if (op.failDigest.mode === "unsupported") return Promise.reject(new DOMException("unsupported", "NotSupportedError"));
     return Promise.reject(new Error("digest rejected"));
   };
 }
@@ -83,6 +84,8 @@ async function main() {
       result = await checkCompleteness(op.bundle);
       break;
     case "crossCheckSelfReport":
+      // an array carries the page's per-record digest flags as a property
+      if (op.gradesDigestFailed) op.grades.digestFailed = op.gradesDigestFailed;
       result = await crossCheckSelfReport(op.bundle, op.records, op.integrity, op.grades);
       break;
     case "evaluateBundleRitual":
@@ -114,6 +117,9 @@ async function main() {
       break;
     case "computeCapsuleId":
       result = await computeCapsuleId(op.capsule);
+      break;
+    case "verifyCapsuleIds":
+      result = await Promise.all(op.capsules.map(verifyCapsuleId));
       break;
     case "verifyCapsuleId":
       result = await verifyCapsuleId(op.capsule);

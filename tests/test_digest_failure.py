@@ -76,11 +76,78 @@ def witness(name):
 # --- capsule_id (Integrity) -------------------------------------------------
 
 
-@pytest.mark.parametrize("fail", FAILURES, ids=IDS)
+@pytest.mark.parametrize("fail", FAILURES[:3], ids=IDS[:3])
 def test_a_true_record_is_not_called_invalid_when_the_digest_fails(js_paths, fail):
     got = run(js_paths, {"fn": "verifyCapsuleId", "capsule": capsule("capsule-1")}, fail)
     assert got["ok"] is None and got["unchecked"] is True
     assert "invalid" not in got
+
+
+def test_a_true_record_passes_when_the_only_digest_that_fails_is_one_it_never_needs(js_paths):
+    # The library computes the capsule_id once per record: a failure of the second
+    # call is not one of its computations, so every computation it rests on ran.
+    got = run(js_paths, {"fn": "verifyCapsuleId", "capsule": capsule("capsule-1")}, FAILURES[3])
+    assert got["ok"] is True
+
+
+@pytest.mark.parametrize("fail", FAILURES[:3], ids=IDS[:3])
+def test_a_really_invalid_record_reads_invalid_beside_a_failing_digest(js_paths, fail):
+    # The library proves this record invalid without the digest, so the failing
+    # digest does not turn it into "not checked" (#181).
+    bad = capsule("capsule-1")
+    del bad["canonicalization_id"]
+    got = run(js_paths, {"fn": "verifyCapsuleId", "capsule": bad}, fail)
+    assert got["ok"] is False and got.get("invalid") and not got.get("unchecked"), got
+
+
+@pytest.mark.parametrize("fail", FAILURES[:2], ids=IDS[:2])
+def test_the_two_are_told_apart_in_one_page_run(js_paths, fail):
+    bad = capsule("capsule-1")
+    del bad["canonicalization_id"]
+    got = run(js_paths, {"fn": "verifyCapsuleIds", "capsules": [capsule("capsule-1"), bad, capsule("capsule-2-tampered")]}, fail)
+    assert [bool(g.get("unchecked")) for g in got] == [True, False, True], got
+    assert got[1]["ok"] is False and got[1].get("invalid")
+
+
+UNSUPPORTED = {"call": "all", "mode": "unsupported"}
+
+
+def test_a_runtime_with_no_sha256_reads_a_true_record_as_not_checked(js_paths):
+    # The library answers NotSupportedError as capsule_id_uncomputable: nothing
+    # about the record, so never "invalid".
+    got = run(js_paths, {"fn": "verifyCapsuleId", "capsule": capsule("capsule-1")}, UNSUPPORTED)
+    assert got["ok"] is None and got["unchecked"] is True and "invalid" not in got, got
+
+
+def test_a_really_invalid_record_still_reads_invalid_in_a_runtime_with_no_sha256(js_paths):
+    bad = capsule("capsule-1")
+    del bad["canonicalization_id"]
+    got = run(js_paths, {"fn": "verifyCapsuleId", "capsule": bad}, UNSUPPORTED)
+    assert got["ok"] is False and got.get("invalid"), got
+
+
+def disclosure_state(js_paths, member_value, fail=None):
+    import hashlib
+    digest = hashlib.sha256(json.dumps("published payload").encode()).hexdigest()
+    record = committing(agent_input_digest=digest)
+    g = run(js_paths, {"fn": "verifyCapsuleDigests", "data": record,
+                       "disclosures": {"agent_input": member_value}}, fail)
+    (entry,) = [e for e in g["privlog"] if e["id"] == "agent input"]
+    return entry.get("matchOk"), bool(entry.get("uncomputed"))
+
+
+def test_a_disclosure_mismatch_the_library_proved_is_not_undone_by_a_later_failing_call(js_paths):
+    assert disclosure_state(js_paths, "wrong") == (False, False)
+    # the library's digests are calls 1 and 2; the page's display digest is call 3
+    assert disclosure_state(js_paths, "wrong", {"call": 3, "mode": "reject"}) == (False, False)
+    assert disclosure_state(js_paths, "wrong", {"call": 3, "mode": "unsupported"}) == (False, False)
+
+
+def test_a_matching_disclosure_is_never_a_mismatch_in_a_runtime_with_no_sha256(js_paths):
+    assert disclosure_state(js_paths, "published payload") == (True, False)
+    for fail in ({"call": 2, "mode": "unsupported"}, {"call": 3, "mode": "unsupported"}, UNSUPPORTED):
+        matched, uncomputed = disclosure_state(js_paths, "published payload", fail)
+        assert matched is not False, fail
 
 
 def test_the_true_record_verifies_with_a_working_digest(js_paths):
@@ -135,6 +202,17 @@ def test_cross_check_is_not_a_pass_with_a_downgraded_record(js_paths):
     got = run(js_paths, {"fn": "crossCheckSelfReport", "bundle": bundle, "records": [good, other],
                          "integrity": integrity, "grades": ["signed", "signed"]})
     assert got["status"] != "pass", got
+
+
+def test_cross_check_is_not_a_pass_when_a_signature_check_could_not_compute(js_paths):
+    # The record's signature check failed to compute (flagged per record), beside a
+    # record that matches the report: the report was not compared for the first.
+    good, other = capsule("capsule-1"), capsule("capsule-2")
+    bundle = {"verification": {good["capsule_id"]: {"ok": True}, other["capsule_id"]: {"ok": True}}}
+    integrity = [run(js_paths, {"fn": "verifyCapsuleId", "capsule": c}) for c in (good, other)]
+    got = run(js_paths, {"fn": "crossCheckSelfReport", "bundle": bundle, "records": [good, other],
+                         "integrity": integrity, "grades": ["unchecked", "signed"], "gradesDigestFailed": {"0": True}})
+    assert got["status"] == "skip" and "not checked" in got["detail"], got
 
 
 # --- range membership ---------------------------------------------------------
@@ -376,13 +454,17 @@ def test_a_matching_disclosure_is_never_integrity_fail(tmp_path):
     assert rows(open_page(tmp_path, scripts()[1], bundle=bad))["Integrity"][0] == "fail"
 
 
-def test_a_digest_the_page_cannot_watch_never_makes_a_negative_result(js_paths):
-    # SubtleCrypto frozen before the page loads: a failure of it cannot be seen, so a
-    # negative result reads "not checked"; a positive one is unchanged.
+def test_a_digest_the_page_cannot_watch_only_lowers_its_own_proof_code(js_paths):
+    # SubtleCrypto frozen before the page loads: a failure of it cannot be seen by
+    # the page's own digest guard. A library result needs no guard: the library
+    # says itself when it could not compute, so a negative it returns is believed.
     good = run(js_paths, {"fn": "verifyCapsuleId", "capsule": capsule("capsule-1")}, freezeSubtle=True)
     assert good["ok"] is True
     bad = run(js_paths, {"fn": "verifyCapsuleId", "capsule": capsule("capsule-2-tampered")}, freezeSubtle=True)
-    assert bad["ok"] is None and bad["unchecked"] is True
+    assert bad["ok"] is False and not bad.get("unchecked")
+    # the page's own proof code is still guarded: a negative there is "not checked"
+    legacy = run(js_paths, {"fn": "checkCompleteness", "bundle": legacy_bundle(True)}, freezeSubtle=True)
+    assert legacy["status"] == "skip", legacy
 
 
 def test_a_page_that_cannot_watch_the_digest_keeps_its_successes(tmp_path):
@@ -397,11 +479,11 @@ def test_a_page_that_cannot_watch_the_digest_keeps_its_successes(tmp_path):
     assert rows(open_page(tmp_path, scripts()[1], bundle=bundle, freezeSubtle=True))["Integrity"][0] == "pass"
     out = check_witness_frozen(witness("direct.json"), witness("direct-witnesses.json"))
     assert out["checked"]["status"] == "pass"
-    # and a negative result there is never trusted
+    # a negative result from the library is believed as it is
     altered = {**SIGNED, "action_type": "act-altered"}
     page = open_page(tmp_path, scripts()[0], fragment=altered, capsuleId=SIGNED["capsule_id"],
                      steps=[{"anchor": ANCHORED}], freezeSubtle=True)
-    assert rows(page)["Integrity"][0] == "skip" and "✓" not in page["anchorBanner"]
+    assert rows(page)["Integrity"][0] == "fail" and "✓" not in page["anchorBanner"]
 
 
 def check_witness_frozen(bundle, listing):
@@ -420,6 +502,21 @@ def check_witness_frozen(bundle, listing):
             p.unlink(missing_ok=True)
     assert r.returncode == 0, r.stderr
     return json.loads(r.stdout)
+
+
+def test_a_genuine_disclosure_mismatch_stays_a_failure_beside_a_failing_digest(tmp_path):
+    # Two members are committed; one disclosure matches and one does not. Wherever a
+    # single digest call fails, the bundle is never shown good, and with every digest
+    # working the mismatch is a failure.
+    import hashlib
+    d_in = hashlib.sha256(json.dumps("published payload").encode()).hexdigest()
+    d_out = hashlib.sha256(json.dumps("the real output").encode()).hexdigest()
+    record = committing(agent_input_digest=d_in, agent_output_digest=d_out)
+    bundle = disclosed_bundle(record, {"agent_input": "published payload", "agent_output": "another output"})
+    assert rows(open_page(tmp_path, scripts()[1], bundle=bundle))["Integrity"][0] == "fail"
+    for fail in SWEEP + [FAILURES[0], FAILURES[1]]:
+        status = rows(open_page(tmp_path, scripts()[1], bundle=bundle, failDigest=fail))["Integrity"][0]
+        assert status in ("fail", "skip"), (fail, status)
 
 
 def test_a_disclosure_envelope_copy_that_could_not_be_checked_keeps_the_banner_off_green(tmp_path):

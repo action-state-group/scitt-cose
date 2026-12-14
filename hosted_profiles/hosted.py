@@ -654,10 +654,10 @@ async function gradeProducerSignatures(records){
   var grades=await Promise.all(records.map(async function(record,i){
     var c=unwrapEnvelope(record);
     var r;
-    var failed=AacCrypto.digestFailures();
-    try{ r=await AacCrypto.verifyRecordSignature(c); }catch(ex){ return "unchecked"; }
-    /* the library reads a digest that failed as a malformed envelope */
-    if(r.verdict==="invalid"&&(AacCrypto.digestFailures()!==failed||!AacCrypto.digestWatched())){digestFailed[i]=true;return "unchecked";}
+    /* the library rejects when a digest could not be computed and nothing else
+     * proves the envelope invalid; an "invalid" it returns is believed */
+    try{ r=await AacCrypto.verifyRecordSignature(c); }
+    catch(ex){ if(AacCrypto.isComputationFailure(ex))digestFailed[i]=true; return "unchecked"; }
     if(r.verdict==="unclaimed")return "unsigned";
     /* the library's verdict is about format "4" content */
     if(unsupportedFormat(c)!==null)return "unchecked";
@@ -807,17 +807,19 @@ async function compareRecord(cap,disclosures){
 }
 async function compareDisclosed(g,cap,disclosures){
   if(typeof crypto==="undefined"||!crypto.subtle)return g;  // no WebCrypto: leave matchOk null (skip, not a fabricated pass)
-  var de3=null,failed=AacCrypto.digestFailures();
+  var de3=null;
   try{
     var envelope=await AacCrypto.verifyDisclosureEnvelope({capsule:cap,disclosures:disclosures||{}});
-    /* a digest that failed inside the library is not a finding about the record */
-    if(AacCrypto.digestFailures()!==failed){g.failed=true;throw new Error("a digest could not be computed");}
     de3=Object.create(null);
     envelope.disclosureFindings.forEach(function(f){de3[f.member]=f.code;});
     /* a disclosed value the record commits no digest for is never compared */
     g.uncommitted=unsupportedFormat(cap)!==null?0:Object.keys(de3).filter(function(m){
       return de3[m]!=="disclosure_match"&&de3[m]!=="disclosure_mismatch";}).length;
-  }catch(ex){console.error("disclosure check failed",ex);}
+  }catch(ex){
+    /* a digest that could not be computed is not a finding about the record */
+    if(AacCrypto.isComputationFailure(ex))g.failed=true;
+    console.error("disclosure check failed",ex);
+  }
   for(var i=0;i<g.privlog.length;i++){
     var e=g.privlog[i];
     var member=e.id==="agent input"?"agent_input":e.id==="agent output"?"agent_output":null;
@@ -825,8 +827,14 @@ async function compareDisclosed(g,cap,disclosures){
     if(member){
       if(!de3){e.uncomputed=true;continue;}
       if(de3[member]==="disclosure_match"){e.matchOk=true;e._recomputedDigest=e.digest;continue;}
-      /* the library also answers "mismatch" when hashing throws: only a digest
-       * computed here and found different is one */
+      /* the library returns a mismatch only for a digest it computed and found
+       * different (a member whose hash failed gets no finding), so it stands; the
+       * digest shown beside it is computed here when it can be */
+      if(de3[member]==="disclosure_mismatch"){
+        e.matchOk=false;
+        try{e._recomputedDigest=await AacCrypto.jsonDigest(e._revPayload);}catch(ex){}
+        continue;
+      }
     }
     try{
       var hex=await AacCrypto.jsonDigest(e._revPayload);
@@ -1147,22 +1155,11 @@ async function computeCapsuleId(capsule){
   return await AacCrypto.computeCapsuleId(capsule);
 }
 
-/* A digest that fails while a record is checked is caught below, inside the
- * library, and arrives here as an invalid or differing record. A negative result
- * is therefore only believed when no digest failed while it ran (aac-crypto.js
- * counts them); otherwise it is "not checked", never invalid and never a match.
- * Records checked together share the count, so one failure can lower a
- * neighbour's negative result too: never to a pass. */
+/* The library rejects with ComputationFailedError when a digest could not be
+ * computed and nothing else proves the record invalid, and returns its negative
+ * result otherwise. So a returned negative result is believed as it is, and a
+ * computation failure is "not checked": never invalid and never a match. */
 async function verifyCapsuleId(cap){
-  var before=AacCrypto.digestFailures(),r;
-  var lost=function(){return AacCrypto.digestFailures()!==before||!AacCrypto.digestWatched();};
-  try{r=await verifyCapsuleIdUnguarded(cap);}
-  catch(ex){if(!lost())throw ex;r={ok:false};}
-  if(r.ok!==false||!lost())return r;
-  var stated=(r.stated!=null?r.stated:(unwrapEnvelope(cap)||{}).capsule_id)||"";
-  return{ok:null,stated:stated,recomputed:null,unchecked:true,digestFailed:true};
-}
-async function verifyCapsuleIdUnguarded(cap){
   var c=unwrapEnvelope(cap);
   if(isBinding(c))return bindingResult(await Promise.all([c.buyer_capsule,c.seller_capsule].map(function(side){
     return idOnlySide(side)||verifyCapsuleId(side);
@@ -1172,21 +1169,28 @@ async function verifyCapsuleIdUnguarded(cap){
   if(format!==null)return{ok:null,stated:stated,recomputed:null,unsupported:format};
   if(!isH64(stated))return{ok:null,stated:stated,recomputed:null};
   if(typeof crypto==="undefined"||!crypto.subtle)return{ok:null,stated:stated,recomputed:null,unchecked:true};
-  var recomputed=null;
+  var class1;
   try{
-    recomputed=await computeCapsuleId(c);
-    if(recomputed!==stated){
-      if(recomputed===stated.toLowerCase())return{ok:false,stated:stated,recomputed:recomputed,invalid:"capsule_id is not lowercase hex"};
-      return{ok:false,stated:stated,recomputed:recomputed};
-    }
-    var class1=await AacCrypto.verifyClass1(c);
-    if(class1.ok)return{ok:true,stated:stated,recomputed:recomputed};
-    var why=(class1.findings||[]).filter(function(f){return f.severity==="error";})
-      .map(function(f){return f.detail||f.code;})[0];
-    return{ok:false,stated:stated,recomputed:recomputed,invalid:why||"it fails the record checks"};
+    class1=await AacCrypto.verifyClass1(c);
   }catch(ex){
-    return{ok:false,stated:stated,recomputed:recomputed,invalid:ex.message};
+    if(AacCrypto.isComputationFailure(ex))return{ok:null,stated:stated,recomputed:null,unchecked:true,digestFailed:true};
+    return{ok:false,stated:stated,recomputed:null,invalid:ex.message};
   }
+  var errors=(class1.findings||[]).filter(function(f){return f.severity==="error";});
+  var recomputed=class1.capsuleId||null;
+  if(class1.ok)return{ok:true,stated:stated,recomputed:recomputed};
+  /* an uppercase capsule_id is malformed: the library does not recompute it, so
+   * the page shows what it would be, when that can be computed */
+  if(recomputed===null&&stated!==stated.toLowerCase()){
+    try{recomputed=await computeCapsuleId(c);}catch(ex){recomputed=null;}
+    if(recomputed!==null&&recomputed===stated.toLowerCase())
+      return{ok:false,stated:stated,recomputed:recomputed,invalid:"capsule_id is not lowercase hex"};
+    /* the body is not the one the capitals name: a mismatch, as for lowercase */
+    if(recomputed!==null)return{ok:false,stated:stated,recomputed:recomputed};
+  }
+  if(errors.some(function(f){return f.code==="capsule_id_mismatch";}))return{ok:false,stated:stated,recomputed:recomputed};
+  var why=errors.map(function(f){return f.detail||f.code;})[0];
+  return{ok:false,stated:stated,recomputed:recomputed,invalid:why||"it fails the record checks"};
 }
 
 /* ---------- profile renderers plug-point ---------- */
@@ -2982,22 +2986,11 @@ async function computeCapsuleId(capsule){
   return await AacCrypto.computeCapsuleId(capsule);
 }
 
-/* A digest that fails while a record is checked is caught below, inside the
- * library, and arrives here as an invalid or differing record. A negative result
- * is therefore only believed when no digest failed while it ran (aac-crypto.js
- * counts them); otherwise it is "not checked", never invalid and never a match.
- * Records checked together share the count, so one failure can lower a
- * neighbour's negative result too: never to a pass. */
+/* The library rejects with ComputationFailedError when a digest could not be
+ * computed and nothing else proves the record invalid, and returns its negative
+ * result otherwise. So a returned negative result is believed as it is, and a
+ * computation failure is "not checked": never invalid and never a match. */
 async function verifyCapsuleId(cap){
-  var before=AacCrypto.digestFailures(),r;
-  var lost=function(){return AacCrypto.digestFailures()!==before||!AacCrypto.digestWatched();};
-  try{r=await verifyCapsuleIdUnguarded(cap);}
-  catch(ex){if(!lost())throw ex;r={ok:false};}
-  if(r.ok!==false||!lost())return r;
-  var stated=(r.stated!=null?r.stated:(unwrapEnvelope(cap)||{}).capsule_id)||"";
-  return{ok:null,stated:stated,recomputed:null,unchecked:true,digestFailed:true};
-}
-async function verifyCapsuleIdUnguarded(cap){
   var c=unwrapEnvelope(cap);
   if(isBinding(c))return bindingResult(await Promise.all([c.buyer_capsule,c.seller_capsule].map(function(side){
     return idOnlySide(side)||verifyCapsuleId(side);
@@ -3007,21 +3000,28 @@ async function verifyCapsuleIdUnguarded(cap){
   if(format!==null)return{ok:null,stated:stated,recomputed:null,unsupported:format};
   if(!isH64(stated))return{ok:null,stated:stated,recomputed:null};
   if(typeof crypto==="undefined"||!crypto.subtle)return{ok:null,stated:stated,recomputed:null,unchecked:true};
-  var recomputed=null;
+  var class1;
   try{
-    recomputed=await computeCapsuleId(c);
-    if(recomputed!==stated){
-      if(recomputed===stated.toLowerCase())return{ok:false,stated:stated,recomputed:recomputed,invalid:"capsule_id is not lowercase hex"};
-      return{ok:false,stated:stated,recomputed:recomputed};
-    }
-    var class1=await AacCrypto.verifyClass1(c);
-    if(class1.ok)return{ok:true,stated:stated,recomputed:recomputed};
-    var why=(class1.findings||[]).filter(function(f){return f.severity==="error";})
-      .map(function(f){return f.detail||f.code;})[0];
-    return{ok:false,stated:stated,recomputed:recomputed,invalid:why||"it fails the record checks"};
+    class1=await AacCrypto.verifyClass1(c);
   }catch(ex){
-    return{ok:false,stated:stated,recomputed:recomputed,invalid:ex.message};
+    if(AacCrypto.isComputationFailure(ex))return{ok:null,stated:stated,recomputed:null,unchecked:true,digestFailed:true};
+    return{ok:false,stated:stated,recomputed:null,invalid:ex.message};
   }
+  var errors=(class1.findings||[]).filter(function(f){return f.severity==="error";});
+  var recomputed=class1.capsuleId||null;
+  if(class1.ok)return{ok:true,stated:stated,recomputed:recomputed};
+  /* an uppercase capsule_id is malformed: the library does not recompute it, so
+   * the page shows what it would be, when that can be computed */
+  if(recomputed===null&&stated!==stated.toLowerCase()){
+    try{recomputed=await computeCapsuleId(c);}catch(ex){recomputed=null;}
+    if(recomputed!==null&&recomputed===stated.toLowerCase())
+      return{ok:false,stated:stated,recomputed:recomputed,invalid:"capsule_id is not lowercase hex"};
+    /* the body is not the one the capitals name: a mismatch, as for lowercase */
+    if(recomputed!==null)return{ok:false,stated:stated,recomputed:recomputed};
+  }
+  if(errors.some(function(f){return f.code==="capsule_id_mismatch";}))return{ok:false,stated:stated,recomputed:recomputed};
+  var why=errors.map(function(f){return f.detail||f.code;})[0];
+  return{ok:false,stated:stated,recomputed:recomputed,invalid:why||"it fails the record checks"};
 }
 
 function parseAac(data){
@@ -3240,16 +3240,24 @@ function extractDroppedBundle(text){
  * (hex) -- MmrLedger indexes leaf i's body_digest as
  * bytes.fromhex(record.capsule_id), so no extra data is needed beyond
  * what bundle.records already carries. */
-/* A digest that fails inside the library or the proof code reads there as a
- * record that is not in the log, or a proof that does not verify. Only a negative
- * result is lowered, and only to "not checked" (see verifyCapsuleId). */
+/* An Evidence Bundle v2 is checked by the library, which rejects with
+ * ComputationFailedError when a digest could not be computed and returns its own
+ * negative result otherwise (see verifyCapsuleId). The legacy certificate is
+ * checked by this page's own proof code, where a digest that fails reads as a
+ * proof that does not verify: only a negative result is lowered there, and only
+ * to "not checked". */
+var COMPLETENESS_NOT_COMPARED={status:"skip",detail:"not checked — a digest could not be computed here, so the range membership certificate was not compared"};
 async function checkCompleteness(bundle){
+  if(bundle&&bundle.bundle_kind==="evidence-bundle/v2"){
+    try{return await checkCompletenessUnguarded(bundle);}
+    catch(ex){if(AacCrypto.isComputationFailure(ex))return COMPLETENESS_NOT_COMPARED;throw ex;}
+  }
   var before=AacCrypto.digestFailures(),r;
   var lost=function(){return AacCrypto.digestFailures()!==before||!AacCrypto.digestWatched();};
   try{r=await checkCompletenessUnguarded(bundle);}
   catch(ex){if(!lost())throw ex;r={status:"fail"};}
   if(r.status!=="fail"||!lost())return r;
-  return{status:"skip",detail:"not checked — a digest could not be computed here, so the range membership certificate was not compared"};
+  return COMPLETENESS_NOT_COMPARED;
 }
 async function checkCompletenessUnguarded(bundle){
   /* Evidence Bundle v2 owns graph closure, interval coverage and every
