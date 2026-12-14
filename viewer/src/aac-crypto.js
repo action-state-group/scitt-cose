@@ -38,17 +38,25 @@ function installDigestGuard() {
   if (!subtle || typeof subtle.digest !== "function") return;
   if (subtle.digest.guarded) return;
   const real = subtle.digest.bind(subtle);
+  // The package reads a NotSupportedError from a digest as an answer (this
+  // runtime has no SHA-256) and turns it into a finding about the record. Here it
+  // is a digest that could not be computed, so it is rethrown under another
+  // name and the package reports a computation failure instead.
+  const failure = (e) => {
+    digestFailureCount++;
+    return e && e.name === "NotSupportedError"
+      ? Object.assign(new Error("SHA-256 digest unsupported: " + e.message, { cause: e }), { name: "DigestUnsupportedError" })
+      : e;
+  };
   const guarded = function digest(...args) {
     let pending;
     try {
       pending = real(...args);
     } catch (e) {
-      digestFailureCount++;
-      throw e;
+      throw failure(e);
     }
     return Promise.resolve(pending).catch((e) => {
-      digestFailureCount++;
-      throw e;
+      throw failure(e);
     });
   };
   guarded.guarded = true;

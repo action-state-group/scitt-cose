@@ -126,6 +126,30 @@ def test_a_really_invalid_record_still_reads_invalid_in_a_runtime_with_no_sha256
     assert got["ok"] is False and got.get("invalid"), got
 
 
+def disclosure_state(js_paths, member_value, fail=None):
+    import hashlib
+    digest = hashlib.sha256(json.dumps("published payload").encode()).hexdigest()
+    record = committing(agent_input_digest=digest)
+    g = run(js_paths, {"fn": "verifyCapsuleDigests", "data": record,
+                       "disclosures": {"agent_input": member_value}}, fail)
+    (entry,) = [e for e in g["privlog"] if e["id"] == "agent input"]
+    return entry.get("matchOk"), bool(entry.get("uncomputed"))
+
+
+def test_a_disclosure_mismatch_the_library_proved_is_not_undone_by_a_later_failing_call(js_paths):
+    assert disclosure_state(js_paths, "wrong") == (False, False)
+    # the library's digests are calls 1 and 2; the page's display digest is call 3
+    assert disclosure_state(js_paths, "wrong", {"call": 3, "mode": "reject"}) == (False, False)
+    assert disclosure_state(js_paths, "wrong", {"call": 3, "mode": "unsupported"}) == (False, False)
+
+
+def test_a_matching_disclosure_is_never_a_mismatch_in_a_runtime_with_no_sha256(js_paths):
+    assert disclosure_state(js_paths, "published payload") == (True, False)
+    for fail in ({"call": 2, "mode": "unsupported"}, {"call": 3, "mode": "unsupported"}, UNSUPPORTED):
+        matched, uncomputed = disclosure_state(js_paths, "published payload", fail)
+        assert matched is not False, fail
+
+
 def test_the_true_record_verifies_with_a_working_digest(js_paths):
     got = run(js_paths, {"fn": "verifyCapsuleId", "capsule": capsule("capsule-1")})
     assert got["ok"] is True
