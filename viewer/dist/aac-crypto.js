@@ -10097,6 +10097,31 @@ ${body}
   // src/aac-crypto.js
   init_chunk_L6ZLKNEI();
   var text = new TextDecoder("utf-8", { fatal: true });
+  var digestFailureCount = 0;
+  function installDigestGuard() {
+    const subtle = globalThis.crypto?.subtle;
+    if (!subtle || typeof subtle.digest !== "function" || subtle.digest.guarded)
+      return;
+    const real = subtle.digest.bind(subtle);
+    const guarded = function digest2(...args) {
+      let pending;
+      try {
+        pending = real(...args);
+      } catch (e) {
+        digestFailureCount++;
+        throw e;
+      }
+      return Promise.resolve(pending).catch((e) => {
+        digestFailureCount++;
+        throw e;
+      });
+    };
+    guarded.guarded = true;
+    try {
+      subtle.digest = guarded;
+    } catch (e) {}
+  }
+  installDigestGuard();
   globalThis.AacCrypto = Object.freeze({
     computeCapsuleId,
     verifyClass1,
@@ -10109,6 +10134,9 @@ ${body}
     jsonDigest,
     sha256,
     verifyEd25519,
+    digestFailures() {
+      return digestFailureCount;
+    },
     canonicalPayloadText(value) {
       return text.decode(jcs(value));
     }

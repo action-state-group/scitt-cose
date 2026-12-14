@@ -33,6 +33,16 @@ All notable changes to this project will be documented in this file.
   fails Authenticity; where either id cannot be computed the row reads "not
   checked" and says why. Before, any verifying statement attached to a record
   was reported as that record's.
+- **Hosted pages: a digest that fails reads "not checked"** (#175). When the
+  browser's SHA-256 throws or rejects, the pages no longer show a true record as
+  altered or invalid, a proof as not verifying, or a receipt as forged. Integrity,
+  Producer signatures, Range membership, Cross-check and the witness checks read
+  "not checked", and a record that could not be fully checked is not covered by a
+  green Witness row. A record that is altered still fails when the digest works.
+- **Docs: the trust model says what the pages check locally** (#176). The
+  Authenticity section now says the capsule page verifies an Ed25519 signed
+  statement in the browser and what a verifying signature does and does not
+  establish, and no longer sends the reader to `POST /verify` for it.
 - **Hosted `/verify` base64** (#141). `statement_b64` and `receipt_b64` take the
   standard or the URL-safe alphabet, with or without padding. Anything else,
   a mix of the two included, is now HTTP 400 naming the field, where it was

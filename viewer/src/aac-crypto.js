@@ -15,6 +15,42 @@ import { verifyEd25519 } from "../node_modules/@action-state-group/cll/dist/chun
 
 const text = new TextDecoder("utf-8", { fatal: true });
 
+// A digest that fails (SubtleCrypto throwing or rejecting) must never read as
+// a record that is invalid or altered. The package this page calls, and this
+// page's own MMR and witness code, all turn a thrown digest into a negative
+// finding inside their own catch blocks, so the failure is recorded here, at
+// the one place every SHA-256 call passes, and each consumer of a negative
+// verdict asks whether a digest failed while it ran (digestFailures()).
+// Where no SubtleCrypto digest exists the package falls back to its own
+// SHA-256, so nothing is recorded. Installed once; a later script that loads
+// this file again leaves the first wrapper (and its count) in place.
+let digestFailureCount = 0;
+function installDigestGuard() {
+  const subtle = globalThis.crypto?.subtle;
+  if (!subtle || typeof subtle.digest !== "function" || subtle.digest.guarded) return;
+  const real = subtle.digest.bind(subtle);
+  const guarded = function digest(...args) {
+    let pending;
+    try {
+      pending = real(...args);
+    } catch (e) {
+      digestFailureCount++;
+      throw e;
+    }
+    return Promise.resolve(pending).catch((e) => {
+      digestFailureCount++;
+      throw e;
+    });
+  };
+  guarded.guarded = true;
+  try {
+    subtle.digest = guarded;
+  } catch (e) {
+    // A frozen SubtleCrypto cannot be wrapped: failures then go unrecorded.
+  }
+}
+installDigestGuard();
+
 /** The browser-facing boundary for the hosted viewer.  Presentation code uses
  * this object; all AAC canonicalization and verification stays upstream. */
 globalThis.AacCrypto = Object.freeze({
@@ -29,6 +65,9 @@ globalThis.AacCrypto = Object.freeze({
   jsonDigest,
   sha256,
   verifyEd25519,
+  digestFailures() {
+    return digestFailureCount;
+  },
   canonicalPayloadText(value) {
     return text.decode(jcs(value));
   },

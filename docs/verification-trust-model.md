@@ -67,30 +67,42 @@ range-proof math. None of it calls out anywhere, so it runs identically:
   disconnect from the network entirely — Integrity, Sequence, Range membership
   and Cross-check all still run and render.
 - **From the CLI.** capsule-ledger's `permalink --check` runs the same
-  computation locally without a browser at all — and, unlike this browser
-  page, also verifies Authenticity: the CLI has no WebCrypto-vs-COSE gap to
-  work around, so it's the zero-network path that covers all three today.
+  computation locally without a browser at all, with no network.
 
-**Authenticity (the COSE signature) is the honest exception, stated
-plainly rather than buried:** the capsule page's Authenticity stage does
-not verify a signature in the browser today, in either delivery mode. It
-renders **skip** — "not checked" if no `signed_statement` is present, or
-"present — not verified in the browser; use the Verify a signed statement
-tool" if one is — never a fabricated pass. This viewer ships no
-client-side COSE verifier yet. "The Verify a signed statement tool" is the
-landing page's `POST /verify` (a network call to this same server, over
-bytes it discards on return — see the Privacy posture section on `/`); for
-zero network, the identical check is this package's own
-`scitt_cose.statement.parse_signed_statement` (`pip install scitt-cose`,
-runs anywhere, no server involved). Until browser-side verification ships,
-treat the capsule page's Authenticity stage as "not evaluated here," not
-as evidence either way — this is a tracked, known gap, not a silent one.
+**Authenticity (the COSE signature) is checked in your tab, and it never
+shows a green pass.** When the capsule page is given a signed statement (a
+`signed_statement` with the statement bytes and a public key), it verifies an
+Ed25519 COSE_Sign1 signature locally, in JavaScript, with no network call and
+no server involved. It also compares the statement's subject with the record
+shown. It reads **skip**, never pass, and it names what it did not establish:
+
+- *What a verifying signature establishes:* the statement's bytes match a
+  signature made with the supplied key, and (where the statement's subject
+  matches) that the statement is about the record shown. Because the key
+  travels with the statement, this does not show that the statement was not
+  replaced as a whole.
+- *What it does not establish:* who signed. The key comes from the signed
+  statement itself, so a verifying signature says the holder of that key
+  signed, not who the holder is. A key bound to an identity (a registry, a
+  DID, a certificate chain) is not checked here.
+- *What it does not check:* ML-DSA (`-49`, `-50`) signatures. The browser has
+  no ML-DSA, so such a statement reads "not checked". With no statement
+  provided, the stage also reads "not checked". A signature that does not
+  verify, or a statement about another record, fails the stage.
+
+To verify outside a browser, use `scitt_cose.statement.parse_signed_statement`
+(`pip install scitt-cose`). The landing page's `POST /verify` is a separate
+tool that sends bytes to this server; the capsule page does not need it for an
+Ed25519 statement.
 
 **Witness needs a network by definition** — it is a claim about a log
 someone else keeps, not a property of the bytes in your hand. The capsule
 page's Witness stage calls `GET /anchor-status/<capsule_id>` and, if that
-succeeds, verifies the returned RFC 9162 inclusion proof against the witness's
-published key. If the witness is unreachable, the stage renders **skipped,
+succeeds, shows the server's answer that the RFC 9162 inclusion proof verified
+against the witness's published key. The browser does not re-run that proof on
+this page: the receipt check is the server's, which is why this stage needs a
+network. (The bundle page checks a bundle's own signed checkpoint and receipts
+in the browser, under a witness list you choose.) If the witness is unreachable, the stage renders **skipped,
 not failed** — everything else keeps its independently-computed verdict, and
 the finding says "reconnect any time to complete it," not "fails."
 capsule-body integrity is checked first and gates this stage: a `capsule_id`
@@ -168,11 +180,10 @@ page serving the check:
 | Sequence (chain has no gaps) | walk `chain.parent_capsule_id` locally | no |
 | Range membership (bundle page) | Merkle range-proof + digest recompute locally -- proves the claimed records are present and unaltered, not that no others exist | no |
 | Cross-check (bundle page) | compare the verification report the bundle carries (no signature covers it) with your own `capsule_id` recompute, for signed records it marks ok; skipped when none can be compared | no |
-| Authenticity (COSE signature) | not evaluated by this browser page yet — `permalink --check` or `scitt-cose` locally | no, via the CLI · yes, via the hosted `/verify` tool |
+| Authenticity (COSE signature) | Ed25519 signed statement checked in your tab: the signature matches the key supplied with it; never green, because it does not show who signed; ML-DSA not checked in the browser | no |
 | Witness (a third party saw it) | RFC 9162 inclusion proof against the witness's published key | yes — and skips honestly when absent |
 
 If you don't trust this server to serve you correct JS even once, download
 the offline shell, verify it, and never load `/v/` or `/bundle` live again for
 Integrity, Sequence, Range membership or Cross-check — the CLI's `permalink
---check` gives you the same guarantee, plus Authenticity, without a browser
-in the loop at all.
+--check` runs the same computation without a browser in the loop at all.

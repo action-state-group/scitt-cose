@@ -68,7 +68,10 @@ function b64Decode(s, urlSafe) {
   for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
   return out;
 }
+// SubtleCrypto where the browser has it; the package's own SHA-256 where it does
+// not (an insecure context), so a missing API is never read as a bad proof.
 async function sha256(bytes) {
+  if (typeof globalThis.crypto?.subtle?.digest !== "function") return globalThis.AacCrypto.sha256(bytes);
   return new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
 }
 /** The strict check aac-crypto.js carries, which every page loads first. It
@@ -362,6 +365,27 @@ async function cadenceLeaf(logId, size, checkpointSha256, salt) {
  *           status: "pass" | "fail" | "withheld" | "absent" }
  * rung is set only when this page verified a receipt itself. */
 export async function checkWitnessEvidence(bundle, mmr, list) {
+  // A digest that fails inside any of the checks below is caught there and read
+  // as a malformed or non-verifying checkpoint, receipt or chain, so the whole
+  // result is withheld when one failed while it ran (aac-crypto.js records it).
+  // A failure on a record whose digest worked is not hidden: the result is only
+  // ever lowered to "not checked", never raised.
+  const failures = () => globalThis.AacCrypto?.digestFailures?.() ?? 0;
+  const before = failures();
+  let result;
+  try {
+    result = await checkWitnessEvidenceInner(bundle, mmr, list);
+  } catch (e) {
+    if (failures() === before) throw e;
+  }
+  if (failures() === before) return result;
+  return {
+    checkpoint: { status: "withheld", reason: "not checked: a digest could not be computed here", unchecked: true },
+    rung: null, chain: null, receipts: [], status: "withheld", digestFailed: true,
+  };
+}
+
+async function checkWitnessEvidenceInner(bundle, mmr, list) {
   const out = { checkpoint: { status: "withheld", reason: "the bundle carries no signed checkpoint" }, rung: null, chain: null, receipts: [], status: "absent" };
   const stated = bundle && bundle.checkpoint;
   if (!stated || typeof stated.cose !== "string") return out;
