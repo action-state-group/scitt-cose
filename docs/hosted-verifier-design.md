@@ -14,8 +14,9 @@
 ## What it is
 
 A public, **read-only, stateless** HTTP utility that verifies a SCITT
-`COSE_Sign1` Signed Statement and/or a COSE Receipt and returns *valid / invalid
-+ reasons*. It exists so someone can check an artifact **without installing
+`COSE_Sign1` Signed Statement and/or a COSE Receipt and returns `valid` with
+reasons. The page reports *invalid* only when a part failed, and *not checked*
+when nothing failed and a part was not checked. It exists so someone can check an artifact **without installing
 anything** — and without having to trust the operator with their data.
 
 The endpoint is a thin wrapper over the *same* library the CLI uses
@@ -109,6 +110,13 @@ constants (`BOUNDARY_TABLE`), pinned by `tests/test_hosted_page.py`.
 At least one of `statement_b64` / `receipt_b64` is required. The response never
 echoes the submitted bytes back; for statements it returns only
 issuer/subject/content-type/alg/signature-verdict/`payload_len`.
+
+The `receipt` object carries `not_checked`, a reason string, when nothing was
+concluded about the receipt: no `log_pubkey_pem` or `leaf_entry_hex` was
+submitted, or this server could not run the algorithm or hash it needs. `ok` and
+`valid` are then `false`. So `valid: false` alone does not mean a part failed: a
+statement was not checked when `signature_verified` is `null`, and a receipt
+when `not_checked` is set.
 
 The `receipt` object in the response carries `position_authenticated`. A receipt
 that verifies (`ok: true`) proves inclusion under the log's signed root only:
