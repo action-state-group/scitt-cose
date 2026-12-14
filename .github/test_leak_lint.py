@@ -555,7 +555,8 @@ def test_malformed_url_is_a_text_free_finding_naming_file_and_line(tmp_path, url
     assert result.returncode == 1
     assert "package-lock.json:2:malformed-url" in result.stdout
     assert "Traceback" not in result.stderr + result.stdout
-    assert "registry.npmjs.org" not in result.stdout + result.stderr
+    assert url not in result.stdout + result.stderr
+    assert result.stdout.count("malformed-url") == 1
 
 
 def test_malformed_url_does_not_stop_the_scan_of_other_lines(tmp_path):
