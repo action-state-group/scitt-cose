@@ -43,6 +43,7 @@ if (op.failDigest) {
     calls++;
     if (op.failDigest.call !== "all" && calls !== op.failDigest.call) return real(...args);
     if (op.failDigest.mode === "throw") throw new Error("digest unavailable");
+    if (op.failDigest.mode === "unsupported") return Promise.reject(new DOMException("unsupported", "NotSupportedError"));
     return Promise.reject(new Error("digest rejected"));
   };
 }

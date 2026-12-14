@@ -29,8 +29,9 @@ const text = new TextDecoder("utf-8", { fatal: true });
 // again leaves the first wrapper (and its count) in place.
 let digestFailureCount = 0;
 // True where a SubtleCrypto digest exists but could not be wrapped, so a failure
-// of it cannot be seen. A consumer then trusts no negative result (digestWatched()
-// says false); a positive result is unchanged.
+// of it cannot be seen. A consumer of this page's own MMR or witness code then
+// trusts no negative result (digestWatched() says false); a positive result is
+// unchanged. A result from the package never consults it.
 let digestUnobservable = false;
 function installDigestGuard() {
   const subtle = globalThis.crypto?.subtle;

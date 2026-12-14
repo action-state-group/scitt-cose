@@ -109,6 +109,23 @@ def test_the_two_are_told_apart_in_one_page_run(js_paths, fail):
     assert got[1]["ok"] is False and got[1].get("invalid")
 
 
+UNSUPPORTED = {"call": "all", "mode": "unsupported"}
+
+
+def test_a_runtime_with_no_sha256_reads_a_true_record_as_not_checked(js_paths):
+    # The library answers NotSupportedError as capsule_id_uncomputable: nothing
+    # about the record, so never "invalid".
+    got = run(js_paths, {"fn": "verifyCapsuleId", "capsule": capsule("capsule-1")}, UNSUPPORTED)
+    assert got["ok"] is None and got["unchecked"] is True and "invalid" not in got, got
+
+
+def test_a_really_invalid_record_still_reads_invalid_in_a_runtime_with_no_sha256(js_paths):
+    bad = capsule("capsule-1")
+    del bad["canonicalization_id"]
+    got = run(js_paths, {"fn": "verifyCapsuleId", "capsule": bad}, UNSUPPORTED)
+    assert got["ok"] is False and got.get("invalid"), got
+
+
 def test_the_true_record_verifies_with_a_working_digest(js_paths):
     got = run(js_paths, {"fn": "verifyCapsuleId", "capsule": capsule("capsule-1")})
     assert got["ok"] is True
@@ -413,7 +430,7 @@ def test_a_matching_disclosure_is_never_integrity_fail(tmp_path):
     assert rows(open_page(tmp_path, scripts()[1], bundle=bad))["Integrity"][0] == "fail"
 
 
-def test_a_digest_the_page_cannot_watch_never_makes_a_negative_result(js_paths):
+def test_a_digest_the_page_cannot_watch_only_lowers_its_own_proof_code(js_paths):
     # SubtleCrypto frozen before the page loads: a failure of it cannot be seen by
     # the page's own digest guard. A library result needs no guard: the library
     # says itself when it could not compute, so a negative it returns is believed.

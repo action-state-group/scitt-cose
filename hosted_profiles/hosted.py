@@ -827,8 +827,14 @@ async function compareDisclosed(g,cap,disclosures){
     if(member){
       if(!de3){e.uncomputed=true;continue;}
       if(de3[member]==="disclosure_match"){e.matchOk=true;e._recomputedDigest=e.digest;continue;}
-      /* the library also answers "mismatch" when hashing throws: only a digest
-       * computed here and found different is one */
+      /* the library returns a mismatch only for a digest it computed and found
+       * different (a member whose hash failed gets no finding), so it stands; the
+       * digest shown beside it is computed here when it can be */
+      if(de3[member]==="disclosure_mismatch"){
+        e.matchOk=false;
+        try{e._recomputedDigest=await AacCrypto.jsonDigest(e._revPayload);}catch(ex){}
+        continue;
+      }
     }
     try{
       var hex=await AacCrypto.jsonDigest(e._revPayload);
@@ -1173,6 +1179,11 @@ async function verifyCapsuleId(cap){
   var errors=(class1.findings||[]).filter(function(f){return f.severity==="error";});
   var recomputed=class1.capsuleId||null;
   if(class1.ok)return{ok:true,stated:stated,recomputed:recomputed};
+  /* a runtime with no SHA-256 (NotSupportedError) is an answer to the library,
+   * reported as capsule_id_uncomputable: nothing about the record, so not checked
+   * unless another finding proves it invalid */
+  if(errors.length&&errors.every(function(f){return f.code==="capsule_id_uncomputable";}))
+    return{ok:null,stated:stated,recomputed:null,unchecked:true,digestFailed:true};
   /* an uppercase capsule_id is malformed: the library does not recompute it, so
    * the page shows what it would be, when that can be computed */
   if(recomputed===null&&stated!==stated.toLowerCase()){
@@ -3004,6 +3015,11 @@ async function verifyCapsuleId(cap){
   var errors=(class1.findings||[]).filter(function(f){return f.severity==="error";});
   var recomputed=class1.capsuleId||null;
   if(class1.ok)return{ok:true,stated:stated,recomputed:recomputed};
+  /* a runtime with no SHA-256 (NotSupportedError) is an answer to the library,
+   * reported as capsule_id_uncomputable: nothing about the record, so not checked
+   * unless another finding proves it invalid */
+  if(errors.length&&errors.every(function(f){return f.code==="capsule_id_uncomputable";}))
+    return{ok:null,stated:stated,recomputed:null,unchecked:true,digestFailed:true};
   /* an uppercase capsule_id is malformed: the library does not recompute it, so
    * the page shows what it would be, when that can be computed */
   if(recomputed===null&&stated!==stated.toLowerCase()){
