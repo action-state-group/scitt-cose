@@ -85,14 +85,20 @@ signed over another content type reads "not checked". The stage reads
   the record shown) that the statement is about that record. Because the key
   travels with the statement, this does not show that the statement was not
   replaced as a whole.
-- *What it does not establish:* who signed. The key is the statement's
-  `pubkey_pem`, so a verifying signature says the holder of that key signed,
-  not who the holder is. A key bound to an identity (a registry, a DID, a
+- *What it does not establish:* who signed. The key is supplied alongside the
+  statement (`pubkey_pem` in the `signed_statement`), not bound to it, so a
+  verifying signature says the holder of that key signed, not who the holder
+  is. A key bound to an identity (a registry, a DID, a
   certificate chain) is not checked here.
 - *What it does not check:* ML-DSA (`-49`, `-50`) signatures. The browser has
   no ML-DSA, so such a statement reads "not checked". With no statement
-  provided, the stage also reads "not checked". A signature that does not
-  verify, or a payload that names another record, fails the stage.
+  provided, the stage also reads "not checked". So does a verifying statement
+  the page cannot tie to the record: a content type it does not read, a
+  repeated JSON key, or an id it cannot compute.
+- *What fails the stage:* a signature that does not verify, a payload that
+  names another record, and any algorithm other than Ed25519 or ML-DSA (ES256,
+  for example): a valid statement signed with another algorithm reads "failed",
+  not "not checked".
 
 To verify outside a browser, use `scitt_cose.statement.parse_signed_statement`
 (`pip install scitt-cose`). The landing page's `POST /verify` is a separate
