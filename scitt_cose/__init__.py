@@ -31,6 +31,7 @@ from ._status import (
     SUBSTRATE_RFCS,
 )
 from .cose_sign1 import CoseError, Sign1, Signer, local_signer, sign_sign1, verify_sign1
+from .errors import HashComputationError
 from .merkle import (
     consistency_proof,
     inclusion_proof,
@@ -71,6 +72,7 @@ __all__ = [
     "verify_sign1",
     "Sign1",
     "CoseError",
+    "HashComputationError",
     "Signer",
     "local_signer",
     # statements

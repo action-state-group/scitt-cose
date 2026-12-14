@@ -17,6 +17,7 @@ exclude tests/test_mldsa_verify_paths.py
 exclude tests/test_unsigned_records.py
 exclude tests/test_check_panel.py
 exclude tests/test_digest_failure.py
+exclude tests/test_receipt_hash_failure.py
 prune tests/fixtures/witness
 graft tests/fixtures/mldsa
 graft tests/mldsa_go_crosscheck

@@ -29,7 +29,6 @@ not against a frozen RFC.
 """
 from __future__ import annotations
 
-import hashlib
 import io
 from dataclasses import dataclass, field
 from typing import Union
@@ -47,6 +46,7 @@ from .cose_sign1 import (
     strict_decode,
     verify_sign1,
 )
+from .errors import HashComputationError
 
 #: Protected header label carrying the verifiable-data-structure identifier.
 HDR_VDS = 395
@@ -190,6 +190,16 @@ class ReceiptResult:
     so that a finer split of the earlier steps stays compatible. The Rust
     crate and the Go verifier report the same.
 
+    Added by scitt-cose#182:
+
+    ``failed_at == "hash"`` means the platform could not compute a SHA-256
+    while the inclusion proof was evaluated, and ``hash_error`` holds the
+    :class:`~scitt_cose.errors.HashComputationError` (its ``__cause__`` is the
+    platform's exception). Nothing was verified, so ``ok`` is False, but the
+    receipt was not found invalid: treat it as "not checked", never as a
+    finding about the receipt. ``root``, ``tree_size`` and ``leaf_index`` stay
+    ``None``. ``hash_error`` is ``None`` on every other outcome.
+
     Added by scitt-cose#110:
 
     ``ok`` authenticates inclusion under the signed root only. RFC 9942 carries
@@ -212,6 +222,7 @@ class ReceiptResult:
     protected_header_ext: dict = field(default_factory=dict)
     failed_at: str | None = None
     position_authenticated: bool = False
+    hash_error: HashComputationError | None = None
 
 
 @dataclass(frozen=True)
@@ -317,11 +328,11 @@ def _verify_ccf_v1_proof(proof_blob: bytes, claim_digest: bytes) -> bytes:
     if bytes(proof_claim_digest) != claim_digest:
         raise CoseError("CCF proof claim_digest does not match the supplied leaf_entry_hex")
 
-    accumulator = hashlib.sha256(
+    accumulator = merkle._sha256(
         bytes(write_set_digest)
-        + hashlib.sha256(ce_string.encode()).digest()
+        + merkle._sha256(ce_string.encode())
         + bytes(proof_claim_digest)
-    ).digest()
+    )
 
     path = proof.get(2, [])
     if not isinstance(path, (list, tuple)):
@@ -337,9 +348,9 @@ def _verify_ccf_v1_proof(proof_blob: bytes, claim_digest: bytes) -> bytes:
         if not isinstance(sibling, (bytes, bytearray)) or len(sibling) != 32:
             raise CoseError("CCF proof path sibling must be 32 bytes")
         if left:
-            accumulator = hashlib.sha256(bytes(sibling) + accumulator).digest()
+            accumulator = merkle._sha256(bytes(sibling) + accumulator)
         else:
-            accumulator = hashlib.sha256(accumulator + bytes(sibling)).digest()
+            accumulator = merkle._sha256(accumulator + bytes(sibling))
 
     return accumulator
 
@@ -604,6 +615,12 @@ def _verify_receipt(
             result.errors.append(str(exc))
             return result
 
+        # Everything else _reconstruct_root reads is already validated (the
+        # path hex comes from bytes.hex()), so only the leaf can be bad input;
+        # no broad except is needed to keep the verifier from raising.
+        if _bad_leaf_hex(leaf_entry_hex, result):
+            return result
+
         last_error = None
         # The first candidate that reconstructs a root is still reported as a
         # diagnostic when no signature verifies (ok stays False), as before
@@ -614,9 +631,8 @@ def _verify_receipt(
         for tree_size, leaf_index, audit_path_hex in candidates:
             try:
                 reconstructed = _reconstruct_root(leaf_entry_hex, leaf_index, tree_size, audit_path_hex)
-            except Exception as exc:  # noqa: BLE001 - public verifier never raises
-                result.errors.append(f"inclusion proof could not be evaluated: {type(exc).__name__}")
-                return result
+            except HashComputationError as exc:
+                return _hash_failed(result, exc)
             if reconstructed is None:
                 continue
             if diagnostic is None:
@@ -663,16 +679,16 @@ def _verify_receipt(
             result.failed_at = "tree_head"
             result.errors.append("tree head binding is not supported for ccf.v1")
             return result
-        try:
-            claim_digest = bytes.fromhex(leaf_entry_hex)
-        except ValueError as exc:
-            result.errors.append(f"leaf_entry_hex is not valid hex: {exc}")
+        if _bad_leaf_hex(leaf_entry_hex, result):
             return result
+        claim_digest = bytes.fromhex(leaf_entry_hex)
         try:
             root_bytes = _verify_ccf_v1_proof(bytes(first_proof), claim_digest)
         except CoseError as exc:
             result.errors.append(str(exc))
             return result
+        except HashComputationError as exc:
+            return _hash_failed(result, exc)
         result.root = root_bytes.hex()
         try:
             verify_sign1(
@@ -724,6 +740,33 @@ def _verify_receipt(
     }
 
     result.ok = True
+    return result
+
+
+def _bad_leaf_hex(leaf_entry_hex, result: ReceiptResult) -> bool:
+    """Record an unusable ``leaf_entry_hex`` (not a string, or not hex)."""
+    if not isinstance(leaf_entry_hex, str):
+        result.errors.append("leaf_entry_hex is not valid hex: not a string")
+        return True
+    try:
+        bytes.fromhex(leaf_entry_hex)
+    except ValueError as exc:
+        result.errors.append(f"leaf_entry_hex is not valid hex: {exc}")
+        return True
+    return False
+
+
+def _hash_failed(result: ReceiptResult, exc: HashComputationError) -> ReceiptResult:
+    """The platform could not compute a SHA-256: say so, and nothing else.
+
+    ``ok`` stays False because nothing was verified, but this is not a finding
+    about the receipt (see ``ReceiptResult.failed_at``)."""
+    result.failed_at = "hash"
+    result.hash_error = exc
+    result.errors.append(
+        f"could not compute the inclusion proof hash ({exc}); "
+        "this is not a verdict on the receipt"
+    )
     return result
 
 
