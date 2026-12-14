@@ -5021,6 +5021,10 @@ def verify_payload(request: dict[str, Any]) -> dict[str, Any]:
                     "failed_at": res.failed_at,
                     "errors": list(res.errors),
                 }
+                if res.failed_at == "hash":
+                    # The platform could not hash: not a finding about the
+                    # receipt, so it reads "not checked", as for ML-DSA.
+                    receipt_report["not_checked"] = res.errors[-1]
                 if not res.ok:
                     reasons.extend(res.errors)
             except _NotChecked:

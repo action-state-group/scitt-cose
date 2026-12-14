@@ -90,7 +90,12 @@ def check_vector(vector_dir: Path, expected: dict) -> list[str]:
     #    equal the published one (clean-room agreement on the Merkle fold).
     res = verify_receipt(receipt, leaf_entry_hex=expected["leaf_entry"],
                          log_public_key_pem=log_pub)
-    if res.ok is not expected["receipt_valid"]:
+    if res.failed_at == "hash":
+        # No verdict was reached, so this cannot satisfy a negative vector.
+        mismatches.append(
+            f"receipt could not be computed ({'; '.join(res.errors)}); no verdict"
+        )
+    elif res.ok is not expected["receipt_valid"]:
         verdict = "verified" if res.ok else f"failed ({'; '.join(res.errors)})"
         mismatches.append(
             f"receipt unexpectedly {verdict}; expected receipt_valid="

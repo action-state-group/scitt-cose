@@ -50,6 +50,20 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- **A failing platform SHA-256 is "could not compute", not an invalid receipt**
+  (#182). `verify_receipt` caught every exception while it evaluated the
+  inclusion proof and recorded "inclusion proof could not be evaluated", so a
+  platform whose SHA-256 failed read as an invalid receipt, and on a CCF
+  receipt the failure escaped as a raw exception. It now returns
+  `failed_at == "hash"` with the new `ReceiptResult.hash_error` (a
+  `HashComputationError`, the platform exception kept as its cause); `ok` is
+  `False` and the receipt was not found invalid. `verify_receipt` still never
+  raises, and a really invalid receipt keeps its own `failed_at` and error. A
+  `leaf_entry_hex` that is not a string or not hex is reported as such on both
+  receipt kinds. The hosted verifier reports a hash failure as `not_checked`,
+  and `python -m scitt_cose.vectors` fails a vector whose receipt could not be
+  computed, whatever verdict it expected.
+
 - **Records of another format** (#168). `/v/<id>` and `/bundle` say a record
   whose `format_version` is not `"4"` was not checked, instead of reporting
   that its body does not match its `capsule_id`. A format `"4"` record that is

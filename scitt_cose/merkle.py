@@ -20,6 +20,8 @@ from __future__ import annotations
 
 import hashlib
 
+from .errors import HashComputationError
+
 _LEAF_PREFIX = b"\x00"
 _NODE_PREFIX = b"\x01"
 
@@ -34,12 +36,24 @@ _NODE_PREFIX = b"\x01"
 MAX_TREE_SIZE = 1 << 62
 
 
+def _sha256(data: bytes) -> bytes:
+    """SHA-256 of ``data``. A platform failure to compute it (and nothing else)
+    is raised as :class:`HashComputationError` with the cause kept, so a caller
+    can tell "could not hash" from a verdict on the data."""
+    try:
+        return hashlib.sha256(data).digest()
+    except Exception as exc:  # noqa: BLE001 - any platform hash failure
+        raise HashComputationError(
+            f"SHA-256 could not be computed: {type(exc).__name__}"
+        ) from exc
+
+
 def _leaf_hash_bytes(entry: bytes) -> bytes:
-    return hashlib.sha256(_LEAF_PREFIX + entry).digest()
+    return _sha256(_LEAF_PREFIX + entry)
 
 
 def _node_hash(left: bytes, right: bytes) -> bytes:
-    return hashlib.sha256(_NODE_PREFIX + left + right).digest()
+    return _sha256(_NODE_PREFIX + left + right)
 
 
 def _largest_pow2_below(n: int) -> int:
@@ -54,7 +68,7 @@ def _mth(leaves: list[bytes]) -> bytes:
     """RFC 6962 Merkle Tree Hash over already-computed leaf hashes."""
     n = len(leaves)
     if n == 0:
-        return hashlib.sha256(b"").digest()
+        return _sha256(b"")
     if n == 1:
         return leaves[0]
     k = _largest_pow2_below(n)
