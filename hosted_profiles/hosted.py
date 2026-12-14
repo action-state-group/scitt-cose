@@ -245,8 +245,8 @@ _PAGE_CSS = """
 
   .verdict{display:none;margin-top:20px;border-radius:14px;overflow:hidden;border:1px solid var(--line)}
   .verdict.show{display:block}
-  .vhead{padding:18px 22px;display:flex;align-items:center;gap:14px}
-  .vhead .badge{font-family:var(--mono);font-weight:600;font-size:13px;letter-spacing:.5px;padding:7px 15px;border-radius:8px}
+  .vhead{padding:18px 22px;display:flex;flex-wrap:wrap;align-items:center;gap:14px}
+  .vhead .badge{font-family:var(--mono);font-weight:600;font-size:13px;letter-spacing:.5px;padding:7px 15px;border-radius:8px;white-space:nowrap}
   .vhead .vtext{font-size:15px;font-weight:600}
   .verdict.ok .vhead{background:var(--pass-soft)} .verdict.ok .badge{background:var(--pass);color:#fff} .verdict.ok .vtext{color:var(--pass)}
   .verdict.no .vhead{background:var(--fail-soft)} .verdict.no .badge{background:var(--fail);color:#fff} .verdict.no .vtext{color:var(--fail)}
@@ -263,6 +263,7 @@ _PAGE_CSS = """
   .reasons li{font-size:13px;color:var(--ink);padding-left:18px;position:relative;font-family:var(--mono)}
   .reasons li::before{content:'!';position:absolute;left:0;color:var(--fail);font-weight:700}
   .verdict.ok .reasons li::before{content:'✓';color:var(--pass)}
+  .verdict.err .reasons li::before{color:var(--muted)}
 
   section.band{padding:48px 0;border-top:1px solid var(--line)}
   .sec-eyebrow{font-family:var(--mono);font-size:12px;font-weight:500;letter-spacing:1.5px;text-transform:uppercase;color:var(--accent);margin-bottom:12px}
@@ -370,8 +371,14 @@ VERIFY_JS = """\
       body.innerHTML="<div class='vcard'><p style='font-size:13px;color:var(--muted)'>The verifier could not be reached. Locally, serve the page from the verifier or run <code class='mono'>scitt-cose</code> directly.</p></div>";
       verdict.classList.add("show"); return;
     }
+    /* INVALID only for a part that failed, by the same test as its row below;
+     * a part that was not checked is never reported as a failure (#183). */
+    var failed=(v.statement&&v.statement.signature_verified===false)
+      ||(v.receipt&&v.receipt.ok!==true&&!v.receipt.not_checked);
     if(v.valid){verdict.classList.add("ok");badge.textContent="VALID";text.textContent="Everything submitted verified.";}
-    else{verdict.classList.add("no");badge.textContent="INVALID";text.textContent="Did not verify \\u2014 see reasons below.";}
+    else if(failed){verdict.classList.add("no");badge.textContent="INVALID";text.textContent="Did not verify \\u2014 see reasons below.";}
+    else if(v.statement||v.receipt){verdict.classList.add("err");badge.textContent="NOT CHECKED";text.textContent="Not everything was checked \\u2014 see reasons below.";}
+    else{verdict.classList.add("err");badge.textContent="ERROR";text.textContent="Nothing was verified \\u2014 see reasons below.";}
     if(v.statement){
       var s=v.statement, sv=s.signature_verified;
       html+="<div class='vcard'><h4>Signed statement</h4><dl class='kv'>"
@@ -4448,7 +4455,7 @@ def render_landing_page() -> str:
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>SCITT/COSE Verifier — verify a receipt or signed statement, stateless</title>
-<meta name="description" content="A free, stateless verifier for SCITT receipts and signed statements. Paste or upload a receipt or signed statement, get valid/invalid + reasons. Nothing is stored. It verifies; it issues nothing.">
+<meta name="description" content="A free, stateless verifier for SCITT receipts and signed statements. Paste or upload a receipt or signed statement, get valid, invalid or not checked, with reasons. Nothing is stored. It verifies; it issues nothing.">
 <style>
 {_PAGE_CSS}
 </style>
@@ -4992,8 +4999,12 @@ def verify_payload(request: dict[str, Any]) -> dict[str, Any]:
         leaf = request.get("leaf_entry_hex")
         head, head_error = _tree_head_from_request(request)
         if not log_pub or not leaf:
-            receipt_report = {"ok": False}
-            reasons.append("receipt requires log_pubkey_pem and leaf_entry_hex")
+            # Nothing was run: say which input to add, not that the receipt failed.
+            missing = " and ".join(
+                what for what, value in (("no log key", log_pub), ("no leaf", leaf)) if not value
+            )
+            receipt_report = {"ok": False, "not_checked": f"not checked: {missing} submitted"}
+            reasons.append(f"receipt: {receipt_report['not_checked']}")
         elif head_error:
             receipt_report = {"ok": False}
             reasons.append(head_error)

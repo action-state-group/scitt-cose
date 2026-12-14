@@ -6,6 +6,17 @@ All notable changes to this project will be documented in this file.
 
 ### Changed
 
+- **Hosted verify page: a part that was not checked no longer reads INVALID**
+  (#183). The headline is INVALID only when a part failed, NOT CHECKED when
+  nothing failed and a part was not checked (some pages that read INVALID now
+  read NOT CHECKED), and ERROR when no part was verified or judged: an empty
+  form, unreadable input, or a refused request such as a rate limit. In the API,
+  `valid: false` alone does not mean a part failed: a part was not checked when
+  `statement.signature_verified` is `null` or `receipt.not_checked` is set. A
+  receipt submitted without a log key or leaf now carries
+  `receipt.not_checked` naming the missing input; `valid` and `receipt.ok` stay
+  `false`.
+
 - **Breaking: Ed25519 is verified strictly** (#103), in the Python package, the
   Go verifier and the Rust crate (`scitt-cose-receipt` 0.3.0, not yet
   published). A public key or `R` that is not a canonical encoding or is of
