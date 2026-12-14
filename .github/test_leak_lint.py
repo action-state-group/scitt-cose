@@ -517,3 +517,69 @@ def test_a_tracked_file_with_an_unusual_name_is_scanned(tmp_path, name):
 
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__, "-v"]))
+
+
+# ---- malformed URLs in a lockfile value -------------------------------------------------------
+
+MALFORMED_URLS = [
+    "https://registry.npmjs.org:notaport/pkg.tgz",  # non-numeric port
+    "https://registry.npmjs.org:99999/pkg.tgz",  # out-of-range port
+    "https://[registry.npmjs.org/pkg.tgz",  # unmatched IPv6 bracket
+    "https://private.example.invalid:99999/pkg.tgz",  # bad port on a non-registry host
+    "http://registry.npmjs.org:99999/pkg.tgz",  # bad port, not https
+]
+
+
+def _lock(url: str, extra: str = "") -> str:
+    return f'{{\n  "resolved": "{url}",\n{extra}  "version": "1.0.0"\n}}\n'
+
+
+@pytest.mark.parametrize("url", MALFORMED_URLS)
+def test_public_registry_url_raises_valueerror_on_a_malformed_url(url):
+    sys.path.insert(0, str(LINT.parent))
+    try:
+        import leak_lint
+    finally:
+        sys.path.remove(str(LINT.parent))
+        sys.modules.pop("leak_lint", None)
+    with pytest.raises(ValueError):
+        leak_lint.public_registry_url(url)
+
+
+@pytest.mark.parametrize("url", MALFORMED_URLS)
+def test_malformed_url_is_a_text_free_finding_naming_file_and_line(tmp_path, url):
+    repo = _init_repo(tmp_path)
+    _write(repo, "package-lock.json", _lock(url))
+    _commit_all(repo)
+    result = _run(repo)
+    assert result.returncode == 1
+    assert "package-lock.json:2:malformed-url" in result.stdout
+    assert "Traceback" not in result.stderr + result.stdout
+    assert "registry.npmjs.org" not in result.stdout + result.stderr
+
+
+def test_malformed_url_does_not_stop_the_scan_of_other_lines(tmp_path):
+    repo = _init_repo(tmp_path)
+    _write(repo, "package-lock.json", _lock(MALFORMED_URLS[0], '  "name": "[some-fake-internal-id]",\n'))
+    _commit_all(repo)
+    result = _run(repo)
+    assert result.returncode == 1
+    assert "package-lock.json:2:malformed-url" in result.stdout
+    assert "package-lock.json:3:bracketed-id: " in result.stdout
+
+
+def test_malformed_url_line_with_a_match_is_labelled_without_text(tmp_path):
+    repo = _init_repo(tmp_path)
+    _write(repo, "package-lock.json", _lock("https://registry.npmjs.org:bad/[some-fake-internal-id].tgz"))
+    _commit_all(repo)
+    result = _run(repo)
+    assert result.returncode == 1
+    assert "package-lock.json:2:malformed-url,bracketed-id" in result.stdout
+    assert "some-fake-internal-id" not in result.stdout + result.stderr
+
+
+def test_a_valid_public_registry_url_stays_exempt(tmp_path):
+    repo = _init_repo(tmp_path)
+    _write(repo, "package-lock.json", _lock("https://registry.npmjs.org/pkg/-/pkg-1.0.0.tgz"))
+    _commit_all(repo)
+    assert _run(repo).returncode == 0
