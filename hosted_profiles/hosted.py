@@ -1179,6 +1179,8 @@ async function verifyCapsuleId(cap){
     try{recomputed=await computeCapsuleId(c);}catch(ex){recomputed=null;}
     if(recomputed!==null&&recomputed===stated.toLowerCase())
       return{ok:false,stated:stated,recomputed:recomputed,invalid:"capsule_id is not lowercase hex"};
+    /* the body is not the one the capitals name: a mismatch, as for lowercase */
+    if(recomputed!==null)return{ok:false,stated:stated,recomputed:recomputed};
   }
   if(errors.some(function(f){return f.code==="capsule_id_mismatch";}))return{ok:false,stated:stated,recomputed:recomputed};
   var why=errors.map(function(f){return f.detail||f.code;})[0];
@@ -3008,6 +3010,8 @@ async function verifyCapsuleId(cap){
     try{recomputed=await computeCapsuleId(c);}catch(ex){recomputed=null;}
     if(recomputed!==null&&recomputed===stated.toLowerCase())
       return{ok:false,stated:stated,recomputed:recomputed,invalid:"capsule_id is not lowercase hex"};
+    /* the body is not the one the capitals name: a mismatch, as for lowercase */
+    if(recomputed!==null)return{ok:false,stated:stated,recomputed:recomputed};
   }
   if(errors.some(function(f){return f.code==="capsule_id_mismatch";}))return{ok:false,stated:stated,recomputed:recomputed};
   var why=errors.map(function(f){return f.detail||f.code;})[0];
