@@ -174,11 +174,15 @@ LOCKFILE_EXEMPT_VALUES = {
 
 def public_registry_url(value: str) -> bool:
     """Whether `value`, without its #fragment, is an https URL on a public registry host, with
-    no credentials or port."""
+    no credentials or port. Raises ValueError for a URL that cannot be parsed (an invalid port,
+    an unmatched IPv6 bracket); `scan` reports that as a `malformed-url` finding."""
     url = urllib.parse.urlsplit(value.split("#", 1)[0])
+    # Read the port first, whatever the scheme or host, so an invalid port raises even where
+    # the checks below would short-circuit.
+    port = url.port
     return (
         url.scheme == "https" and url.hostname in PUBLIC_REGISTRY_HOSTS and url.username is None
-        and url.port is None
+        and port is None
     )
 
 
@@ -315,7 +319,14 @@ def scan(root: Path) -> list[str]:
             stripped = line.strip()
             if stripped in allow:
                 continue
-            classes = _classify(line, f.name)
+            try:
+                classes = _classify(line, f.name)
+            except ValueError:
+                # A malformed URL in a lockfile value: fail closed. Match the raw line with no
+                # exemption, and report file, line and labels only, never the line's text.
+                classes = ["malformed-url"] + _classify(line)
+                hits.append(f"{f.relative_to(root)}:{i}:{','.join(classes)}")
+                continue
             if classes:
                 hits.append(f"{f.relative_to(root)}:{i}:{','.join(classes)}: {stripped}")
     return hits
