@@ -383,3 +383,54 @@ def test_a_digest_the_page_cannot_watch_never_makes_a_negative_result(js_paths):
     assert good["ok"] is True
     bad = run(js_paths, {"fn": "verifyCapsuleId", "capsule": capsule("capsule-2-tampered")}, freezeSubtle=True)
     assert bad["ok"] is None and bad["unchecked"] is True
+
+
+def test_a_page_that_cannot_watch_the_digest_keeps_its_successes(tmp_path):
+    # SubtleCrypto frozen, every digest working: a true record still passes, and
+    # a bundle's matched disclosure and verified checkpoint are not erased.
+    page = open_page(tmp_path, scripts()[0], fragment=SIGNED, capsuleId=SIGNED["capsule_id"],
+                     steps=[{"anchor": ANCHORED}], freezeSubtle=True)
+    assert rows(page)["Integrity"][0] == "pass" and "✓" in page["anchorBanner"]
+    import hashlib
+    digest = hashlib.sha256(json.dumps("published payload").encode()).hexdigest()
+    bundle = disclosed_bundle(committing(agent_input_digest=digest), {"agent_input": "published payload"})
+    assert rows(open_page(tmp_path, scripts()[1], bundle=bundle, freezeSubtle=True))["Integrity"][0] == "pass"
+    out = check_witness_frozen(witness("direct.json"), witness("direct-witnesses.json"))
+    assert out["checked"]["status"] == "pass"
+    # and a negative result there is never trusted
+    altered = {**SIGNED, "action_type": "act-altered"}
+    page = open_page(tmp_path, scripts()[0], fragment=altered, capsuleId=SIGNED["capsule_id"],
+                     steps=[{"anchor": ANCHORED}], freezeSubtle=True)
+    assert rows(page)["Integrity"][0] == "skip" and "✓" not in page["anchorBanner"]
+
+
+def check_witness_frozen(bundle, listing):
+    op = {"fn": "checkWitness", "bundle": bundle, "list": json.dumps(listing), "listName": "your list", "freezeSubtle": True}
+    paths = []
+    for src in (MMR_JS, BUNDLE_JS):
+        f = tempfile.NamedTemporaryFile("w", suffix=".js", delete=False)
+        f.write(src)
+        f.close()
+        paths.append(Path(f.name))
+    try:
+        r = subprocess.run(["node", str(HARNESS), str(paths[0]), str(paths[1])], input=json.dumps(op),
+                           capture_output=True, text=True, timeout=60)
+    finally:
+        for p in paths:
+            p.unlink(missing_ok=True)
+    assert r.returncode == 0, r.stderr
+    return json.loads(r.stdout)
+
+
+def test_a_disclosure_envelope_copy_that_could_not_be_checked_keeps_the_banner_off_green(tmp_path):
+    # the same record twice under the anchored id: one bare, one as an envelope
+    # disclosing a value that does not match its commitment
+    import hashlib
+    digest = hashlib.sha256(json.dumps("published payload").encode()).hexdigest()
+    record = committing(agent_input_digest=digest)
+    envelope = {"capsule": record, "disclosures": {"agent_input": "another payload"}}
+    args = dict(fragment=[record, envelope], capsuleId=record["capsule_id"], steps=[{"anchor": ANCHORED}])
+    assert "✓" not in open_page(tmp_path, scripts()[0], **args)["anchorBanner"]
+    for fail in SWEEP + [{"call": n, "mode": "reject"} for n in range(16, 40)]:
+        page = open_page(tmp_path, scripts()[0], failDigest=fail, **args)
+        assert "✓" not in page["anchorBanner"], (fail, page["anchorBanner"])

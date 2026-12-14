@@ -2058,14 +2058,16 @@
   async function checkWitnessEvidence(bundle, mmr, list) {
     const failures = () => globalThis.AacCrypto?.digestFailures?.() ?? 0;
     const before = failures();
+    const watched = globalThis.AacCrypto?.digestWatched?.() ?? true;
     let result;
     try {
       result = await checkWitnessEvidenceInner(bundle, mmr, list);
     } catch (e) {
-      if (failures() === before)
+      if (failures() === before && watched)
         throw e;
     }
-    if (failures() === before)
+    const negative = !result || result.status === "fail" || result.checkpoint?.status === "fail" || result.chain?.status === "fail";
+    if (failures() === before && (watched || !negative))
       return result;
     return {
       checkpoint: { status: "withheld", reason: "not checked: a digest could not be computed here", unchecked: true },

@@ -10140,7 +10140,10 @@ ${body}
     sha256,
     verifyEd25519,
     digestFailures() {
-      return digestUnobservable ? ++digestFailureCount : digestFailureCount;
+      return digestFailureCount;
+    },
+    digestWatched() {
+      return !digestUnobservable;
     },
     canonicalPayloadText(value) {
       return text.decode(jcs(value));

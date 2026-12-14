@@ -650,7 +650,7 @@ async function gradeProducerSignatures(records){
     var failed=AacCrypto.digestFailures();
     try{ r=await AacCrypto.verifyRecordSignature(c); }catch(ex){ return "unchecked"; }
     /* the library reads a digest that failed as a malformed envelope */
-    if(r.verdict==="invalid"&&AacCrypto.digestFailures()!==failed){digestFailed[i]=true;return "unchecked";}
+    if(r.verdict==="invalid"&&(AacCrypto.digestFailures()!==failed||!AacCrypto.digestWatched())){digestFailed[i]=true;return "unchecked";}
     if(r.verdict==="unclaimed")return "unsigned";
     /* the library's verdict is about format "4" content */
     if(unsupportedFormat(c)!==null)return "unchecked";
@@ -1148,9 +1148,10 @@ async function computeCapsuleId(capsule){
  * neighbour's negative result too: never to a pass. */
 async function verifyCapsuleId(cap){
   var before=AacCrypto.digestFailures(),r;
+  var lost=function(){return AacCrypto.digestFailures()!==before||!AacCrypto.digestWatched();};
   try{r=await verifyCapsuleIdUnguarded(cap);}
-  catch(ex){if(AacCrypto.digestFailures()===before)throw ex;r={ok:false};}
-  if(AacCrypto.digestFailures()===before||r.ok!==false)return r;
+  catch(ex){if(!lost())throw ex;r={ok:false};}
+  if(r.ok!==false||!lost())return r;
   var stated=(r.stated!=null?r.stated:(unwrapEnvelope(cap)||{}).capsule_id)||"";
   return{ok:null,stated:stated,recomputed:null,unchecked:true,digestFailed:true};
 }
@@ -2371,9 +2372,9 @@ function drawAnchorBanner(){
       _showBanner("anchor-offline","<span class='anchor-offline'>In the anchor log, not checked here</span> — log index <code>"+safe(s.log_index)+"</code> holds the id in this address, but no record shown here with that id could be checked");
       return;
     }
-    if(results.some(function(r){return r.digestFailed;})){
+    if(results.some(function(r){return r.unchecked;})){
       /* a copy under this id could not be checked: the others do not speak for it */
-      _showBanner("anchor-offline","<span class='anchor-offline'>In the anchor log, not fully checked here</span> — log index <code>"+safe(s.log_index)+"</code> holds the id in this address, but a digest could not be computed for a record shown with that id");
+      _showBanner("anchor-offline","<span class='anchor-offline'>In the anchor log, not fully checked here</span> — log index <code>"+safe(s.log_index)+"</code> holds the id in this address, but a record shown with that id could not be fully checked");
       return;
     }
     if(results.some(function(r){return r.uncommitted;})){
@@ -2982,9 +2983,10 @@ async function computeCapsuleId(capsule){
  * neighbour's negative result too: never to a pass. */
 async function verifyCapsuleId(cap){
   var before=AacCrypto.digestFailures(),r;
+  var lost=function(){return AacCrypto.digestFailures()!==before||!AacCrypto.digestWatched();};
   try{r=await verifyCapsuleIdUnguarded(cap);}
-  catch(ex){if(AacCrypto.digestFailures()===before)throw ex;r={ok:false};}
-  if(AacCrypto.digestFailures()===before||r.ok!==false)return r;
+  catch(ex){if(!lost())throw ex;r={ok:false};}
+  if(r.ok!==false||!lost())return r;
   var stated=(r.stated!=null?r.stated:(unwrapEnvelope(cap)||{}).capsule_id)||"";
   return{ok:null,stated:stated,recomputed:null,unchecked:true,digestFailed:true};
 }
@@ -3236,9 +3238,10 @@ function extractDroppedBundle(text){
  * result is lowered, and only to "not checked" (see verifyCapsuleId). */
 async function checkCompleteness(bundle){
   var before=AacCrypto.digestFailures(),r;
+  var lost=function(){return AacCrypto.digestFailures()!==before||!AacCrypto.digestWatched();};
   try{r=await checkCompletenessUnguarded(bundle);}
-  catch(ex){if(AacCrypto.digestFailures()===before)throw ex;r={status:"fail"};}
-  if(AacCrypto.digestFailures()===before||r.status!=="fail")return r;
+  catch(ex){if(!lost())throw ex;r={status:"fail"};}
+  if(r.status!=="fail"||!lost())return r;
   return{status:"skip",detail:"not checked — a digest could not be computed here, so the range membership certificate was not compared"};
 }
 async function checkCompletenessUnguarded(bundle){

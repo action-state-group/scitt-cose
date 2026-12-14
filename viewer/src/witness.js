@@ -372,13 +372,16 @@ export async function checkWitnessEvidence(bundle, mmr, list) {
   // ever lowered to "not checked", never raised.
   const failures = () => globalThis.AacCrypto?.digestFailures?.() ?? 0;
   const before = failures();
+  const watched = globalThis.AacCrypto?.digestWatched?.() ?? true;
   let result;
   try {
     result = await checkWitnessEvidenceInner(bundle, mmr, list);
   } catch (e) {
-    if (failures() === before) throw e;
+    if (failures() === before && watched) throw e;
   }
-  if (failures() === before) return result;
+  // Where a failure cannot be seen at all, only a negative result is lowered.
+  const negative = !result || result.status === "fail" || result.checkpoint?.status === "fail" || result.chain?.status === "fail";
+  if (failures() === before && (watched || !negative)) return result;
   return {
     checkpoint: { status: "withheld", reason: "not checked: a digest could not be computed here", unchecked: true },
     rung: null, chain: null, receipts: [], status: "withheld", digestFailed: true,
