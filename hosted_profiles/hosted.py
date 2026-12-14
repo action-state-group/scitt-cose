@@ -643,13 +643,14 @@ SIGNATURE_JS = r"""/* ---------- producer signatures ----------
 async function gradeProducerSignatures(records){
   var canCheck=false;
   try{ canCheck=await AacCrypto.probeEd25519(); }catch(ex){}
-  return Promise.all(records.map(async function(record){
+  var digestFailed={};
+  var grades=await Promise.all(records.map(async function(record,i){
     var c=unwrapEnvelope(record);
     var r;
     var failed=AacCrypto.digestFailures();
     try{ r=await AacCrypto.verifyRecordSignature(c); }catch(ex){ return "unchecked"; }
     /* the library reads a digest that failed as a malformed envelope */
-    if(r.verdict==="invalid"&&AacCrypto.digestFailures()!==failed)return "unchecked";
+    if(r.verdict==="invalid"&&AacCrypto.digestFailures()!==failed){digestFailed[i]=true;return "unchecked";}
     if(r.verdict==="unclaimed")return "unsigned";
     /* the library's verdict is about format "4" content */
     if(unsupportedFormat(c)!==null)return "unchecked";
@@ -660,6 +661,9 @@ async function gradeProducerSignatures(records){
       return "invalid";
     return "unchecked";
   }));
+  /* which records were left unchecked because a digest failed, not for another reason */
+  grades.digestFailed=digestFailed;
+  return grades;
 }
 
 /* ---------- what this page can check ----------
@@ -800,7 +804,7 @@ async function compareDisclosed(g,cap,disclosures){
   try{
     var envelope=await AacCrypto.verifyDisclosureEnvelope({capsule:cap,disclosures:disclosures||{}});
     /* a digest that failed inside the library is not a finding about the record */
-    if(AacCrypto.digestFailures()!==failed)throw new Error("a digest could not be computed");
+    if(AacCrypto.digestFailures()!==failed){g.failed=true;throw new Error("a digest could not be computed");}
     de3=Object.create(null);
     envelope.disclosureFindings.forEach(function(f){de3[f.member]=f.code;});
     /* a disclosed value the record commits no digest for is never compared */
@@ -2367,6 +2371,11 @@ function drawAnchorBanner(){
       _showBanner("anchor-offline","<span class='anchor-offline'>In the anchor log, not checked here</span> — log index <code>"+safe(s.log_index)+"</code> holds the id in this address, but no record shown here with that id could be checked");
       return;
     }
+    if(results.some(function(r){return r.digestFailed;})){
+      /* a copy under this id could not be checked: the others do not speak for it */
+      _showBanner("anchor-offline","<span class='anchor-offline'>In the anchor log, not fully checked here</span> — log index <code>"+safe(s.log_index)+"</code> holds the id in this address, but a digest could not be computed for a record shown with that id");
+      return;
+    }
     if(results.some(function(r){return r.uncommitted;})){
       _showBanner("anchor-offline","<span class='anchor-offline'>In the anchor log, not fully checked here</span> — log index <code>"+safe(s.log_index)+"</code> holds the id in this address, but a value disclosed for this record has no committed digest to compare it with");
       return;
@@ -3332,7 +3341,8 @@ async function crossCheckSelfReport(bundle,records,integrity,grades){
   records.forEach(function(record,i){
     var c=unwrapEnvelope(record),cid=c&&c.capsule_id,idr=integrity[i];
     /* a record whose digest could not be computed is one the report was not compared for */
-    if(idr&&idr.digestFailed&&grades[i]==="signed"&&isH64(cid)&&report[cid]&&typeof report[cid].ok==="boolean")undone++;
+    if(((idr&&idr.digestFailed&&grades[i]==="signed")||(grades.digestFailed&&grades.digestFailed[i]))
+      &&isH64(cid)&&report[cid]&&typeof report[cid].ok==="boolean")undone++;
     /* an id in capitals is invalid, not another digest */
     if(grades[i]!=="signed"||!isH64(cid)||!idr||!idr.recomputed||(idr.invalid&&idr.recomputed!==idr.stated))return;
     var entry=report[cid];

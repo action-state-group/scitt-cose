@@ -25,9 +25,14 @@ const text = new TextDecoder("utf-8", { fatal: true });
 // SHA-256, so nothing is recorded. Installed once; a later script that loads
 // this file again leaves the first wrapper (and its count) in place.
 let digestFailureCount = 0;
+// True where a SubtleCrypto digest exists but could not be wrapped, so a failure
+// of it cannot be seen. Every read of the count then reads as a failure: a
+// negative result is never trusted, a positive one is unchanged.
+let digestUnobservable = false;
 function installDigestGuard() {
   const subtle = globalThis.crypto?.subtle;
-  if (!subtle || typeof subtle.digest !== "function" || subtle.digest.guarded) return;
+  if (!subtle || typeof subtle.digest !== "function") return;
+  if (subtle.digest.guarded) return;
   const real = subtle.digest.bind(subtle);
   const guarded = function digest(...args) {
     let pending;
@@ -46,8 +51,9 @@ function installDigestGuard() {
   try {
     subtle.digest = guarded;
   } catch (e) {
-    // A frozen SubtleCrypto cannot be wrapped: failures then go unrecorded.
+    // A frozen SubtleCrypto: see digestUnobservable.
   }
+  if (subtle.digest !== guarded) digestUnobservable = true;
 }
 installDigestGuard();
 
@@ -66,7 +72,7 @@ globalThis.AacCrypto = Object.freeze({
   sha256,
   verifyEd25519,
   digestFailures() {
-    return digestFailureCount;
+    return digestUnobservable ? ++digestFailureCount : digestFailureCount;
   },
   canonicalPayloadText(value) {
     return text.decode(jcs(value));

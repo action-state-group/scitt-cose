@@ -273,6 +273,7 @@ def scripts():
 @pytest.mark.parametrize("fail", FAILURES, ids=IDS)
 def test_the_bundle_page_never_calls_a_true_record_altered(tmp_path, fail):
     page = open_page(tmp_path, scripts()[1], bundle={**FIXTURE, "records": [SIGNED]}, failDigest=fail)
+    assert rows(page)["Integrity"][0] in ("pass", "skip")  # the row is drawn, and never red
     shown = page["ritualMount"] + page["recordsTableContent"]
     assert "✕" not in shown and "ritual-fail" not in shown and "INVALID" not in shown.upper()
     assert "digest_mismatch" not in shown
@@ -282,6 +283,7 @@ def test_the_bundle_page_never_calls_a_true_record_altered(tmp_path, fail):
 def test_the_record_page_never_calls_a_true_record_altered_or_witnessed(tmp_path, fail):
     page = open_page(tmp_path, scripts()[0], fragment=SIGNED, capsuleId=SIGNED["capsule_id"],
                      steps=[{"anchor": ANCHORED}], failDigest=fail)
+    assert rows(page)["Integrity"][0] in ("pass", "skip")
     shown = page["ritualMount"] + page["anchorBanner"]
     assert "ritual-fail" not in shown and "anchor-fail" not in shown and "MISMATCH" not in shown
     assert "INVALID RECORD" not in shown
@@ -300,3 +302,84 @@ def test_a_failed_digest_is_not_a_green_witness_row(tmp_path):
     page = open_page(tmp_path, scripts()[0], fragment=SIGNED, capsuleId=SIGNED["capsule_id"],
                      steps=[{"anchor": ANCHORED}], failDigest=FAILURES[0])
     assert rows(page)["Integrity"][0] == "skip" and rows(page)["Witness"][0] != "pass"
+
+
+# --- every single failing call, on both pages ---------------------------------------
+# One digest call fails (the Nth, for each N a page makes): wherever it falls, a true
+# record is never shown red and a forged one is never shown good.
+
+SWEEP = [{"call": n, "mode": "reject"} for n in range(1, 16)]
+
+
+def altered_copy():
+    return {**SIGNED, "action_type": "act-altered"}  # the same capsule_id, another body
+
+
+def test_no_single_failing_call_turns_a_true_record_red(tmp_path):
+    for fail in SWEEP:
+        page = open_page(tmp_path, scripts()[1], bundle={**FIXTURE, "records": [SIGNED]}, failDigest=fail)
+        shown = page["ritualMount"] + page["recordsTableContent"]
+        assert "ritual-fail" not in shown and "✕" not in shown, fail
+        page = open_page(tmp_path, scripts()[0], fragment=SIGNED, capsuleId=SIGNED["capsule_id"],
+                         steps=[{"anchor": ANCHORED}], failDigest=fail)
+        shown = page["ritualMount"] + page["anchorBanner"]
+        assert "ritual-fail" not in shown and "anchor-fail" not in shown, fail
+
+
+def test_no_single_failing_call_shows_an_altered_copy_good(tmp_path):
+    # a signed copy whose stated capsule_id is not the digest of its body, marked ok by
+    # the report the bundle carries
+    forged = {**SIGNED, "capsule_id": "1" * 64}
+    report = {SIGNED["capsule_id"]: {"ok": True}, forged["capsule_id"]: {"ok": True}}
+    bundle = {**FIXTURE, "records": [SIGNED, forged], "verification": report}
+    assert rows(open_page(tmp_path, scripts()[1], bundle=bundle))["Cross-check"][0] == "fail"
+    for fail in [None, *SWEEP]:
+        page = open_page(tmp_path, scripts()[1], bundle=bundle, **({"failDigest": fail} if fail else {}))
+        got = rows(page)
+        assert got["Integrity"][0] != "pass", fail
+        assert got["Cross-check"][0] != "pass", fail
+        page = open_page(tmp_path, scripts()[0], fragment=[SIGNED, altered_copy()], capsuleId=SIGNED["capsule_id"],
+                         steps=[{"anchor": ANCHORED}], **({"failDigest": fail} if fail else {}))
+        assert "✓" not in page["anchorBanner"], (fail, page["anchorBanner"])
+        assert rows(page)["Integrity"][0] != "pass", fail
+
+
+def committing(**attested):
+    from test_unsigned_records import _capsule_id, _unsigned
+    record = {**_unsigned("act-commits"), "model_attestation": {"compute_attestation": attested}}
+    record["capsule_id"] = _capsule_id(record)
+    return record
+
+
+def disclosed_bundle(record, disclosures):
+    envelope = {"capsule": record, "disclosures": disclosures}
+    return {**FIXTURE, "records": [envelope]}
+
+
+def test_a_disclosure_with_no_committed_digest_is_never_integrity_pass(tmp_path):
+    bundle = disclosed_bundle(committing(), {"agent_input": "x"})
+    for fail in [None, *SWEEP]:
+        page = open_page(tmp_path, scripts()[1], bundle=bundle, **({"failDigest": fail} if fail else {}))
+        assert rows(page)["Integrity"][0] == "skip", fail
+
+
+def test_a_matching_disclosure_is_never_integrity_fail(tmp_path):
+    import hashlib
+    digest = hashlib.sha256(json.dumps("published payload").encode()).hexdigest()
+    bundle = disclosed_bundle(committing(agent_input_digest=digest), {"agent_input": "published payload"})
+    assert rows(open_page(tmp_path, scripts()[1], bundle=bundle))["Integrity"][0] == "pass"
+    for fail in SWEEP:
+        status = rows(open_page(tmp_path, scripts()[1], bundle=bundle, failDigest=fail))["Integrity"][0]
+        assert status in ("pass", "skip"), fail
+    # and one that differs still fails when the digest works
+    bad = disclosed_bundle(committing(agent_input_digest=digest), {"agent_input": "another payload"})
+    assert rows(open_page(tmp_path, scripts()[1], bundle=bad))["Integrity"][0] == "fail"
+
+
+def test_a_digest_the_page_cannot_watch_never_makes_a_negative_result(js_paths):
+    # SubtleCrypto frozen before the page loads: a failure of it cannot be seen, so a
+    # negative result reads "not checked"; a positive one is unchanged.
+    good = run(js_paths, {"fn": "verifyCapsuleId", "capsule": capsule("capsule-1")}, freezeSubtle=True)
+    assert good["ok"] is True
+    bad = run(js_paths, {"fn": "verifyCapsuleId", "capsule": capsule("capsule-2-tampered")}, freezeSubtle=True)
+    assert bad["ok"] is None and bad["unchecked"] is True

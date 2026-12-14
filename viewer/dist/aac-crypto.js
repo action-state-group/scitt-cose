@@ -10098,9 +10098,12 @@ ${body}
   init_chunk_L6ZLKNEI();
   var text = new TextDecoder("utf-8", { fatal: true });
   var digestFailureCount = 0;
+  var digestUnobservable = false;
   function installDigestGuard() {
     const subtle = globalThis.crypto?.subtle;
-    if (!subtle || typeof subtle.digest !== "function" || subtle.digest.guarded)
+    if (!subtle || typeof subtle.digest !== "function")
+      return;
+    if (subtle.digest.guarded)
       return;
     const real = subtle.digest.bind(subtle);
     const guarded = function digest2(...args) {
@@ -10120,6 +10123,8 @@ ${body}
     try {
       subtle.digest = guarded;
     } catch (e) {}
+    if (subtle.digest !== guarded)
+      digestUnobservable = true;
   }
   installDigestGuard();
   globalThis.AacCrypto = Object.freeze({
@@ -10135,7 +10140,7 @@ ${body}
     sha256,
     verifyEd25519,
     digestFailures() {
-      return digestFailureCount;
+      return digestUnobservable ? ++digestFailureCount : digestFailureCount;
     },
     canonicalPayloadText(value) {
       return text.decode(jcs(value));

@@ -51,6 +51,8 @@ if (op.failDigest) {
   };
 }
 
+if (op.freezeSubtle) Object.freeze(globalThis.crypto.subtle);
+
 // A page served without a secure context has no SubtleCrypto at all.
 if (op.noSubtle) Object.defineProperty(globalThis, "crypto", { value: {}, configurable: true });
 

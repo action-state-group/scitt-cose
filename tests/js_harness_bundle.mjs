@@ -46,6 +46,8 @@ if (op.failDigest) {
     return Promise.reject(new Error("digest rejected"));
   };
 }
+// op.freezeSubtle: a SubtleCrypto the page cannot wrap, so a failure of it is unseen.
+if (op.freezeSubtle) Object.freeze(globalThis.crypto.subtle);
 if (op.noSubtle) Object.defineProperty(globalThis, "crypto", { configurable: true, value: {} });
 
 const mmrSrc = readFileSync(process.argv[2], "utf8");

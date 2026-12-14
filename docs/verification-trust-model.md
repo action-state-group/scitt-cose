@@ -73,22 +73,26 @@ range-proof math. None of it calls out anywhere, so it runs identically:
 shows a green pass.** When the capsule page is given a signed statement (a
 `signed_statement` with the statement bytes and a public key), it verifies an
 Ed25519 COSE_Sign1 signature locally, in JavaScript, with no network call and
-no server involved. It also compares the statement's subject with the record
-shown. It reads **skip**, never pass, and it names what it did not establish:
+no server involved. The signature covers the protected header and the payload,
+not the unprotected header. The page then asks whether the signed payload is
+the record shown: where the content type says the payload is a capsule id, or
+the record's JSON, it compares that id with the record's own. A statement
+signed over another content type reads "not checked". The stage reads
+**skip**, never pass, and it names what it did not establish:
 
-- *What a verifying signature establishes:* the statement's bytes match a
-  signature made with the supplied key, and (where the statement's subject
-  matches) that the statement is about the record shown. Because the key
+- *What a verifying signature establishes:* the protected header and payload
+  match a signature made with the supplied key, and (where the payload names
+  the record shown) that the statement is about that record. Because the key
   travels with the statement, this does not show that the statement was not
   replaced as a whole.
-- *What it does not establish:* who signed. The key comes from the signed
-  statement itself, so a verifying signature says the holder of that key
-  signed, not who the holder is. A key bound to an identity (a registry, a
-  DID, a certificate chain) is not checked here.
+- *What it does not establish:* who signed. The key is the statement's
+  `pubkey_pem`, so a verifying signature says the holder of that key signed,
+  not who the holder is. A key bound to an identity (a registry, a DID, a
+  certificate chain) is not checked here.
 - *What it does not check:* ML-DSA (`-49`, `-50`) signatures. The browser has
   no ML-DSA, so such a statement reads "not checked". With no statement
   provided, the stage also reads "not checked". A signature that does not
-  verify, or a statement about another record, fails the stage.
+  verify, or a payload that names another record, fails the stage.
 
 To verify outside a browser, use `scitt_cose.statement.parse_signed_statement`
 (`pip install scitt-cose`). The landing page's `POST /verify` is a separate
@@ -98,10 +102,11 @@ Ed25519 statement.
 **Witness needs a network by definition** — it is a claim about a log
 someone else keeps, not a property of the bytes in your hand. The capsule
 page's Witness stage calls `GET /anchor-status/<capsule_id>` and, if that
-succeeds, shows the server's answer that the RFC 9162 inclusion proof verified
-against the witness's published key. The browser does not re-run that proof on
-this page: the receipt check is the server's, which is why this stage needs a
-network. (The bundle page checks a bundle's own signed checkpoint and receipts
+succeeds, shows the server's answer: whether the id was found in the log, and
+whether the server verified its RFC 9162 inclusion proof against the witness's
+published key. An entry that is found with a proof that did not verify reads as
+not verified. The browser does not re-run that proof on this page: the receipt
+check is the server's, which is why this stage needs a network. (The bundle page checks a bundle's own signed checkpoint and receipts
 in the browser, under a witness list you choose.) If the witness is unreachable, the stage renders **skipped,
 not failed** — everything else keeps its independently-computed verdict, and
 the finding says "reconnect any time to complete it," not "fails."
