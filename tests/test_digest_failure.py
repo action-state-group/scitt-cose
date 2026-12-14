@@ -434,3 +434,12 @@ def test_a_disclosure_envelope_copy_that_could_not_be_checked_keeps_the_banner_o
     for fail in SWEEP + [{"call": n, "mode": "reject"} for n in range(16, 40)]:
         page = open_page(tmp_path, scripts()[0], failDigest=fail, **args)
         assert "✓" not in page["anchorBanner"], (fail, page["anchorBanner"])
+
+
+def test_a_copy_in_another_format_under_the_anchored_id_keeps_the_banner_off_green(tmp_path):
+    # not a digest failure: a sibling this page cannot compare does not let the
+    # other copy turn the banner green (found beside the digest-failure review)
+    other = {**SIGNED, "format_version": "2"}
+    page = open_page(tmp_path, scripts()[0], fragment=[SIGNED, other], capsuleId=SIGNED["capsule_id"],
+                     steps=[{"anchor": ANCHORED}])
+    assert "✓" not in page["anchorBanner"], page["anchorBanner"]

@@ -2372,7 +2372,7 @@ function drawAnchorBanner(){
       _showBanner("anchor-offline","<span class='anchor-offline'>In the anchor log, not checked here</span> — log index <code>"+safe(s.log_index)+"</code> holds the id in this address, but no record shown here with that id could be checked");
       return;
     }
-    if(results.some(function(r){return r.unchecked;})){
+    if(results.some(function(r){return r.unchecked||r.unsupported!=null;})){
       /* a copy under this id could not be checked: the others do not speak for it */
       _showBanner("anchor-offline","<span class='anchor-offline'>In the anchor log, not fully checked here</span> — log index <code>"+safe(s.log_index)+"</code> holds the id in this address, but a record shown with that id could not be fully checked");
       return;
