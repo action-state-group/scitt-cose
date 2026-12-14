@@ -283,7 +283,7 @@ def test_a_record_whose_key_this_page_lacks_is_not_checked(tmp_path):
     script = (
         "const vm=require('vm');const src=require('fs').readFileSync(0,'utf8');"
         "const answers=JSON.parse(process.argv[1]);"
-        "const AacCrypto={probeEd25519:async()=>true,verifyRecordSignature:async(r)=>{"
+        "const AacCrypto={digestFailures:()=>0,digestWatched:()=>true,probeEd25519:async()=>true,verifyRecordSignature:async(r)=>{"
         "if(!answers[r.i])throw new Error('unreadable');return answers[r.i];}};"
         "const grade=vm.runInNewContext('function unwrapEnvelope(c){return c}'+src+';gradeProducerSignatures',{AacCrypto});"
         "grade([{i:0},{i:1},{i:2}]).then(g=>console.log(JSON.stringify(g)))"

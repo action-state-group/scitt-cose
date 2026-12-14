@@ -1738,6 +1738,8 @@
     return out;
   }
   async function sha256(bytes) {
+    if (typeof globalThis.crypto?.subtle?.digest !== "function")
+      return globalThis.AacCrypto.sha256(bytes);
     return new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
   }
   async function ed25519Verify(key32, message, signature) {
@@ -2054,6 +2056,29 @@
     return sha256(concat2(Uint8Array.of(0), enc.encode(body)));
   }
   async function checkWitnessEvidence(bundle, mmr, list) {
+    const failures = () => globalThis.AacCrypto?.digestFailures?.() ?? 0;
+    const before = failures();
+    const watched = globalThis.AacCrypto?.digestWatched?.() ?? true;
+    let result;
+    try {
+      result = await checkWitnessEvidenceInner(bundle, mmr, list);
+    } catch (e) {
+      if (failures() === before && watched)
+        throw e;
+    }
+    const negative = !result || result.status === "fail" || result.checkpoint?.status === "fail" || result.chain?.status === "fail";
+    if (failures() === before && (watched || !negative))
+      return result;
+    return {
+      checkpoint: { status: "withheld", reason: "not checked: a digest could not be computed here", unchecked: true },
+      rung: null,
+      chain: null,
+      receipts: [],
+      status: "withheld",
+      digestFailed: true
+    };
+  }
+  async function checkWitnessEvidenceInner(bundle, mmr, list) {
     const out = { checkpoint: { status: "withheld", reason: "the bundle carries no signed checkpoint" }, rung: null, chain: null, receipts: [], status: "absent" };
     const stated = bundle && bundle.checkpoint;
     if (!stated || typeof stated.cose !== "string")

@@ -29,6 +29,27 @@ globalThis.history = { replaceState: () => {} };
 // Node 21+ ships a partial, getter-only `navigator` global already -- no
 // shim needed (nothing in the pure functions under test touches it).
 
+const op = JSON.parse(readFileSync(0, "utf8"));
+
+// op.failDigest makes SubtleCrypto's digest fail, as a browser can when the
+// call rejects. It is installed before the page scripts load, so the page's own
+// guard wraps it exactly as it wraps a real one: {call: "all" | n, mode:
+// "reject" | "throw"}; the other calls reach the real digest. op.noSubtle
+// removes SubtleCrypto altogether (an insecure context).
+if (op.failDigest) {
+  const real = globalThis.crypto.subtle.digest.bind(globalThis.crypto.subtle);
+  let calls = 0;
+  globalThis.crypto.subtle.digest = (...args) => {
+    calls++;
+    if (op.failDigest.call !== "all" && calls !== op.failDigest.call) return real(...args);
+    if (op.failDigest.mode === "throw") throw new Error("digest unavailable");
+    return Promise.reject(new Error("digest rejected"));
+  };
+}
+// op.freezeSubtle: a SubtleCrypto the page cannot wrap, so a failure of it is unseen.
+if (op.freezeSubtle) Object.freeze(globalThis.crypto.subtle);
+if (op.noSubtle) Object.defineProperty(globalThis, "crypto", { configurable: true, value: {} });
+
 const mmrSrc = readFileSync(process.argv[2], "utf8");
 const bundleSrc = readFileSync(process.argv[3], "utf8");
 const cryptoSrc = readFileSync(new URL("../viewer/dist/aac-crypto.js", import.meta.url), "utf8");
@@ -39,8 +60,6 @@ vm.runInThisContext(mmrSrc, { filename: "mmr.js" });
 const witnessSrc = readFileSync(new URL("../viewer/dist/witness-check.js", import.meta.url), "utf8");
 vm.runInThisContext(witnessSrc, { filename: "witness-check.js" });
 vm.runInThisContext(bundleSrc, { filename: "bundle.js" });
-
-const op = JSON.parse(readFileSync(0, "utf8"));
 
 async function main() {
   let result;

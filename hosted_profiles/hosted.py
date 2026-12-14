@@ -643,10 +643,14 @@ SIGNATURE_JS = r"""/* ---------- producer signatures ----------
 async function gradeProducerSignatures(records){
   var canCheck=false;
   try{ canCheck=await AacCrypto.probeEd25519(); }catch(ex){}
-  return Promise.all(records.map(async function(record){
+  var digestFailed={};
+  var grades=await Promise.all(records.map(async function(record,i){
     var c=unwrapEnvelope(record);
     var r;
+    var failed=AacCrypto.digestFailures();
     try{ r=await AacCrypto.verifyRecordSignature(c); }catch(ex){ return "unchecked"; }
+    /* the library reads a digest that failed as a malformed envelope */
+    if(r.verdict==="invalid"&&(AacCrypto.digestFailures()!==failed||!AacCrypto.digestWatched())){digestFailed[i]=true;return "unchecked";}
     if(r.verdict==="unclaimed")return "unsigned";
     /* the library's verdict is about format "4" content */
     if(unsupportedFormat(c)!==null)return "unchecked";
@@ -657,6 +661,9 @@ async function gradeProducerSignatures(records){
       return "invalid";
     return "unchecked";
   }));
+  /* which records were left unchecked because a digest failed, not for another reason */
+  grades.digestFailed=digestFailed;
+  return grades;
 }
 
 /* ---------- what this page can check ----------
@@ -793,9 +800,11 @@ async function compareRecord(cap,disclosures){
 }
 async function compareDisclosed(g,cap,disclosures){
   if(typeof crypto==="undefined"||!crypto.subtle)return g;  // no WebCrypto: leave matchOk null (skip, not a fabricated pass)
-  var de3=null;
+  var de3=null,failed=AacCrypto.digestFailures();
   try{
     var envelope=await AacCrypto.verifyDisclosureEnvelope({capsule:cap,disclosures:disclosures||{}});
+    /* a digest that failed inside the library is not a finding about the record */
+    if(AacCrypto.digestFailures()!==failed){g.failed=true;throw new Error("a digest could not be computed");}
     de3=Object.create(null);
     envelope.disclosureFindings.forEach(function(f){de3[f.member]=f.code;});
     /* a disclosed value the record commits no digest for is never compared */
@@ -1131,7 +1140,22 @@ async function computeCapsuleId(capsule){
   return await AacCrypto.computeCapsuleId(capsule);
 }
 
+/* A digest that fails while a record is checked is caught below, inside the
+ * library, and arrives here as an invalid or differing record. A negative result
+ * is therefore only believed when no digest failed while it ran (aac-crypto.js
+ * counts them); otherwise it is "not checked", never invalid and never a match.
+ * Records checked together share the count, so one failure can lower a
+ * neighbour's negative result too: never to a pass. */
 async function verifyCapsuleId(cap){
+  var before=AacCrypto.digestFailures(),r;
+  var lost=function(){return AacCrypto.digestFailures()!==before||!AacCrypto.digestWatched();};
+  try{r=await verifyCapsuleIdUnguarded(cap);}
+  catch(ex){if(!lost())throw ex;r={ok:false};}
+  if(r.ok!==false||!lost())return r;
+  var stated=(r.stated!=null?r.stated:(unwrapEnvelope(cap)||{}).capsule_id)||"";
+  return{ok:null,stated:stated,recomputed:null,unchecked:true,digestFailed:true};
+}
+async function verifyCapsuleIdUnguarded(cap){
   var c=unwrapEnvelope(cap);
   if(isBinding(c))return bindingResult(await Promise.all([c.buyer_capsule,c.seller_capsule].map(function(side){
     return idOnlySide(side)||verifyCapsuleId(side);
@@ -2029,6 +2053,11 @@ async function evaluateRitual(capsules,witness,integrity,grades,asGiven){
   var auth=await checkAuthenticity(asGiven||capsules);
   stages.push({name:"Authenticity",status:auth.status,detail:auth.detail});
   var wit=checkWitness(witness,capsules.length);
+  /* The log's answer is about a record whose body was compared with its id. A
+   * record the checks above could not finish (a digest that failed, say) does
+   * not get a green Witness row from its neighbours: a failure still shows. */
+  if(wit.status==="pass"&&integrity.some(function(r){return r&&r.unchecked&&!r.idOnly;}))
+    wit={status:"skip",detail:"not checked — a record here could not be fully checked, so this page does not say the log covers it"};
   stages.push({name:"Witness",status:wit.status,detail:wit.detail});
 
   return{stages:stages,finding:finding,summary:summarizeBundle(capsules,grades,integrity)};
@@ -2343,6 +2372,11 @@ function drawAnchorBanner(){
       _showBanner("anchor-offline","<span class='anchor-offline'>In the anchor log, not checked here</span> — log index <code>"+safe(s.log_index)+"</code> holds the id in this address, but no record shown here with that id could be checked");
       return;
     }
+    if(results.some(function(r){return r.unchecked;})){
+      /* a copy under this id could not be checked: the others do not speak for it */
+      _showBanner("anchor-offline","<span class='anchor-offline'>In the anchor log, not fully checked here</span> — log index <code>"+safe(s.log_index)+"</code> holds the id in this address, but a record shown with that id could not be fully checked");
+      return;
+    }
     if(results.some(function(r){return r.uncommitted;})){
       _showBanner("anchor-offline","<span class='anchor-offline'>In the anchor log, not fully checked here</span> — log index <code>"+safe(s.log_index)+"</code> holds the id in this address, but a value disclosed for this record has no committed digest to compare it with");
       return;
@@ -2480,6 +2514,11 @@ function bytesEqual(a, b){
 }
 
 async function sha256(bytes){
+  /* no SubtleCrypto (an insecure context): the package's own SHA-256, so a
+   * missing API is never read as a proof that does not verify */
+  if(typeof crypto==="undefined"||!crypto.subtle||typeof crypto.subtle.digest!=="function"){
+    if(typeof AacCrypto!=="undefined")return AacCrypto.sha256(bytes);
+  }
   var digest = await crypto.subtle.digest("SHA-256", bytes);
   return new Uint8Array(digest);
 }
@@ -2936,7 +2975,22 @@ async function computeCapsuleId(capsule){
   return await AacCrypto.computeCapsuleId(capsule);
 }
 
+/* A digest that fails while a record is checked is caught below, inside the
+ * library, and arrives here as an invalid or differing record. A negative result
+ * is therefore only believed when no digest failed while it ran (aac-crypto.js
+ * counts them); otherwise it is "not checked", never invalid and never a match.
+ * Records checked together share the count, so one failure can lower a
+ * neighbour's negative result too: never to a pass. */
 async function verifyCapsuleId(cap){
+  var before=AacCrypto.digestFailures(),r;
+  var lost=function(){return AacCrypto.digestFailures()!==before||!AacCrypto.digestWatched();};
+  try{r=await verifyCapsuleIdUnguarded(cap);}
+  catch(ex){if(!lost())throw ex;r={ok:false};}
+  if(r.ok!==false||!lost())return r;
+  var stated=(r.stated!=null?r.stated:(unwrapEnvelope(cap)||{}).capsule_id)||"";
+  return{ok:null,stated:stated,recomputed:null,unchecked:true,digestFailed:true};
+}
+async function verifyCapsuleIdUnguarded(cap){
   var c=unwrapEnvelope(cap);
   if(isBinding(c))return bindingResult(await Promise.all([c.buyer_capsule,c.seller_capsule].map(function(side){
     return idOnlySide(side)||verifyCapsuleId(side);
@@ -3179,7 +3233,18 @@ function extractDroppedBundle(text){
  * (hex) -- MmrLedger indexes leaf i's body_digest as
  * bytes.fromhex(record.capsule_id), so no extra data is needed beyond
  * what bundle.records already carries. */
+/* A digest that fails inside the library or the proof code reads there as a
+ * record that is not in the log, or a proof that does not verify. Only a negative
+ * result is lowered, and only to "not checked" (see verifyCapsuleId). */
 async function checkCompleteness(bundle){
+  var before=AacCrypto.digestFailures(),r;
+  var lost=function(){return AacCrypto.digestFailures()!==before||!AacCrypto.digestWatched();};
+  try{r=await checkCompletenessUnguarded(bundle);}
+  catch(ex){if(!lost())throw ex;r={status:"fail"};}
+  if(r.status!=="fail"||!lost())return r;
+  return{status:"skip",detail:"not checked — a digest could not be computed here, so the range membership certificate was not compared"};
+}
+async function checkCompletenessUnguarded(bundle){
   /* Evidence Bundle v2 owns graph closure, interval coverage and every
    * record's membership independently.  Keep the legacy certificate path
    * below only for already-issued capsule-ledger bundles. */
@@ -3275,9 +3340,12 @@ async function crossCheckSelfReport(bundle,records,integrity,grades){
   if(!Object.keys(report).length)return{status:"skip",detail:"this bundle carries no verification report to compare"};
   integrity=integrity||await Promise.all(records.map(verifyCapsuleId));
   grades=grades||await gradeProducerSignatures(records);
-  var matched=0,differed=0,failing=0;
+  var matched=0,differed=0,failing=0,undone=0;
   records.forEach(function(record,i){
     var c=unwrapEnvelope(record),cid=c&&c.capsule_id,idr=integrity[i];
+    /* a record whose digest could not be computed is one the report was not compared for */
+    if(((idr&&idr.digestFailed&&grades[i]==="signed")||(grades.digestFailed&&grades.digestFailed[i]))
+      &&isH64(cid)&&report[cid]&&typeof report[cid].ok==="boolean")undone++;
     /* an id in capitals is invalid, not another digest */
     if(grades[i]!=="signed"||!isH64(cid)||!idr||!idr.recomputed||(idr.invalid&&idr.recomputed!==idr.stated))return;
     var entry=report[cid];
@@ -3290,6 +3358,7 @@ async function crossCheckSelfReport(bundle,records,integrity,grades){
   var marks="the report carried in this bundle marks ";
   var apart=failing?count(failing)+" as failing, not compared here: the report's verdict covers checks this page does not run":"";
   if(differed)return{status:"fail",detail:marks+count(differed)+" ok that this page's recomputed capsule_id does not match"+(apart?"; it marks "+apart:"")};
+  if(undone)return{status:"skip",detail:"not checked — a digest could not be computed here for "+count(undone)+", so the report carried in this bundle was not compared with them"+(matched?"; the "+count(matched)+" compared match":"")};
   if(matched)return{status:"pass",detail:marks+count(matched)+" ok, and this page's recomputed capsule_id matches"+(matched>1?" for each of them":"")+(apart?"; it marks "+apart:"")};
   return{status:"skip",detail:apart?marks+apart:"no signed record here could be compared with the report carried in this bundle"};
 }
@@ -3472,6 +3541,8 @@ function describeWitness(r,listName){
   if(r.status==="fail"){
     v={status:"fail",label:"Witness check FAILED",text:"Something the bundle carries does not verify: "+
       (rows.filter(function(x){return x.status==="fail";}).map(function(x){return x.name+" ("+x.detail+")";}).join("; "))+"."};
+  }else if(r.digestFailed){
+    v={status:"skip",label:"Witness evidence not checked",text:"A digest could not be computed here, so the signed checkpoint and its receipts were not checked."};
   }else if(cp.unchecked){
     v={status:"skip",label:"Checkpoint signature not checked",text:"This browser cannot verify Ed25519 signatures, so the signed checkpoint and its receipts were not checked."};
   }else if(cp.status!=="pass"){

@@ -37,6 +37,22 @@ if (op.noEd25519) {
   Object.defineProperty(globalThis, "crypto", { value: { subtle }, configurable: true });
 }
 
+// op.failDigest: SubtleCrypto's digest fails, installed before the page loads so
+// the page's own guard wraps it ({call: "all" | n, mode: "reject" | "throw"}).
+if (op.failDigest) {
+  const subtle = globalThis.crypto.subtle;
+  const real = subtle.digest.bind(subtle);
+  let calls = 0;
+  subtle.digest = (...args) => {
+    calls++;
+    if (op.failDigest.call !== "all" && calls !== op.failDigest.call) return real(...args);
+    if (op.failDigest.mode === "throw") throw new Error("digest unavailable");
+    return Promise.reject(new Error("digest rejected"));
+  };
+}
+
+if (op.freezeSubtle) Object.freeze(globalThis.crypto.subtle);
+
 // A page served without a secure context has no SubtleCrypto at all.
 if (op.noSubtle) Object.defineProperty(globalThis, "crypto", { value: {}, configurable: true });
 
