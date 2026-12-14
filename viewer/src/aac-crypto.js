@@ -8,22 +8,25 @@ import { sha256 } from "../node_modules/@action-state-group/agent-action-capsule
 import { verifyRecordSignature } from "../node_modules/@action-state-group/agent-action-capsule/dist/producer-envelope-verification.js";
 
 // Strict cofactorless Ed25519 (RFC 8032 5.1.7): refuses a non-canonical or
-// small-order key or R and S >= L, with no WebCrypto. The package does not
-// export it from its entry point, so it is imported from the module that
-// defines it; package.json pins the version.
-import { verifyEd25519 } from "../node_modules/@action-state-group/cll/dist/chunk-L6ZLKNEI.js";
+// small-order key or R and S >= L, with no WebCrypto. Imported from the
+// package's browser entry; package.json pins the version.
+import { verifyEd25519 } from "../node_modules/@action-state-group/cll/dist/browser.js";
 
 const text = new TextDecoder("utf-8", { fatal: true });
 
 // A digest that fails (SubtleCrypto throwing or rejecting) must never read as
-// a record that is invalid or altered. The package this page calls, and this
-// page's own MMR and witness code, all turn a thrown digest into a negative
-// finding inside their own catch blocks, so the failure is recorded here, at
-// the one place every SHA-256 call passes, and each consumer of a negative
-// verdict asks whether a digest failed while it ran (digestFailures()).
-// Where no SubtleCrypto digest exists the package falls back to its own
-// SHA-256, so nothing is recorded. Installed once; a later script that loads
-// this file again leaves the first wrapper (and its count) in place.
+// a record that is invalid or altered. The package this page calls separates
+// the two itself: its verification entry points reject with
+// ComputationFailedError when a computation failed and nothing else proves the
+// input invalid, so page code reads that (isComputationFailure) and does not
+// use the counter below for a library call. This page's own MMR and witness
+// code still turn a thrown digest into a negative finding inside their own
+// catch blocks, so the failure is recorded here, at the one place every
+// SHA-256 call passes, and each consumer of one of those negative verdicts asks
+// whether a digest failed while it ran (digestFailures()). Where no
+// SubtleCrypto digest exists the package falls back to its own SHA-256, so
+// nothing is recorded. Installed once; a later script that loads this file
+// again leaves the first wrapper (and its count) in place.
 let digestFailureCount = 0;
 // True where a SubtleCrypto digest exists but could not be wrapped, so a failure
 // of it cannot be seen. A consumer then trusts no negative result (digestWatched()
@@ -71,6 +74,12 @@ globalThis.AacCrypto = Object.freeze({
   jsonDigest,
   sha256,
   verifyEd25519,
+  // A computation the platform rejected, as the package or its CLL dependency
+  // reports it: not a finding about the input.
+  isComputationFailure(error) {
+    return error instanceof Error &&
+      (error.name === "ComputationFailedError" || error.name === "HashFailureError");
+  },
   digestFailures() {
     return digestFailureCount;
   },

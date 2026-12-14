@@ -283,7 +283,7 @@ def test_a_record_whose_key_this_page_lacks_is_not_checked(tmp_path):
     script = (
         "const vm=require('vm');const src=require('fs').readFileSync(0,'utf8');"
         "const answers=JSON.parse(process.argv[1]);"
-        "const AacCrypto={digestFailures:()=>0,digestWatched:()=>true,probeEd25519:async()=>true,verifyRecordSignature:async(r)=>{"
+        "const AacCrypto={isComputationFailure:(e)=>e&&e.name==='ComputationFailedError',probeEd25519:async()=>true,verifyRecordSignature:async(r)=>{"
         "if(!answers[r.i])throw new Error('unreadable');return answers[r.i];}};"
         "const grade=vm.runInNewContext('function unwrapEnvelope(c){return c}'+src+';gradeProducerSignatures',{AacCrypto});"
         "grade([{i:0},{i:1},{i:2}]).then(g=>console.log(JSON.stringify(g)))"
@@ -297,6 +297,26 @@ def test_a_record_whose_key_this_page_lacks_is_not_checked(tmp_path):
         ["node", "-e", script, json.dumps(answers)], input=SIGNATURE_JS, capture_output=True, text=True, check=True
     ).stdout
     assert json.loads(out) == ["unchecked", "invalid", "unchecked"]
+
+
+def test_a_failed_computation_is_flagged_apart_from_an_unreadable_signature(tmp_path):
+    """A record whose digest could not be computed is "unchecked" and flagged, so
+    the cross-check never counts it as compared; an unreadable one is only
+    "unchecked"; and an "invalid" the library returns beside a failure stays."""
+    script = (
+        "const vm=require('vm');const src=require('fs').readFileSync(0,'utf8');"
+        "const AacCrypto={isComputationFailure:(e)=>e&&e.name==='ComputationFailedError',probeEd25519:async()=>true,"
+        "verifyRecordSignature:async(r)=>{"
+        "if(r.i===0){const e=new Error('SHA-256 digest could not be computed');e.name='ComputationFailedError';throw e;}"
+        "if(r.i===1)throw new Error('unreadable');"
+        "return{verdict:'invalid',messages:['x: self-attested Ed25519 signature does not verify against key_id']};}};"
+        "const grade=vm.runInNewContext('function unwrapEnvelope(c){return c}'+src+';gradeProducerSignatures',{AacCrypto});"
+        "grade([{i:0},{i:1},{i:2}]).then(g=>console.log(JSON.stringify({g:Array.from(g),failed:g.digestFailed})))"
+    )
+    out = subprocess.run(["node", "-e", script], input=SIGNATURE_JS, capture_output=True, text=True, check=True).stdout
+    got = json.loads(out)
+    assert got["g"] == ["unchecked", "unchecked", "invalid"]
+    assert got["failed"] == {"0": True}
 
 
 def test_the_downloaded_copy_applies_the_rule_to_its_embedded_bundle(tmp_path):

@@ -6,6 +6,17 @@ All notable changes to this project will be documented in this file.
 
 ### Changed
 
+- **Hosted pages: read the library's own computation-failure result** (#181).
+  The pages pin `@action-state-group/agent-action-capsule` 0.20.0 and
+  `@action-state-group/cll` 0.8.0 (the first declares the second as an exact
+  peer), whose verification calls reject with `ComputationFailedError` when a
+  digest could not be computed and nothing else proves the record invalid. A
+  record the library proves invalid now reads invalid even when a digest also
+  failed, instead of "not checked"; a digest that could not be computed still
+  reads "not checked", never invalid. The digest-failure counter in
+  `viewer/src/aac-crypto.js` now guards only the page's own proof and witness
+  code.
+
 - **Hosted verify page: a part that was not checked no longer reads INVALID**
   (#183). The headline is INVALID only when a part failed, NOT CHECKED when
   nothing failed and a part was not checked (some pages that read INVALID now
