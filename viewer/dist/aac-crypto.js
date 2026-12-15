@@ -5456,7 +5456,7 @@
     }))();
   });
 
-  // node_modules/@action-state-group/cll/dist/chunk-PUK3UBZL.js
+  // node_modules/@action-state-group/cll/dist/chunk-DMUBTH37.js
   function verifyEd25519(publicKey, message, signature) {
     if (publicKey.length !== 32 || signature.length !== 64)
       return false;
@@ -5878,6 +5878,32 @@
       return "malformed";
     }
   }
+  async function checkpointOutcomeDetailWith(platform, cose, trustedKeys) {
+    let bytes2;
+    try {
+      if (cose.length > limits.checkpointPayload)
+        return { outcome: "malformed", rust020Order: false };
+      bytes2 = Uint8Array.from(cose);
+    } catch {
+      return { outcome: "malformed", rust020Order: false };
+    }
+    const outcome = await checkpointOutcomeWith(platform, bytes2, trustedKeys);
+    if (outcome !== "claims-not-deterministic")
+      return { outcome, rust020Order: false };
+    try {
+      const statement = decodeCheckpointStatement(bytes2, true, undefined, false);
+      const names = readStrictCbor(statement.items[2], false).map(([key]) => decodeItem(key));
+      return {
+        outcome,
+        rust020Order: RUST_0_2_0_CLAIM_ORDERS.some((order) => order.length === names.length && order.every((name, i) => name === names[i])),
+        claims: await metadataOf(guardedCrypto(platform), statement)
+      };
+    } catch (error) {
+      if (error instanceof HashFailureError)
+        throw error;
+      return { outcome, rust020Order: false };
+    }
+  }
   async function checkpointMetadataWith(platform, statement, trustedKeys) {
     const crypto = guardedCrypto(platform);
     if (statement.length > limits.checkpointPayload)
@@ -5885,7 +5911,9 @@
     const cose = Uint8Array.from(statement);
     if (!await verifyCheckpointWith(crypto, cose, trustedKeys))
       return;
-    const decoded = decodeCheckpointStatement(cose, trustedKeys !== undefined);
+    return metadataOf(crypto, decodeCheckpointStatement(cose, trustedKeys !== undefined));
+  }
+  async function metadataOf(crypto, decoded) {
     const { claims, kid, logId } = decoded;
     const decodeCommittedPeaks = (value) => decode(value, {
       allowIndefinite: false,
@@ -6308,7 +6336,7 @@
       return utf82.decode(encoded.subarray(info < 24 ? 1 : 1 + 2 ** (info - 24)));
     };
     return [text(1), text(2)];
-  }, signatureLength = (alg) => alg === -49 ? 3309 : alg === -50 ? 4627 : 64, signatureMessage = (items) => encodeCanonical(["Signature1", items[0], new Uint8Array, items[2]]), MAX_LOG_SIZE, MAX_DEPTH2 = 16, COSE_SIGN1_TAG = 18n, INT64_MIN, CborFloat = class {
+  }, signatureLength = (alg) => alg === -49 ? 3309 : alg === -50 ? 4627 : 64, signatureMessage = (items) => encodeCanonical(["Signature1", items[0], new Uint8Array, items[2]]), MAX_LOG_SIZE, RUST_0_2_0_CLAIM_ORDERS, MAX_DEPTH2 = 16, COSE_SIGN1_TAG = 18n, INT64_MIN, CborFloat = class {
   }, CborMap = class {
     constructor(entries) {
       this.entries = entries;
@@ -6363,7 +6391,7 @@
         out.push(bit);
     return out;
   };
-  var init_chunk_PUK3UBZL = __esm(() => {
+  var init_chunk_DMUBTH37 = __esm(() => {
     init_chunk_D5OGFASE();
     init_chunk_53MU6BFP();
     init_ed25519();
@@ -6470,6 +6498,20 @@
     ];
     REFUSED_LABELS = [5, 6, 7, 9, 11, 12];
     MAX_LOG_SIZE = 2 ** 50;
+    RUST_0_2_0_CLAIM_ORDERS = [
+      [],
+      ["cadence"],
+      ["consistency_proof"],
+      ["cadence", "consistency_proof"]
+    ].map((tail) => [
+      "kind",
+      "log_size",
+      "commitment",
+      "prev_size",
+      "prev_commitment",
+      "issued_at",
+      ...tail
+    ]);
     INT64_MIN = -(1n << 63n);
     utf822 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
     INDEX_LIMIT = (1n << 64n) - 1n;
@@ -6497,6 +6539,7 @@
     consistencyProof: () => consistencyProof,
     commitmentObject: () => commitmentObject,
     checkpointRejectionField: () => checkpointRejectionField,
+    checkpointOutcomeDetail: () => checkpointOutcomeDetail,
     checkpointOutcome: () => checkpointOutcome,
     checkpointMetadata: () => checkpointMetadata,
     MmrTree: () => MmrTree2,
@@ -6515,9 +6558,9 @@
   }, hash = async (...parts) => {
     const subtle = globalThis.crypto?.subtle;
     return typeof subtle?.digest === "function" ? new Uint8Array(await subtle.digest("SHA-256", join(...parts))) : sha2562(join(...parts));
-  }, MmrTree2, rootFromPeaks2 = (peaks) => rootFromPeaks(hash, peaks), verifyInclusionValue2 = (root, size, leafIndex, value, proof) => verifyInclusionValue(hash, root, size, leafIndex, value, proof), verifyHexInclusion2 = (root, size, leafIndex, identity, proof) => verifyHexInclusion(hash, root, size, leafIndex, identity, proof), verifyConsistency2 = (oldRoot, newRoot, proof) => verifyConsistency(hash, oldRoot, newRoot, proof), verifyRange2 = (root, size, fromIndex, toIndex, bodyDigests, proof) => verifyRange(hash, root, size, fromIndex, toIndex, bodyDigests, proof), checkpointCrypto, checkpointRejectionField = (cose) => checkpointRejectionFieldWith(checkpointCrypto, cose), keyList = (trustedKeys) => trustedKeys === undefined || Array.isArray(trustedKeys) ? trustedKeys : [], verifyCheckpoint = (cose, trustedKeys) => verifyCheckpointWith(checkpointCrypto, cose, keyList(trustedKeys)), checkpointMetadata = (cose, trustedKeys) => checkpointMetadataWith(checkpointCrypto, cose, keyList(trustedKeys)), checkpointOutcome = (cose, trustedKeys) => checkpointOutcomeWith(checkpointCrypto, cose, keyList(trustedKeys));
+  }, MmrTree2, rootFromPeaks2 = (peaks) => rootFromPeaks(hash, peaks), verifyInclusionValue2 = (root, size, leafIndex, value, proof) => verifyInclusionValue(hash, root, size, leafIndex, value, proof), verifyHexInclusion2 = (root, size, leafIndex, identity, proof) => verifyHexInclusion(hash, root, size, leafIndex, identity, proof), verifyConsistency2 = (oldRoot, newRoot, proof) => verifyConsistency(hash, oldRoot, newRoot, proof), verifyRange2 = (root, size, fromIndex, toIndex, bodyDigests, proof) => verifyRange(hash, root, size, fromIndex, toIndex, bodyDigests, proof), checkpointCrypto, checkpointRejectionField = (cose) => checkpointRejectionFieldWith(checkpointCrypto, cose), keyList = (trustedKeys) => trustedKeys === undefined || Array.isArray(trustedKeys) ? trustedKeys : [], verifyCheckpoint = (cose, trustedKeys) => verifyCheckpointWith(checkpointCrypto, cose, keyList(trustedKeys)), checkpointMetadata = (cose, trustedKeys) => checkpointMetadataWith(checkpointCrypto, cose, keyList(trustedKeys)), checkpointOutcome = (cose, trustedKeys) => checkpointOutcomeWith(checkpointCrypto, cose, keyList(trustedKeys)), checkpointOutcomeDetail = (cose, trustedKeys) => checkpointOutcomeDetailWith(checkpointCrypto, cose, keyList(trustedKeys));
   var init_browser = __esm(() => {
-    init_chunk_PUK3UBZL();
+    init_chunk_DMUBTH37();
     init_chunk_D5OGFASE();
     init_chunk_53MU6BFP();
     MmrTree2 = class extends MmrTree {
@@ -6986,12 +7029,11 @@
       this.name = "ComputationFailedError";
     }
   }
-  async function platformCall(operation, run) {
+  async function platformCall(operation, run, answers = ["DataError", "NotSupportedError"]) {
     try {
       return await run();
     } catch (error) {
-      const name = errorName(error);
-      if (name === "DataError" || name === "NotSupportedError")
+      if (answers.includes(errorName(error)))
         throw error;
       throw new ComputationFailedError(operation, error);
     }
@@ -7062,7 +7104,7 @@
     const subtle = webCrypto();
     let digest;
     if (subtle !== undefined)
-      digest = new Uint8Array(await platformCall("SHA-256 digest", () => subtle.digest("SHA-256", value)));
+      digest = new Uint8Array(await platformCall("SHA-256 digest", () => subtle.digest("SHA-256", value), []));
     else if (sha256Fallback)
       digest = sha256(value);
     else
@@ -7857,15 +7899,29 @@
       rethrowComputationFailure(error);
       return;
     }
-    return metadata === undefined ? undefined : {
-      log_id: metadata.logId,
-      mmr_size: Number(metadata.size),
-      root: metadata.root,
-      key_id: metadata.keyId,
-      timestamp: metadata.timestamp,
-      prev_size: Number(metadata.previousSize),
-      prev_root: metadata.previousRoot
-    };
+    return metadata === undefined ? undefined : signedFields(metadata);
+  }
+  var signedFields = (metadata) => ({
+    log_id: metadata.logId,
+    mmr_size: Number(metadata.size),
+    root: metadata.root,
+    key_id: metadata.keyId,
+    timestamp: metadata.timestamp,
+    prev_size: Number(metadata.previousSize),
+    prev_root: metadata.previousRoot
+  });
+  async function orderOnlyClaims(cose, trustedKeys) {
+    const module = await loadCll();
+    const detail = module?.checkpointOutcomeDetail;
+    if (typeof detail !== "function")
+      throw new Error("reading an out-of-order checkpoint needs an @action-state-group/cll that has checkpointOutcomeDetail");
+    try {
+      const { claims } = await peerCall("checkpoint hash", () => detail(cose, trustedKeys));
+      return claims === undefined ? undefined : signedFields(claims);
+    } catch (error) {
+      rethrowComputationFailure(error);
+      return;
+    }
   }
   function claimNoPosition(bundle, findings) {
     const certificate = bundle.completeness_certificate;
@@ -8078,7 +8134,7 @@
       return;
     const subtle = globalThis.crypto?.subtle;
     if (typeof subtle?.digest === "function")
-      return new Uint8Array(await platformCall(`${hash2} digest`, () => subtle.digest(hash2, input)));
+      return new Uint8Array(await platformCall(`${hash2} digest`, () => subtle.digest(hash2, input), []));
     return hash2 === "SHA-256" ? sha256(input) : undefined;
   }
   async function selectKey2(kid, candidates) {
@@ -11993,6 +12049,9 @@ ${body}
     return left.length - right.length;
   }
   var sameJson = (stated, signed) => typeof stated === typeof signed && stated === signed;
+  function checkpointCopyFindings(stated, certificate, signed) {
+    return SIGNED_CHECKPOINT_FIELDS.filter((name) => Object.hasOwn(stated, name) && !sameJson(stated[name], signed[name]) || name === "log_id" && Object.hasOwn(certificate, "log_id") && !sameJson(certificate.log_id, signed.log_id)).map((name) => `checkpoint_field_mismatch:${name}`);
+  }
   async function strictCheckpoint(stated, certificate, checkpointKeys, computations) {
     const encoded = stated.cose;
     if (encoded === null && Object.hasOwn(stated, "cose"))
@@ -12028,14 +12087,27 @@ ${body}
           claim: wrong.length ? fail2(...wrong) : { status: "withheld", findings: ["checkpoint_unverified"] },
           uncovered: true
         };
-      if (refusal === "claims-not-deterministic")
-        return { claim: fail2("checkpoint_claims_not_deterministic") };
+      if (refusal === "claims-not-deterministic") {
+        const claims = await computations.attempt(() => orderOnlyClaims(cose, checkpointKeys));
+        if (claims === undefined)
+          return {
+            claim: wrong.length ? fail2(...wrong) : { status: "withheld", findings: ["checkpoint_unverified"] },
+            uncovered: true
+          };
+        const found = [
+          ...checkpointCopyFindings(stated, certificate, claims),
+          ...missing
+        ];
+        return {
+          claim: found.length ? fail2(...found) : fail2("checkpoint_claims_not_deterministic")
+        };
+      }
       return {
         claim: fail2(refusal === "malformed" ? "checkpoint_signature_malformed" : "checkpoint_signature_invalid")
       };
     }
     const findings = [
-      ...SIGNED_CHECKPOINT_FIELDS.filter((name) => Object.hasOwn(stated, name) && !sameJson(stated[name], signed[name]) || name === "log_id" && Object.hasOwn(certificate, "log_id") && !sameJson(certificate.log_id, signed.log_id)).map((name) => `checkpoint_field_mismatch:${name}`),
+      ...checkpointCopyFindings(stated, certificate, signed),
       ...missing
     ];
     if (findings.length)
@@ -12609,7 +12681,7 @@ ${body}
     const real = subtle.digest.bind(subtle);
     const failure = (e) => {
       digestFailureCount++;
-      return e && e.name === "NotSupportedError" ? Object.assign(new Error("SHA-256 digest unsupported: " + e.message, { cause: e }), { name: "DigestUnsupportedError" }) : e;
+      return e;
     };
     const guarded2 = function digest2(...args) {
       let pending;

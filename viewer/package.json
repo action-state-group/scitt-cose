@@ -8,8 +8,8 @@
     "check": "npm run build && ! grep -q 'node:' dist/aac-crypto.js dist/witness-check.js"
   },
   "dependencies": {
-    "@action-state-group/agent-action-capsule": "0.20.0",
-    "@action-state-group/cll": "0.8.0",
+    "@action-state-group/agent-action-capsule": "0.21.0",
+    "@action-state-group/cll": "0.9.0",
     "cborg": "6.1.2"
   }
 }
