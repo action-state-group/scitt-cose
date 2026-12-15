@@ -7,18 +7,20 @@ All notable changes to this project will be documented in this file.
 ### Changed
 
 - **Hosted pages: read the library's own computation-failure result** (#181).
-  The pages pin `@action-state-group/agent-action-capsule` 0.20.0 and
-  `@action-state-group/cll` 0.8.0 (the first declares the second as an exact
+  The pages pin `@action-state-group/agent-action-capsule` 0.21.0 and
+  `@action-state-group/cll` 0.9.0 (the first declares the second as an exact
   peer), whose verification calls reject with `ComputationFailedError` when a
   digest could not be computed and nothing else proves the record invalid. A
   record the library proves invalid now reads invalid even when a digest also
   failed, instead of "not checked"; a digest that could not be computed still
   reads "not checked", never invalid. The digest-failure counter in
   `viewer/src/aac-crypto.js` now guards only the page's own proof and witness
-  code. Known limit: a runtime whose SubtleCrypto cannot be wrapped and that
-  has no SHA-256 (`NotSupportedError`) still shows the library's own verdict,
-  which reads that as an answer about the record; tracked in
-  https://github.com/action-state-group/agent-action-capsule/issues/975.
+  code. A runtime whose
+  SubtleCrypto cannot be wrapped and whose digest rejects with
+  `NotSupportedError` (no SHA-256) also reads "not checked", never invalid:
+  0.21.0 reports it as a computation failure itself (agent-action-capsule
+  https://github.com/action-state-group/agent-action-capsule/issues/975), so
+  the page no longer renames that error (#188).
 
 - **Hosted verify page: a part that was not checked no longer reads INVALID**
   (#183). The headline is INVALID only when a part failed, NOT CHECKED when

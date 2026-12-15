@@ -113,8 +113,8 @@ UNSUPPORTED = {"call": "all", "mode": "unsupported"}
 
 
 def test_a_runtime_with_no_sha256_reads_a_true_record_as_not_checked(js_paths):
-    # The library answers NotSupportedError as capsule_id_uncomputable: nothing
-    # about the record, so never "invalid".
+    # The library reports NotSupportedError from a digest as a computation
+    # failure: nothing about the record, so never "invalid".
     got = run(js_paths, {"fn": "verifyCapsuleId", "capsule": capsule("capsule-1")}, UNSUPPORTED)
     assert got["ok"] is None and got["unchecked"] is True and "invalid" not in got, got
 
@@ -124,6 +124,16 @@ def test_a_really_invalid_record_still_reads_invalid_in_a_runtime_with_no_sha256
     del bad["canonicalization_id"]
     got = run(js_paths, {"fn": "verifyCapsuleId", "capsule": bad}, UNSUPPORTED)
     assert got["ok"] is False and got.get("invalid"), got
+
+
+def test_a_frozen_subtlecrypto_with_no_sha256_reads_a_true_record_as_not_checked(js_paths):
+    # The page's guard cannot wrap a frozen SubtleCrypto, and its digest rejects
+    # with NotSupportedError. The library (agent-action-capsule 0.21.0) reports
+    # that as a computation failure itself: "not checked", never invalid.
+    got = run(js_paths, {"fn": "verifyCapsuleId", "capsule": capsule("capsule-1")}, UNSUPPORTED, freezeSubtle=True)
+    assert got["ok"] is None and got["unchecked"] is True and "invalid" not in got, got
+    tampered = run(js_paths, {"fn": "verifyCapsuleId", "capsule": capsule("capsule-2-tampered")}, UNSUPPORTED, freezeSubtle=True)
+    assert tampered["ok"] is None and tampered["unchecked"] is True and "invalid" not in tampered, tampered
 
 
 def disclosure_state(js_paths, member_value, fail=None):
