@@ -39,6 +39,9 @@ const HDR_CRIT: i64 = 2;
 
 /// COSE algorithm code point for EdDSA (RFC 9053).
 const ALG_EDDSA: i64 = -8;
+/// COSE algorithm code point for fully-specified Ed25519 (RFC 9864). Same key
+/// type and raw signature as EdDSA, so it takes the same strict verification.
+const ALG_ED25519: i64 = -19;
 /// COSE algorithm code point for ES256 (RFC 9053).
 const ALG_ES256: i64 = -7;
 
@@ -616,7 +619,7 @@ fn verify_signature(
         ));
     };
     match alg_code {
-        ALG_EDDSA => {
+        ALG_EDDSA | ALG_ED25519 => {
             use ed25519_dalek::pkcs8::DecodePublicKey;
             let key = ed25519_dalek::VerifyingKey::from_public_key_pem(public_key_pem)
                 .map_err(|e| malformed(format!("could not load EdDSA public key: {e}")))?;
@@ -715,7 +718,7 @@ mod rule_tests {
         out
     }
 
-    /// A one-leaf EdDSA receipt over leaf 0xaa with exactly `protected` as
+    /// A one-leaf Ed25519 receipt over leaf 0xaa with exactly `protected` as
     /// its header and `extra` added to its unprotected header, and the PEM
     /// key it verifies under.
     fn signed(
@@ -723,9 +726,26 @@ mod rule_tests {
         extra: Vec<(CborValue, CborValue)>,
     ) -> (Vec<u8>, String) {
         let key = ed25519_dalek::SigningKey::from_bytes(&[7; 32]);
-        let protected = encode(&CborValue::Map(protected));
+        let pem = key
+            .verifying_key()
+            .to_public_key_pem(LineEnding::LF)
+            .unwrap();
+        let protected_bytes = encode(&CborValue::Map(protected.clone()));
         let root: [u8; 32] = Sha256::new().chain_update([0x00, 0xaa]).finalize().into();
-        let signature = key.sign(&sig_structure(&protected, &root));
+        let signature = key
+            .sign(&sig_structure(&protected_bytes, &root))
+            .to_bytes()
+            .to_vec();
+        (receipt_with(protected, extra, signature), pem)
+    }
+
+    /// The receipt `signed` builds, with `signature` as given.
+    fn receipt_with(
+        protected: Vec<(CborValue, CborValue)>,
+        extra: Vec<(CborValue, CborValue)>,
+        signature: Vec<u8>,
+    ) -> Vec<u8> {
+        let protected = encode(&CborValue::Map(protected));
         let proof = encode(&CborValue::Array(vec![
             1.into(),
             0.into(),
@@ -739,27 +759,71 @@ mod rule_tests {
             )]),
         )];
         unprotected.extend(extra);
-        let receipt = encode(&CborValue::Tag(
+        encode(&CborValue::Tag(
             18,
             Box::new(CborValue::Array(vec![
                 CborValue::Bytes(protected),
                 CborValue::Map(unprotected),
                 CborValue::Null,
-                CborValue::Bytes(signature.to_bytes().to_vec()),
+                CborValue::Bytes(signature),
             ])),
-        ));
-        let pem = key
-            .verifying_key()
-            .to_public_key_pem(LineEnding::LF)
-            .unwrap();
-        (receipt, pem)
+        ))
     }
 
     fn eddsa() -> Vec<(CborValue, CborValue)> {
-        vec![
-            (HDR_ALG.into(), ALG_EDDSA.into()),
-            (HDR_VDS.into(), 1.into()),
-        ]
+        header_with_alg(ALG_EDDSA)
+    }
+
+    fn header_with_alg(alg: i64) -> Vec<(CborValue, CborValue)> {
+        vec![(HDR_ALG.into(), alg.into()), (HDR_VDS.into(), 1.into())]
+    }
+
+    #[test]
+    fn alg_8_and_alg_19_receipts_both_verify() {
+        for alg in [ALG_EDDSA, ALG_ED25519] {
+            let (receipt, pem) = signed(header_with_alg(alg), vec![]);
+            let r = verify_receipt(&receipt, &[0xaa], &pem);
+            assert!(r.ok, "alg {alg}: {:?}", r.errors);
+        }
+    }
+
+    #[test]
+    fn a_malformed_signature_is_rejected_under_alg_8_and_alg_19() {
+        for alg in [ALG_EDDSA, ALG_ED25519] {
+            let (receipt, pem) = signed(header_with_alg(alg), vec![]);
+            // Wrong length.
+            let short = receipt_with(header_with_alg(alg), vec![], vec![0; 63]);
+            assert!(!verify_receipt(&short, &[0xaa], &pem).ok, "alg {alg} short");
+            // A well-formed length whose bytes are not the key's signature.
+            let wrong = receipt_with(header_with_alg(alg), vec![], vec![1; 64]);
+            assert!(!verify_receipt(&wrong, &[0xaa], &pem).ok, "alg {alg} wrong");
+            // The tampered original must fail too (sanity: the valid one passes).
+            assert!(verify_receipt(&receipt, &[0xaa], &pem).ok);
+        }
+    }
+
+    /// A signature by a small-order key (the identity point) that anyone can
+    /// forge and that dalek's plain `verify` accepts: only the strict check
+    /// rejects it, so this fails if -19 skips that check.
+    #[test]
+    fn the_strict_check_runs_for_alg_8_and_alg_19() {
+        let mut identity = [0u8; 32];
+        identity[0] = 1;
+        let key = ed25519_dalek::VerifyingKey::from_bytes(&identity).unwrap();
+        let pem = key.to_public_key_pem(LineEnding::LF).unwrap();
+        // R = identity, S = 0.
+        let mut forged = vec![0u8; 64];
+        forged[0] = 1;
+        let sig = ed25519_dalek::Signature::from_bytes(&forged.clone().try_into().unwrap());
+        assert!(
+            key.verify(b"any message", &sig).is_ok(),
+            "premise: plain verify accepts this forgery"
+        );
+        for alg in [ALG_EDDSA, ALG_ED25519] {
+            let receipt = receipt_with(header_with_alg(alg), vec![], forged.clone());
+            let r = verify_receipt(&receipt, &[0xaa], &pem);
+            assert!(!r.ok, "alg {alg} accepted a small-order forgery");
+        }
     }
 
     #[test]
