@@ -6,12 +6,14 @@ All notable changes to this project will be documented in this file.
 
 ### Changed
 
-- **Rust receipts: accept COSE alg -19 (Ed25519, RFC 9864) beside -8**
+- **Rust and Go receipts: accept COSE alg -19 (Ed25519, RFC 9864) beside -8**
   (#190). `scitt-cose-receipt` verifies a receipt whose protected `alg` is
   -19 exactly as it verifies one with -8: the same Ed25519 key type and raw
   signature, through the same strict check (small-order keys and
   signatures, non-canonical encodings and S >= L are refused). Receipts
-  carrying -8 verify as before. Producer Envelopes stay at -8.
+  carrying -8 verify as before. The Go verifier (`scitt-cose-go-verify`) does
+  the same for receipts, on both the RFC 9162 and CCF paths; `--alg` and
+  statement verification stay at -8. Producer Envelopes stay at -8.
 
 - **Hosted pages: read the library's own computation-failure result** (#181).
   The pages pin `@action-state-group/agent-action-capsule` 0.21.0 and

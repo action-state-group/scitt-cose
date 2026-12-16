@@ -58,8 +58,12 @@ const (
 // COSE algorithm code points (RFC 9053).
 const (
 	algEdDSA = -8
-	algES256 = -7
-	algES384 = -35
+	// algEd25519 is the fully-specified Ed25519 (RFC 9864): the same key type
+	// and raw signature as EdDSA, so a receipt carrying it takes the same
+	// strict check. Only receipts read it; --alg and statements stay at -8.
+	algEd25519 = -19
+	algES256   = -7
+	algES384   = -35
 )
 
 // CWT claim labels (RFC 8392 / IANA CWT Claims registry).
@@ -879,7 +883,7 @@ func newCoseVerifier(alg cose.Algorithm, pub any) (cose.Verifier, error) {
 
 func algNameFromCode(code int64) (string, error) {
 	switch code {
-	case algEdDSA:
+	case algEdDSA, algEd25519:
 		return "EdDSA", nil
 	case algES256:
 		return "ES256", nil
@@ -890,7 +894,7 @@ func algNameFromCode(code int64) (string, error) {
 	case algMLDSA87:
 		return "ML-DSA-87", nil
 	default:
-		return "", fmt.Errorf("unsupported alg code point %d (want -8 EdDSA, -7 ES256, -35 ES384, -49 ML-DSA-65, or -50 ML-DSA-87)", code)
+		return "", fmt.Errorf("unsupported alg code point %d (want -8 EdDSA, -19 Ed25519, -7 ES256, -35 ES384, -49 ML-DSA-65, or -50 ML-DSA-87)", code)
 	}
 }
 
