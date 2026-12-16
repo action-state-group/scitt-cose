@@ -121,6 +121,12 @@ COSE*).
 - `github.com/veraison/go-cose` — statement COSE_Sign1 decode + signature verification
 - `github.com/fxamacker/cbor/v2` — robust CBOR decode of the headers/proofs
 
+## Receipt algorithms
+
+A receipt's protected `alg` may be -8 (EdDSA) or -19 (Ed25519, RFC 9864); both are
+verified with the same strict Ed25519 check. For an Ed25519 statement,
+`--alg EdDSA` requires protected `alg` -8 and rejects -19.
+
 ## ML-DSA
 
 `--alg ML-DSA-65` and `--alg ML-DSA-87` (COSE -49 and -50, RFC 9964) are verified
