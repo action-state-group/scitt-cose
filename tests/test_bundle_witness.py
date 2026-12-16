@@ -351,6 +351,74 @@ def test_an_es256_receipt_never_passes(js_paths):
 
 
 # ---------------------------------------------------------------------------
+# COSE alg -19 (Ed25519, RFC 9864) beside -8 on receipts
+# ---------------------------------------------------------------------------
+
+
+def _alg_receipt(w, alg, *, sign_alg=None, signature=None, key=None, raw_key=None):
+    """A receipt over the witness entry in a 7-leaf log, protected alg `alg`.
+
+    `sign_alg` is what build_receipt signs under; when it differs from `alg`
+    (or a `signature` is given) the protected header is rewritten and the
+    receipt re-signed with `key`, so only the alg label differs.
+    """
+    key = key or Ed25519PrivateKey.generate()
+    pem = key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption())
+    entries = [hashlib.sha256(bytes([i])).hexdigest() for i in range(7)]
+    entries[4] = w["entry_hash"]
+    receipt = build_receipt(leaf_entry_hex=w["entry_hash"], leaf_index=4, tree_entries_hex=entries,
+                            alg=sign_alg or "Ed25519", log_private_key_pem=pem)
+    tag = cbor2.loads(receipt)
+    prot_bytes = tag.value[0]
+    prot = cbor2.loads(prot_bytes)
+    prot[1] = alg
+    new_prot = cbor2.dumps(prot)
+    pub_pem = key.public_key().public_bytes(serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo)
+    root = bytes.fromhex(verify_receipt(receipt, leaf_entry_hex=w["entry_hash"], log_public_key_pem=pub_pem).root)
+    parts = list(tag.value)
+    parts[0] = new_prot
+    parts[3] = signature if signature is not None else key.sign(cbor2.dumps(["Signature1", new_prot, b"", root]))
+    return cbor2.dumps(cbor2.CBORTag(tag.tag, parts)), key.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
+
+
+def _check_alg(js_paths, alg, **kw):
+    b = load("direct.json")
+    w = b["checkpoint"]["witnesses"][0]
+    receipt, raw = _alg_receipt(w, alg, **kw)
+    raw = kw.get("raw_key") or raw
+    w.update(receipt_b64=base64.b64encode(receipt).decode(), leaf_index=4, tree_size=7)
+    lst = {"witnesses": [{"name": "w", "endpoint": w["ts_url"], "key_ids": [raw.hex()]}]}
+    checked, _ = check(js_paths, b, lst)
+    return checked["receipts"][0]["status"]
+
+
+@pytest.mark.parametrize("alg", [-8, -19])
+def test_alg_8_and_alg_19_receipts_pass(js_paths, alg):
+    assert _check_alg(js_paths, alg) == "pass"
+
+
+@pytest.mark.parametrize("alg", [-8, -19])
+def test_a_malformed_signature_fails_under_alg_8_and_alg_19(js_paths, alg):
+    assert _check_alg(js_paths, alg, signature=bytes([1]) * 64) == "fail"
+    assert _check_alg(js_paths, alg, signature=bytes(63)) == "fail"
+
+
+@pytest.mark.parametrize("alg", [-8, -19])
+def test_a_small_order_forgery_fails_under_alg_8_and_alg_19(js_paths, alg):
+    # Anyone can sign for the identity key (R = identity, S = 0); only a strict
+    # verifier refuses it, so this fails if -19 skipped the strict check.
+    identity = bytes([1]) + bytes(31)
+    forged = bytes([1]) + bytes(63)
+    assert _check_alg(js_paths, alg, signature=forged, raw_key=identity) == "fail"
+
+
+@pytest.mark.parametrize("alg", [-7, -9, 8, -18])
+def test_only_alg_8_and_alg_19_are_accepted(js_paths, alg):
+    # Validly Ed25519-signed, so only the alg label can fail it.
+    assert _check_alg(js_paths, alg) == "fail"
+
+
+# ---------------------------------------------------------------------------
 # Nothing to check
 # ---------------------------------------------------------------------------
 

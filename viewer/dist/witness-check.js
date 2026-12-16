@@ -1937,7 +1937,8 @@
       if (items[2] !== null)
         return false;
       const headers = decode(items[0], cborOptions);
-      if (!(headers instanceof Map) || headers.get(1) !== -8 || headers.get(395) !== 1)
+      const alg = headers instanceof Map ? headers.get(1) : undefined;
+      if (!(headers instanceof Map) || alg !== -8 && alg !== -19 || headers.get(395) !== 1)
         return false;
       const vdp = items[1].get(396);
       if (!(vdp instanceof Map))

@@ -239,7 +239,10 @@ export async function verifyReceipt(entry, receiptBytes, leafIndex, treeSize, ke
     // rebuilt below, so an attached payload is refused, never ignored.
     if (items[2] !== null) return false;
     const headers = decode(items[0], cborOptions);
-    if (!(headers instanceof Map) || headers.get(1) !== -8 || headers.get(395) !== 1) return false;
+    // -8 EdDSA and -19 Ed25519 (RFC 9864) are the same key type and raw
+    // signature, so both take the one strict ed25519Verify below.
+    const alg = headers instanceof Map ? headers.get(1) : undefined;
+    if (!(headers instanceof Map) || (alg !== -8 && alg !== -19) || headers.get(395) !== 1) return false;
     const vdp = items[1].get(396);
     if (!(vdp instanceof Map)) return false;
     const proofs = vdp.get(-1);
