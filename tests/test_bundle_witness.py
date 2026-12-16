@@ -355,7 +355,7 @@ def test_an_es256_receipt_never_passes(js_paths):
 # ---------------------------------------------------------------------------
 
 
-def _alg_receipt(w, alg, *, sign_alg=None, signature=None, key=None, raw_key=None):
+def _alg_receipt(w, alg, *, sign_alg=None, signature=None, key=None, raw_key=None, encode_prot=None):
     """A receipt over the witness entry in a 7-leaf log, protected alg `alg`.
 
     `sign_alg` is what build_receipt signs under; when it differs from `alg`
@@ -372,7 +372,7 @@ def _alg_receipt(w, alg, *, sign_alg=None, signature=None, key=None, raw_key=Non
     prot_bytes = tag.value[0]
     prot = cbor2.loads(prot_bytes)
     prot[1] = alg
-    new_prot = cbor2.dumps(prot)
+    new_prot = encode_prot(prot) if encode_prot else cbor2.dumps(prot)
     pub_pem = key.public_key().public_bytes(serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo)
     root = bytes.fromhex(verify_receipt(receipt, leaf_entry_hex=w["entry_hash"], log_public_key_pem=pub_pem).root)
     parts = list(tag.value)
@@ -390,6 +390,65 @@ def _check_alg(js_paths, alg, **kw):
     lst = {"witnesses": [{"name": "w", "endpoint": w["ts_url"], "key_ids": [raw.hex()]}]}
     checked, _ = check(js_paths, b, lst)
     return checked["receipts"][0]["status"]
+
+
+# ---------------------------------------------------------------------------
+# Protected-header encoding: the receipt encoding rule (#192)
+# ---------------------------------------------------------------------------
+
+
+def _prot_float_alg(prot):
+    """alg -8.0 as a float: cborg's Map decode would read it as the integer -8."""
+    return cbor2.dumps({**prot, 1: -8.0})
+
+
+def _prot_duplicate_alg(prot):
+    """alg -8 written twice: a Map decode keeps the last value, -8."""
+    body = cbor2.dumps({**prot, 1: -8})
+    assert body[0] == 0xA0 + len(prot)
+    return bytes([body[0] + 1]) + body[1:] + cbor2.dumps(1) + cbor2.dumps(-8)
+
+
+def test_a_receipt_header_control_with_a_plain_alg_passes(js_paths):
+    assert _check_alg(js_paths, -8, encode_prot=lambda prot: cbor2.dumps({**prot, 1: -8})) == "pass"
+
+
+@pytest.mark.parametrize("encode_prot", [_prot_float_alg, _prot_duplicate_alg], ids=["float-alg", "duplicate-alg"])
+def test_a_receipt_header_that_breaks_the_encoding_rule_fails(js_paths, encode_prot):
+    # Validly signed over those exact header bytes, so only the header rule can fail it.
+    assert _check_alg(js_paths, -8, encode_prot=encode_prot) == "fail"
+
+
+def _resigned_checkpoint(b, encode_prot):
+    """The direct fixture's checkpoint with its protected header re-encoded by
+    `encode_prot` and re-signed under a fresh key that the header names (kid)."""
+    raw = base64.urlsafe_b64decode(b["checkpoint"]["cose"] + "=" * (-len(b["checkpoint"]["cose"]) % 4))
+    tag = cbor2.loads(raw)
+    key = Ed25519PrivateKey.generate()
+    pub = key.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
+    prot = {**cbor2.loads(tag.value[0]), 4: pub}
+    new_prot = encode_prot(prot)
+    parts = list(tag.value)
+    parts[0] = new_prot
+    parts[3] = key.sign(cbor2.dumps(["Signature1", new_prot, b"", parts[2]]))
+    cose = base64.urlsafe_b64encode(cbor2.dumps(cbor2.CBORTag(18, parts))).decode().rstrip("=")
+    b["checkpoint"].update(cose=cose, statement=cose, key_id=pub.hex())
+    return b
+
+
+def test_a_checkpoint_header_control_with_a_plain_alg_passes(js_paths):
+    b = _resigned_checkpoint(load("direct.json"), lambda prot: cbor2.dumps(prot))
+    checked, _ = check(js_paths, b, load("direct-witnesses.json"))
+    assert checked["checkpoint"]["status"] == "pass", checked["checkpoint"]
+
+
+@pytest.mark.parametrize("encode_prot", [_prot_float_alg, _prot_duplicate_alg], ids=["float-alg", "duplicate-alg"])
+def test_a_checkpoint_header_that_breaks_the_encoding_rule_fails(js_paths, encode_prot):
+    b = _resigned_checkpoint(load("direct.json"), encode_prot)
+    checked, _ = check(js_paths, b, load("direct-witnesses.json"))
+    assert checked["checkpoint"]["status"] == "fail"
+    assert "signature" not in checked["checkpoint"]["reason"], checked["checkpoint"]
+
 
 
 @pytest.mark.parametrize("alg", [-8, -19])

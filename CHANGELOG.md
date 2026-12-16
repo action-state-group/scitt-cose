@@ -4,6 +4,18 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Hosted viewer: the witness check refuses a protected header that breaks the
+  receipt encoding rule** (#192). `viewer/src/witness.js` read receipt and
+  checkpoint protected headers through cborg's default Map decode, so a float
+  `alg` of -8.0 read as the integer -8 and a repeated `alg` kept the last
+  value. The headers now go through the receipt encoding rule first (no float,
+  shortest forms, no repeated label), reusing `decodeReceiptItem` from the
+  pinned `@action-state-group/agent-action-capsule` 0.21.0, as the Python,
+  Rust and Go verifiers already refuse them. Only the key holder could sign
+  such a header, so this closes a divergence, not a forgery.
+
 ### Changed
 
 - **Receipts (Rust, Go, hosted viewer): accept COSE alg -19 (Ed25519, RFC 9864) beside -8**

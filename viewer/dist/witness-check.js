@@ -1690,6 +1690,337 @@
     value: "Tagged"
   });
 
+  // node_modules/@action-state-group/agent-action-capsule/dist/producer-envelope-wire.js
+  var encoder = new TextEncoder;
+  function hexToBytes(value) {
+    const result = new Uint8Array(value.length / 2);
+    for (let i = 0;i < result.length; i += 1)
+      result[i] = Number.parseInt(value.slice(i * 2, i * 2 + 2), 16);
+    return result;
+  }
+  var spkiPrefix = hexToBytes("302a300506032b6570032100");
+
+  // node_modules/@action-state-group/agent-action-capsule/dist/sha256.js
+  var K = new Uint32Array([
+    1116352408,
+    1899447441,
+    3049323471,
+    3921009573,
+    961987163,
+    1508970993,
+    2453635748,
+    2870763221,
+    3624381080,
+    310598401,
+    607225278,
+    1426881987,
+    1925078388,
+    2162078206,
+    2614888103,
+    3248222580,
+    3835390401,
+    4022224774,
+    264347078,
+    604807628,
+    770255983,
+    1249150122,
+    1555081692,
+    1996064986,
+    2554220882,
+    2821834349,
+    2952996808,
+    3210313671,
+    3336571891,
+    3584528711,
+    113926993,
+    338241895,
+    666307205,
+    773529912,
+    1294757372,
+    1396182291,
+    1695183700,
+    1986661051,
+    2177026350,
+    2456956037,
+    2730485921,
+    2820302411,
+    3259730800,
+    3345764771,
+    3516065817,
+    3600352804,
+    4094571909,
+    275423344,
+    430227734,
+    506948616,
+    659060556,
+    883997877,
+    958139571,
+    1322822218,
+    1537002063,
+    1747873779,
+    1955562222,
+    2024104815,
+    2227730452,
+    2361852424,
+    2428436474,
+    2756734187,
+    3204031479,
+    3329325298
+  ]);
+
+  // node_modules/@action-state-group/agent-action-capsule/dist/json.js
+  var utf8 = new TextDecoder("utf-8", { fatal: true });
+  var encoder2 = new TextEncoder;
+  class ComputationFailedError extends Error {
+    operation;
+    constructor(operation, cause) {
+      super(`${operation} could not be computed: ${cause instanceof Error ? `${cause.name}: ${cause.message}` : typeof cause}`, { cause });
+      this.operation = operation;
+      this.name = "ComputationFailedError";
+    }
+  }
+  class Computations {
+    #failure;
+    uncomputedRecords = new Set;
+    get failure() {
+      return this.#failure;
+    }
+    async attempt(run, fallback) {
+      try {
+        return await run();
+      } catch (error) {
+        if (!(error instanceof ComputationFailedError))
+          throw error;
+        this.record(error);
+        return fallback;
+      }
+    }
+    record(error) {
+      this.#failure ??= error;
+    }
+    rejectUnless(proven) {
+      if (this.#failure !== undefined && !proven)
+        throw this.#failure;
+    }
+  }
+  var ed25519Probes = new WeakMap;
+  var mldsaProbes = new WeakMap;
+
+  // node_modules/@action-state-group/agent-action-capsule/dist/ed25519-strict.js
+  var ED25519_L = hexToBytes("edd3f55c1a631258d69cf7a2def9de1400000000000000000000000000000010");
+
+  // node_modules/@action-state-group/agent-action-capsule/dist/cose-receipt.js
+  var COSE_SIGN1_TAG = 18n;
+  var HDR_ALG = 1n;
+  var HDR_CRIT = 2n;
+  var HDR_CWT_CLAIMS = 15n;
+  var HDR_VDS = 395n;
+  var VDP_INCLUSION_PROOFS = -1n;
+  var ALG_EDDSA = -8n;
+  var ALG_ES256 = -7n;
+  var HDR_GRADE = -65537n;
+  var UNDERSTOOD = new Set([HDR_ALG, HDR_CRIT, HDR_VDS, HDR_CWT_CLAIMS]);
+  var MAX_MESSAGE_BYTES = 10 * 1024 * 1024;
+  var MAX_TREE_SIZE = 1n << 62n;
+  var MAX_RECEIPT_DEPTH = 16;
+
+  class CborMap {
+    entries;
+    constructor(entries) {
+      this.entries = entries;
+    }
+    has(key) {
+      return this.entries.some(([k]) => k === key);
+    }
+    get(key) {
+      return this.entries.find(([k]) => k === key)?.[1];
+    }
+  }
+
+  class CborTag {
+    tag;
+    value;
+    constructor(tag, value) {
+      this.tag = tag;
+      this.value = value;
+    }
+  }
+
+  class CborSimple {
+    value;
+    constructor(value) {
+      this.value = value;
+    }
+  }
+  var utf82 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+  function decodeReceiptItem(data, topTag, shortest = true) {
+    const value = decodeCbor(data, shortest);
+    const walk = (item, depth) => {
+      if (typeof item === "bigint" && item < -(1n << 63n))
+        throw new SyntaxError("an integer below -2^63");
+      if (item instanceof CborTag) {
+        if (!(depth === 0 && topTag && item.tag === COSE_SIGN1_TAG))
+          throw new SyntaxError("a tag other than the outer tag 18");
+        walk(item.value, depth + 1);
+      } else if (Array.isArray(item)) {
+        for (const inner of item)
+          walk(inner, depth + 1);
+      } else if (item instanceof CborMap) {
+        for (const [key, inner] of item.entries) {
+          if (typeof key !== "bigint" && typeof key !== "string")
+            throw new SyntaxError("a map key that is not an integer or text");
+          walk(key, depth + 1);
+          walk(inner, depth + 1);
+        }
+      } else if (!(item === null || typeof item === "boolean" || typeof item === "bigint" || typeof item === "string" || item instanceof Uint8Array))
+        throw new SyntaxError("a float or a simple value");
+    };
+    walk(value, 0);
+    return value;
+  }
+  function decodeCbor(data, shortest = true) {
+    let offset = 0;
+    const byte = () => {
+      const value2 = data[offset++];
+      if (value2 === undefined)
+        throw new SyntaxError("truncated CBOR");
+      return value2;
+    };
+    const take = (length) => {
+      if (BigInt(offset) + length > BigInt(data.length))
+        throw new SyntaxError("truncated CBOR");
+      const value2 = data.slice(offset, offset + Number(length));
+      offset += Number(length);
+      return value2;
+    };
+    const argument = (add) => {
+      if (add < 24)
+        return BigInt(add);
+      const width = [1, 2, 4, 8][add - 24];
+      if (width === undefined)
+        throw new SyntaxError("indefinite or reserved CBOR length");
+      let value2 = 0n;
+      for (let i = 0;i < width; i += 1)
+        value2 = value2 << 8n | BigInt(byte());
+      if (shortest && value2 < [24n, 1n << 8n, 1n << 16n, 1n << 32n][add - 24])
+        throw new SyntaxError("CBOR argument is not in its shortest form");
+      return value2;
+    };
+    const item = (depth) => {
+      if (depth > MAX_RECEIPT_DEPTH)
+        throw new SyntaxError("CBOR nesting too deep");
+      const first = byte(), major = first >>> 5, add = first & 31;
+      if (major === 7) {
+        if (add === 20)
+          return false;
+        if (add === 21)
+          return true;
+        if (add === 22)
+          return null;
+        if (add === 23)
+          return;
+        if (add < 20)
+          return new CborSimple(add);
+        if (add === 24) {
+          const value3 = byte();
+          if (value3 < 32)
+            throw new SyntaxError("non-preferred simple value");
+          return new CborSimple(value3);
+        }
+        if (add >= 28)
+          throw new SyntaxError("reserved or break CBOR value");
+        const raw = take(add === 25 ? 2n : add === 26 ? 4n : 8n);
+        const view = new DataView(raw.buffer, raw.byteOffset, raw.byteLength);
+        if (add === 25)
+          return halfFloat(view.getUint16(0));
+        const value2 = add === 26 ? view.getFloat32(0) : view.getFloat64(0);
+        if (Number.isNaN(value2) || fitsHalf(value2) || add === 27 && Math.fround(value2) === value2)
+          throw new SyntaxError("CBOR float is not in its shortest form");
+        return value2;
+      }
+      const length = argument(add);
+      if (major === 0)
+        return length;
+      if (major === 1)
+        return -1n - length;
+      if (major === 2)
+        return take(length);
+      if (major === 3)
+        return utf82.decode(take(length));
+      if (major === 6)
+        return new CborTag(length, item(depth + 1));
+      if (length > BigInt(data.length - offset))
+        throw new SyntaxError("truncated CBOR");
+      if (major === 4) {
+        const out = [];
+        for (let i = 0n;i < length; i += 1n)
+          out.push(item(depth + 1));
+        return out;
+      }
+      const entries = [], keys = new Set;
+      for (let i = 0n;i < length; i += 1n) {
+        const key = item(depth + 1), identity = identityOf(key);
+        if (keys.has(identity))
+          throw new SyntaxError("duplicate CBOR map key");
+        keys.add(identity);
+        entries.push([key, item(depth + 1)]);
+      }
+      return new CborMap(entries);
+    };
+    const value = item(0);
+    if (offset !== data.length)
+      throw new SyntaxError("trailing CBOR bytes");
+    return value;
+  }
+  function halfFloat(bits) {
+    const exponent = bits >>> 10 & 31, fraction = bits & 1023, sign = bits & 32768 ? -1 : 1;
+    if (exponent === 0)
+      return sign * fraction * 2 ** -24;
+    if (exponent === 31)
+      return fraction ? Number.NaN : sign * Infinity;
+    return sign * (1 + fraction / 1024) * 2 ** (exponent - 15);
+  }
+  function fitsHalf(value) {
+    const magnitude = Math.abs(value);
+    if (magnitude === 0 || magnitude === Infinity)
+      return true;
+    if (magnitude > 65504)
+      return false;
+    const exponent = Math.floor(Math.log2(magnitude));
+    return Number.isInteger(magnitude * 2 ** (exponent >= -14 ? 10 - exponent : 24));
+  }
+  function identityOf(value) {
+    if (typeof value === "bigint")
+      return `i${value}`;
+    if (typeof value === "number")
+      return `f${value}`;
+    if (typeof value === "string")
+      return `t${JSON.stringify(value)}`;
+    if (value instanceof Uint8Array)
+      return `b${value.join()}`;
+    if (Array.isArray(value))
+      return `a[${value.map(identityOf).join(",")}]`;
+    if (value instanceof CborMap)
+      return `m{${value.entries.map(([k, v]) => `${identityOf(k)}:${identityOf(v)}`).sort().join(",")}}`;
+    if (value instanceof CborTag)
+      return `g${value.tag}(${identityOf(value.value)})`;
+    if (value instanceof CborSimple)
+      return `s${value.value}`;
+    return `s${String(value)}`;
+  }
+  var P256_ALGORITHM = hexToBytes("301306072a8648ce3d020106082a8648ce3d030107");
+  var ED25519_ALGORITHM = hexToBytes("300506032b6570");
+  var REFERENCE_KEYS = new Map([
+    [
+      ALG_EDDSA,
+      hexToBytes("302a300506032b6570032100d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a")
+    ],
+    [
+      ALG_ES256,
+      hexToBytes("3059301306072a8648ce3d020106082a8648ce3d030107034200046b71eb63d74b4e1796e296f523109ef03a86ff4eab8c912dda8ce08eaf9147e0f9af809305d94023605d22a4273b64848f851d1f9d95c01b4bd472c65e890455")
+    ]
+  ]);
+
   // src/witness.js
   var CHECKPOINT_CONTENT_TYPE = "application/cll-checkpoint+cbor";
   var CADENCE_EXTENSIONS = ["x-cadence-witness/v0", "cadence-witness/v0", "x-deal-cadence-v0"];
@@ -1697,8 +2028,12 @@
   var ED25519_SPKI_PREFIX = "302a300506032b6570032100";
   var enc = new TextEncoder;
   var canonicalCbor = (value) => encode(value, rfc8949EncodeOptions);
+  function decodeProtectedHeader(bytes) {
+    decodeReceiptItem(bytes, false);
+    return decode(bytes, cborOptions);
+  }
   var cborOptions = { allowIndefinite: false, coerceUndefinedToNull: false, useMaps: true };
-  function hexToBytes(hex) {
+  function hexToBytes2(hex) {
     if (typeof hex !== "string" || hex.length % 2 !== 0 || !/^[0-9a-f]*$/i.test(hex))
       throw new Error("not hex");
     const out = new Uint8Array(hex.length / 2);
@@ -1707,7 +2042,7 @@
     return out;
   }
   var bytesToHex = (b) => Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
-  function concat2(...parts) {
+  function concat3(...parts) {
     const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
     let o = 0;
     for (const p of parts) {
@@ -1737,7 +2072,7 @@
       out[i] = bin.charCodeAt(i);
     return out;
   }
-  async function sha256(bytes) {
+  async function sha2562(bytes) {
     if (typeof globalThis.crypto?.subtle?.digest !== "function")
       return globalThis.AacCrypto.sha256(bytes);
     return new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
@@ -1795,9 +2130,9 @@
       const items = decode(cose.subarray(1), cborOptions);
       if (!Array.isArray(items) || items.length !== 4 || !(items[0] instanceof Uint8Array) || !(items[1] instanceof Map) || items[1].size !== 0 || !(items[2] instanceof Uint8Array) || !(items[3] instanceof Uint8Array))
         return fail("malformed COSE_Sign1");
-      if (!bytesEqual(concat2(Uint8Array.of(210), canonicalCbor(items)), cose))
+      if (!bytesEqual(concat3(Uint8Array.of(210), canonicalCbor(items)), cose))
         return fail("not canonical CBOR");
-      const headers = decode(items[0], cborOptions);
+      const headers = decodeProtectedHeader(items[0]);
       if (!(headers instanceof Map))
         return fail("malformed protected header");
       const kid = headers.get(4);
@@ -1883,7 +2218,7 @@
       key_id: cp.kid,
       timestamp: goRFC3339Nano(cp.issuedAt)
     };
-    return sha256(await sha256(enc.encode(canonicalJson(projection))));
+    return sha2562(await sha2562(enc.encode(canonicalJson(projection))));
   }
   function largestPowerBelow(n) {
     let p = 1;
@@ -1909,7 +2244,7 @@
     if (!Number.isSafeInteger(index) || !Number.isSafeInteger(size) || index < 0 || index >= size || path.length !== expectedPath(size, index))
       return;
     const siblings = [...path];
-    const leaf = await sha256(concat2(Uint8Array.of(0), entry));
+    const leaf = await sha2562(concat3(Uint8Array.of(0), entry));
     const fold = async (nodes, position) => {
       if (nodes === 1)
         return leaf;
@@ -1919,10 +2254,10 @@
       const split = largestPowerBelow(nodes);
       if (position < split) {
         const child2 = await fold(split, position);
-        return child2 === undefined ? undefined : sha256(concat2(Uint8Array.of(1), child2, sibling));
+        return child2 === undefined ? undefined : sha2562(concat3(Uint8Array.of(1), child2, sibling));
       }
       const child = await fold(nodes - split, position - split);
-      return child === undefined ? undefined : sha256(concat2(Uint8Array.of(1), sibling, child));
+      return child === undefined ? undefined : sha2562(concat3(Uint8Array.of(1), sibling, child));
     };
     const root = await fold(size, index);
     return root !== undefined && siblings.length === 0 ? root : undefined;
@@ -1936,7 +2271,7 @@
         return false;
       if (items[2] !== null)
         return false;
-      const headers = decode(items[0], cborOptions);
+      const headers = decodeProtectedHeader(items[0]);
       const alg = headers instanceof Map ? headers.get(1) : undefined;
       if (!(headers instanceof Map) || alg !== -8 && alg !== -19 || headers.get(395) !== 1)
         return false;
@@ -1986,7 +2321,7 @@
       try {
         const der = b64Decode(b64, false);
         if (der.length === 44 && bytesToHex(der.subarray(0, 12)) === ED25519_SPKI_PREFIX)
-          byHash.set(bytesToHex(await sha256(der)), der.subarray(12));
+          byHash.set(bytesToHex(await sha2562(der)), der.subarray(12));
       } catch (e) {}
     }
     const keys = [];
@@ -1994,7 +2329,7 @@
       if (byHash.has(id))
         keys.push(byHash.get(id));
       else if (typeof id === "string" && /^[0-9a-f]{64}$/.test(id))
-        keys.push(hexToBytes(id));
+        keys.push(hexToBytes2(id));
     }
     return keys;
   }
@@ -2054,7 +2389,7 @@
   }
   async function cadenceLeaf(logId, size, checkpointSha256, salt) {
     const body = canonicalJson({ checkpoint_sha256: checkpointSha256, log_id: logId, salt, size });
-    return sha256(concat2(Uint8Array.of(0), enc.encode(body)));
+    return sha2562(concat3(Uint8Array.of(0), enc.encode(body)));
   }
   async function checkWitnessEvidence(bundle, mmr, list) {
     const failures = () => globalThis.AacCrypto?.digestFailures?.() ?? 0;
@@ -2156,12 +2491,12 @@
       return failChain("the chain does not name this checkpoint");
     if (!Number.isSafeInteger(index) || index < 0 || index >= 2 ** CADENCE_DEPTH || typeof chain.salt !== "string" || !chain.salt || !Array.isArray(chain.path) || chain.path.length !== CADENCE_DEPTH)
       return failChain("the chain is malformed");
-    let node = await cadenceLeaf(logId, size, bytesToHex(await sha256(leafCose)), chain.salt);
+    let node = await cadenceLeaf(logId, size, bytesToHex(await sha2562(leafCose)), chain.salt);
     for (let level = 0;level < CADENCE_DEPTH; level++) {
-      const sib = hexToBytes(chain.path[level]);
+      const sib = hexToBytes2(chain.path[level]);
       if (sib.length !== 32)
         return failChain("the chain is malformed");
-      node = index >> level & 1 ? await sha256(concat2(Uint8Array.of(1), sib, node)) : await sha256(concat2(Uint8Array.of(1), node, sib));
+      node = index >> level & 1 ? await sha2562(concat3(Uint8Array.of(1), sib, node)) : await sha2562(concat3(Uint8Array.of(1), node, sib));
     }
     const inner = chain.cadence || {};
     let cadenceCose, cadence;

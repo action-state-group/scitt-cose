@@ -24,6 +24,7 @@
 // verifier (injected), the same one the range checks use.
 
 import { decode, encode, rfc8949EncodeOptions } from "cborg";
+import { decodeReceiptItem } from "../node_modules/@action-state-group/agent-action-capsule/dist/cose-receipt.js";
 
 const CHECKPOINT_CONTENT_TYPE = "application/cll-checkpoint+cbor";
 // The cadence chain's extension name, and the names bundles carried it under
@@ -35,6 +36,15 @@ const ED25519_SPKI_PREFIX = "302a300506032b6570032100";
 
 const enc = new TextEncoder();
 const canonicalCbor = (value) => encode(value, rfc8949EncodeOptions);
+// A protected header is signed bytes the verifier then reads through cborg's
+// default Map decode, which turns a float -8.0 into the integer -8 and keeps
+// the last of a repeated label. The receipt encoding rule (no float, shortest
+// forms, no repeated key) refuses both, as the Python, Rust and Go verifiers
+// do; this throws on a header that breaks it, and the caller's catch refuses.
+function decodeProtectedHeader(bytes) {
+  decodeReceiptItem(bytes, false);
+  return decode(bytes, cborOptions);
+}
 const cborOptions = { allowIndefinite: false, coerceUndefinedToNull: false, useMaps: true };
 
 function hexToBytes(hex) {
@@ -129,7 +139,7 @@ export async function verifyCheckpoint(cose, mmr) {
     const items = decode(cose.subarray(1), cborOptions);
     if (!Array.isArray(items) || items.length !== 4 || !(items[0] instanceof Uint8Array) || !(items[1] instanceof Map) || items[1].size !== 0 || !(items[2] instanceof Uint8Array) || !(items[3] instanceof Uint8Array)) return fail("malformed COSE_Sign1");
     if (!bytesEqual(concat(Uint8Array.of(0xd2), canonicalCbor(items)), cose)) return fail("not canonical CBOR");
-    const headers = decode(items[0], cborOptions);
+    const headers = decodeProtectedHeader(items[0]);
     if (!(headers instanceof Map)) return fail("malformed protected header");
     const kid = headers.get(4);
     const cwt = headers.get(15);
@@ -238,7 +248,7 @@ export async function verifyReceipt(entry, receiptBytes, leafIndex, treeSize, ke
     // A receipt's payload is detached: the signature must cover the root
     // rebuilt below, so an attached payload is refused, never ignored.
     if (items[2] !== null) return false;
-    const headers = decode(items[0], cborOptions);
+    const headers = decodeProtectedHeader(items[0]);
     // -8 EdDSA and -19 Ed25519 (RFC 9864) are the same key type and raw
     // signature, so both take the one strict ed25519Verify below.
     const alg = headers instanceof Map ? headers.get(1) : undefined;
