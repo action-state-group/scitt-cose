@@ -614,7 +614,8 @@ AAC_CRYPTO_JS = (Path(__file__).resolve().parent.parent / "viewer" / "dist" / "a
 )
 
 #: Witness checks for the bundle page (viewer/src/witness.js, built on its
-#: own from aac-crypto.js: it needs only cborg). Exposes ``WitnessCheck``.
+#: own from aac-crypto.js: it needs only cborg and the agent-action-capsule
+#: receipt decoder). Exposes ``WitnessCheck``.
 WITNESS_CHECK_JS = (Path(__file__).resolve().parent.parent / "viewer" / "dist" / "witness-check.js").read_text(
     encoding="utf-8"
 )
