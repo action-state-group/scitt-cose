@@ -1036,3 +1036,46 @@ def test_the_statement_check_refuses_a_declared_count_before_reading_it(ed25519_
     heads = ["9b0000000100000000", "bb0000000100000000"]
     got = ed25519_run(statements=[{"cose_hex": h, "pubkey_pem": pem} for h in heads])["statements"]
     assert got == [_COUNT_LIMIT_ERROR] * 2
+
+
+_DEPTH_LIMIT_ERROR = "cbor: an array or map nested more than 32 levels deep"
+_INT_LIMIT_ERROR = "cbor: an integer outside 64 signed bits"
+_DEPTH_AND_INT_VECTORS = {
+    "nested-16": True, "nested-31": True, "nested-32": _DEPTH_LIMIT_ERROR,
+    "go-only-nested-40": _DEPTH_LIMIT_ERROR,
+    "outer-unprotected-nested-30": True, "outer-unprotected-nested-31": _DEPTH_LIMIT_ERROR,
+    "int-max": True, "int-min": True,
+    "int-past-max": _INT_LIMIT_ERROR, "int-past-min": _INT_LIMIT_ERROR,
+    "label-past-min": _INT_LIMIT_ERROR, "go-only-uint-over-int64": _INT_LIMIT_ERROR,
+    "outer-unprotected-int-past-max": _INT_LIMIT_ERROR,
+}
+
+
+@pytestmark_node
+def test_the_statement_check_gives_the_nesting_and_integer_vectors_their_verdict(ed25519_run):
+    """One statement, one verdict: the browser path matches Python and Go on the
+    vectors either side of the 32 level nesting limit and the 64 bit integer range,
+    in the protected header and in the unprotected header."""
+    pem = (_ENCODING_VECTORS / "issuer-key.pub").read_text()
+    cases = {c["name"]: c for c in json.loads((_ENCODING_VECTORS / "cases.json").read_text())}
+    names = list(_DEPTH_AND_INT_VECTORS)
+    got = ed25519_run(statements=[
+        {"cose_hex": (_ENCODING_VECTORS / f"{n}.cose").read_bytes().hex(), "pubkey_pem": pem}
+        for n in names
+    ])["statements"]
+    for name, verdict in zip(names, got):
+        # the table agrees with the shared verdicts of both other verifiers
+        want = _DEPTH_AND_INT_VECTORS[name]
+        assert cases[name]["python"] == cases[name]["go"] == ("accept" if want is True else "reject"), name
+        assert verdict == want, name
+
+
+@pytestmark_node
+def test_the_statement_check_refuses_nesting_past_the_limit_in_either_header(ed25519_run):
+    pem = (_ENCODING_VECTORS / "issuer-key.pub").read_text()
+    deep = "81" * 40 + "00"
+    # the message array is level 1 and the unprotected map level 2; as a bare item,
+    # 33 nested arrays are one level too many, 32 are the limit
+    got = ed25519_run(statements=[{"cose_hex": h, "pubkey_pem": pem} for h in ("81" * 32 + "00", "81" * 33 + "00", deep)])["statements"]
+    assert got[1] == _DEPTH_LIMIT_ERROR and got[2] == _DEPTH_LIMIT_ERROR
+    assert got[0] != _DEPTH_LIMIT_ERROR
