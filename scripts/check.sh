@@ -44,7 +44,7 @@ for py in 3.9 3.12; do
   uv venv -q -p "$py" "$tmp/test-$py"
   VIRTUAL_ENV="$tmp/test-$py" uv pip install -q -e ".[dev,serve]"
   step ""
-  SCITT_REQUIRE_GO=1 SCITT_REQUIRE_RUST=1 timed "pytest $py" "$tmp/test-$py/bin/python" -m pytest -q -n auto --dist=loadfile --durations=15
+  SCITT_REQUIRE_GO=1 SCITT_REQUIRE_RUST=1 timed "pytest $py" "$tmp/test-$py/bin/python" -m pytest -q -n auto --durations=15
   timed "ruff $py" "$tmp/test-$py/bin/python" -m ruff check .
   timed "pytest .github $py" "$tmp/test-$py/bin/python" -m pytest -q .github/test_release.py .github/test_leak_lint.py .github/test_hostname_lint.py
 done
