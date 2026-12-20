@@ -86,10 +86,3 @@ def test_a_receipt_is_signed_and_verified_under_its_own_rule(eddsa_keys):
     )
     assert verify_receipt(receipt, leaf_entry_hex="bb", log_public_key_pem=pub).ok
 
-
-def test_the_ml_dsa_peek_reads_a_receipt_the_statement_limits_would_refuse():
-    from hosted_profiles.mldsa_backend import message_alg
-
-    protected = cbor2.dumps({1: -49, 99: 2**63})
-    msg = cbor2.dumps(cbor2.CBORTag(18, [protected, {}, None, bytes(64)]))
-    assert message_alg(msg, payload="detached") == -49

@@ -488,3 +488,13 @@ def test_alg_peek_refuses_a_tag_before_decoding(monkeypatch):
     monkeypatch.setattr(cbor2, "CBORDecoder", stop)
     assert mldsa_backend.message_alg(msg) is None
     assert seen == []
+
+
+def test_the_alg_peek_applies_the_statement_limits_to_a_statement_only():
+    """A detached receipt may carry an integer a statement may not (2**63); a
+    statement past the limits is no ML-DSA statement to report as not checked."""
+    protected = cbor2.dumps({1: -49, 99: 2**63})
+    detached = cbor2.dumps(cbor2.CBORTag(18, [protected, {}, None, bytes(64)]))
+    attached = cbor2.dumps(cbor2.CBORTag(18, [protected, {}, b"payload", bytes(64)]))
+    assert mldsa_backend.message_alg(detached, payload="detached") == -49
+    assert mldsa_backend.message_alg(attached) is None
