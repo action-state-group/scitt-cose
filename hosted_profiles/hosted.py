@@ -1597,35 +1597,50 @@ function _cborReadLen(view,offset,ai){
  * so one statement gets one verdict here too. Checked before the loop reads a
  * single element. */
 var STATEMENT_MAX_COUNT=131072;
-function _cborDecode(bytes,offset){
+/* The deepest an array or map of a Signed Statement may nest (MAX_STATEMENT_DEPTH
+ * in scitt_cose/cose_sign1.py, and the Go verifier's cap). `depth` is how many
+ * containers enclose the item: the message decode starts at 0, so the message
+ * array is level 1 and its unprotected map level 2, and the protected-header
+ * decode starts at 0, so its map is level 1. A tag adds no level. */
+var STATEMENT_MAX_DEPTH=32;
+/* An integer (major 0 or 1) stays within 64 signed bits: its argument is below
+ * 2^63. Read from the high 32 bits, which stay exact where the double that
+ * _cborReadLen builds does not. */
+function _cborCheckInt(view,offset,ai){
+  if(ai===27&&view.getUint32(offset)>=2147483648)throw new Error("cbor: an integer outside 64 signed bits");
+}
+function _cborDecode(bytes,offset,depth){
+  depth=depth||0;
   var view=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength);
   var ib=bytes[offset],major=ib>>5,ai=ib&0x1f;
   offset+=1;
   if(ai===31)throw new Error("cbor: indefinite-length encoding not supported");
   var lr,len;
-  if(major===0){lr=_cborReadLen(view,offset,ai);return{value:lr[0],next:lr[1]};}
-  if(major===1){lr=_cborReadLen(view,offset,ai);return{value:-1-lr[0],next:lr[1]};}
+  if(major===0){_cborCheckInt(view,offset,ai);lr=_cborReadLen(view,offset,ai);return{value:lr[0],next:lr[1]};}
+  if(major===1){_cborCheckInt(view,offset,ai);lr=_cborReadLen(view,offset,ai);return{value:-1-lr[0],next:lr[1]};}
   if(major===2){lr=_cborReadLen(view,offset,ai);len=lr[0];offset=lr[1];return{value:bytes.slice(offset,offset+len),next:offset+len};}
   if(major===3){lr=_cborReadLen(view,offset,ai);len=lr[0];offset=lr[1];return{value:new TextDecoder("utf-8").decode(bytes.slice(offset,offset+len)),next:offset+len};}
   if(major===4){
     lr=_cborReadLen(view,offset,ai);len=lr[0];offset=lr[1];
     if(len>STATEMENT_MAX_COUNT)throw new Error("cbor: an array or map of more than "+STATEMENT_MAX_COUNT+" elements");
-    var arr=[];for(var i=0;i<len;i++){var r=_cborDecode(bytes,offset);arr.push(r.value);offset=r.next;}
+    if(depth+1>STATEMENT_MAX_DEPTH)throw new Error("cbor: an array or map nested more than "+STATEMENT_MAX_DEPTH+" levels deep");
+    var arr=[];for(var i=0;i<len;i++){var r=_cborDecode(bytes,offset,depth+1);arr.push(r.value);offset=r.next;}
     return{value:arr,next:offset};
   }
   if(major===5){
     lr=_cborReadLen(view,offset,ai);len=lr[0];offset=lr[1];
     if(len>STATEMENT_MAX_COUNT)throw new Error("cbor: an array or map of more than "+STATEMENT_MAX_COUNT+" elements");
+    if(depth+1>STATEMENT_MAX_DEPTH)throw new Error("cbor: an array or map nested more than "+STATEMENT_MAX_DEPTH+" levels deep");
     var m=new Map();
     for(var j=0;j<len;j++){var keyType=bytes[offset]>>5;
       /* a COSE label is an integer or text: a float 3.0 is not label 3 */
       if(keyType!==0&&keyType!==1&&keyType!==3)throw new Error("cbor: a map key is not an integer or text");
-      var kr=_cborDecode(bytes,offset);offset=kr.next;var vr=_cborDecode(bytes,offset);offset=vr.next;
+      var kr=_cborDecode(bytes,offset,depth+1);offset=kr.next;var vr=_cborDecode(bytes,offset,depth+1);offset=vr.next;
       if(m.has(kr.value))throw new Error("cbor: a map names one key twice");
       m.set(kr.value,vr.value);}
     return{value:m,next:offset};
   }
-  if(major===6){lr=_cborReadLen(view,offset,ai);var inner=_cborDecode(bytes,lr[1]);return{value:{cborTag:lr[0],value:inner.value},next:inner.next};}
+  if(major===6){lr=_cborReadLen(view,offset,ai);var inner=_cborDecode(bytes,lr[1],depth);return{value:{cborTag:lr[0],value:inner.value},next:inner.next};}
   if(major===7){
     if(ai===20)return{value:false,next:offset};
     if(ai===21)return{value:true,next:offset};

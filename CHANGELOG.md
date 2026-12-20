@@ -10,8 +10,13 @@ All notable changes to this project will be documented in this file.
   the element limit** (#202). A Signed Statement header with more than 131072
   array elements or map pairs, which the Python package and the Go verifier
   already refuse (#198), now fails in the browser too, before any element is
-  read, so one statement gets one verdict in all three verifiers. The browser
-  path still does not apply the nesting and integer limits of #197.
+  read, so one statement gets one verdict in all three verifiers.
+- **The hosted page's in-browser Ed25519 statement check refuses a header
+  nested past 32 levels and an integer outside 64 signed bits** (#204). An
+  Ed25519 Signed Statement with either, which the Python package and the Go
+  verifier already refuse (#197), now fails in the browser too, so one statement
+  gets one verdict in all three verifiers. An ML-DSA statement is still skipped
+  by the browser check, as before.
 - **Signed Statements: both verifiers enforce one nesting limit and one integer
   range** (#197). The Go verifier's COSE library refused a statement nested
   more than 32 levels and an integer outside 64 signed bits that the Python
