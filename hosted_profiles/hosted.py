@@ -1592,6 +1592,11 @@ function _cborReadLen(view,offset,ai){
   if(ai===27){var hi=view.getUint32(offset),lo=view.getUint32(offset+4);return[hi*4294967296+lo,offset+8];}
   throw new Error("cbor: indefinite-length encoding not supported");
 }
+/* The most elements an array, or pairs a map, of a Signed Statement may declare
+ * (MAX_STATEMENT_COUNT in scitt_cose/cose_sign1.py, and the Go verifier's cap),
+ * so one statement gets one verdict here too. Checked before the loop reads a
+ * single element. */
+var STATEMENT_MAX_COUNT=131072;
 function _cborDecode(bytes,offset){
   var view=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength);
   var ib=bytes[offset],major=ib>>5,ai=ib&0x1f;
@@ -1604,11 +1609,13 @@ function _cborDecode(bytes,offset){
   if(major===3){lr=_cborReadLen(view,offset,ai);len=lr[0];offset=lr[1];return{value:new TextDecoder("utf-8").decode(bytes.slice(offset,offset+len)),next:offset+len};}
   if(major===4){
     lr=_cborReadLen(view,offset,ai);len=lr[0];offset=lr[1];
+    if(len>STATEMENT_MAX_COUNT)throw new Error("cbor: an array or map of more than "+STATEMENT_MAX_COUNT+" elements");
     var arr=[];for(var i=0;i<len;i++){var r=_cborDecode(bytes,offset);arr.push(r.value);offset=r.next;}
     return{value:arr,next:offset};
   }
   if(major===5){
     lr=_cborReadLen(view,offset,ai);len=lr[0];offset=lr[1];
+    if(len>STATEMENT_MAX_COUNT)throw new Error("cbor: an array or map of more than "+STATEMENT_MAX_COUNT+" elements");
     var m=new Map();
     for(var j=0;j<len;j++){var keyType=bytes[offset]>>5;
       /* a COSE label is an integer or text: a float 3.0 is not label 3 */
