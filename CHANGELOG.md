@@ -6,6 +6,12 @@ All notable changes to this project will be documented in this file.
 
 ### Changed
 
+- **The hosted page's in-browser statement check refuses an array or map past
+  the element limit** (#202). A Signed Statement header with more than 131072
+  array elements or map pairs, which the Python package and the Go verifier
+  already refuse (#198), now fails in the browser too, before any element is
+  read, so one statement gets one verdict in all three verifiers. The browser
+  path still does not apply the nesting and integer limits of #197.
 - **Signed Statements: both verifiers enforce one nesting limit and one integer
   range** (#197). The Go verifier's COSE library refused a statement nested
   more than 32 levels and an integer outside 64 signed bits that the Python

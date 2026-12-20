@@ -1003,3 +1003,36 @@ def test_a_key_that_is_not_ed25519_is_refused(ed25519_run):
     broken = pem.replace("MCowBQYDK2Vw", "MCowBQYDK2Vu")  # X25519's identifier
     got = ed25519_run(statements=[{"cose_hex": ED25519_SHARED["cose_cases"][0]["cose_hex"], "pubkey_pem": broken}])
     assert got["statements"] == ["not an Ed25519 public key"]
+
+
+_ENCODING_VECTORS = Path(__file__).resolve().parents[1] / "test-vectors" / "statement-encoding"
+_COUNT_LIMIT_ERROR = "cbor: an array or map of more than 131072 elements"
+
+
+@pytestmark_node
+def test_the_statement_check_gives_the_element_count_vectors_their_verdict(ed25519_run):
+    """One statement, one verdict: the browser path matches Python and Go on the
+    array and map vectors either side of the 131072 element limit."""
+    pem = (_ENCODING_VECTORS / "issuer-key.pub").read_text()
+    cases = [c for c in json.loads((_ENCODING_VECTORS / "cases.json").read_text())
+             if c["name"].startswith(("array-131", "map-131"))]
+    assert len(cases) == 8
+    got = ed25519_run(statements=[
+        {"cose_hex": (_ENCODING_VECTORS / f"{c['name']}.cose").read_bytes().hex(), "pubkey_pem": pem}
+        for c in cases
+    ])["statements"]
+    for case, verdict in zip(cases, got):
+        assert case["python"] == case["go"]
+        if case["python"] == "accept":
+            assert verdict is True, case["name"]
+        else:
+            assert verdict == _COUNT_LIMIT_ERROR, case["name"]
+
+
+@pytestmark_node
+def test_the_statement_check_refuses_a_declared_count_before_reading_it(ed25519_run):
+    pem = (_ENCODING_VECTORS / "issuer-key.pub").read_text()
+    # the heads alone: an array and a map declaring 2**32 items, with nothing after
+    heads = ["9b0000000100000000", "bb0000000100000000"]
+    got = ed25519_run(statements=[{"cose_hex": h, "pubkey_pem": pem} for h in heads])["statements"]
+    assert got == [_COUNT_LIMIT_ERROR] * 2
