@@ -7,7 +7,6 @@ import (
 	"math"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/veraison/go-cose"
@@ -88,33 +87,24 @@ func TestStatementCountCap(t *testing.T) {
 }
 
 // The cap is the COSE library's own: it decodes the vectors at the cap and
-// refuses the ones one past it even without the encoding check, so the check
-// adds no refusal the library would not make. Vectors, arrays and maps.
+// refuses the ones one past it, in the protected and the unprotected header,
+// so the encoding check adds no refusal the library would not make.
 func TestStatementCountIsTheLibrarysCap(t *testing.T) {
 	dir := filepath.Join("..", "test-vectors", "statement-encoding")
-	for _, name := range []string{
-		"array-131072-protected", "array-131072-unprotected", "map-131072-protected", "map-131072-unprotected",
-		"array-131073-protected", "array-131073-unprotected", "map-131073-protected", "map-131073-unprotected",
-	} {
-		data, err := os.ReadFile(filepath.Join(dir, name+".cose"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		var msg cose.Sign1Message
-		err = msg.UnmarshalCBOR(data)
-		// The unprotected header is decoded by the library, the protected
-		// header is decoded by it only on use.
-		if strings.Contains(name, "131072") && err != nil {
-			t.Errorf("%s: the library refuses the cap: %v", name, err)
-		}
-		if strings.Contains(name, "131073") && strings.HasSuffix(name, "unprotected") && err == nil {
-			t.Errorf("%s: the library accepts one past the cap", name)
-		}
-		if strings.Contains(name, "131073") && strings.HasSuffix(name, "-protected") {
-			if err == nil {
-				err = msg.Headers.Protected.UnmarshalCBOR(nil)
+	for _, kind := range []string{"array", "map"} {
+		for _, where := range []string{"protected", "unprotected"} {
+			for _, size := range []string{"131072", "131073"} {
+				name := kind + "-" + size + "-" + where
+				data, err := os.ReadFile(filepath.Join(dir, name+".cose"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				var msg cose.Sign1Message
+				err = msg.UnmarshalCBOR(data)
+				if (err == nil) != (size == "131072") {
+					t.Errorf("%s: the library's verdict is %v", name, err)
+				}
 			}
-			_ = err
 		}
 	}
 }

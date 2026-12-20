@@ -298,8 +298,8 @@ def sign_sign1(
     """Produce a COSE_Sign1 message (CBOR tag-18) over ``payload``.
 
     ``statement`` refuses, before signing, a header past the Signed Statement
-    limits (``MAX_STATEMENT_DEPTH``, integers in 64 signed bits), as
-    :func:`verify_sign1` would; a receipt passes ``False``.
+    limits (``MAX_STATEMENT_DEPTH``, ``MAX_STATEMENT_COUNT``, integers in 64
+    signed bits), as :func:`verify_sign1` would; a receipt passes ``False``.
 
     ``alg`` is ``"EdDSA"``, ``"Ed25519"``, ``"ES256"``, ``"ES384"``,
     ``"ML-DSA-65"`` or ``"ML-DSA-87"``. Give exactly one of ``private_key_pem``
@@ -681,7 +681,7 @@ def verify_sign1(
     """Verify a COSE_Sign1 message and return its decoded :class:`Sign1`.
 
     ``statement`` applies the Signed Statement limits (``MAX_STATEMENT_DEPTH``,
-    integers in 64 signed bits); a receipt passes ``False`` and keeps its own
+    ``MAX_STATEMENT_COUNT``, integers in 64 signed bits); a receipt passes ``False`` and keeps its own
     encoding rule.
 
     Raises :class:`CoseError` on a structural problem or a bad signature. When
