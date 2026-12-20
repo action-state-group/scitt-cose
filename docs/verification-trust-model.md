@@ -45,6 +45,15 @@ To authenticate them, verify the log's signed tree head yourself and pass its `(
 
 This library has no checkpoint format of its own, so it cannot verify a signed tree head for you. A CCF (vds=2) receipt carries no size or index in the result and does not support a tree head: supplying one fails closed.
 
+## Signed Statement decoding limits
+
+A Signed Statement is decoded under two limits, the ones the Go verifier's COSE library (go-cose 1.3.0 over fxamacker/cbor 2.9.2) enforces. The Python package and the Go verifier both enforce them identically. A statement past either limit is refused before its signature is checked.
+
+- **Nesting: 32 levels.** No array or map is nested more than 32 levels deep. The count starts again for the whole message and for the protected header item, and it includes the containers themselves: the outer tag 18 does not count, the outer array and a header map do. So a protected header value can nest 31 levels (the header map is level 1) and an unprotected header value 30 (the outer array is level 1, the unprotected map level 2). The payload is an opaque byte string and is not walked.
+- **Integers: 64 signed bits.** Every integer in the message and in the protected header, whether a label, a value or a nested item, lies in -2^63 .. 2^63-1.
+
+Test vectors on both sides of each limit are in `test-vectors/statement-encoding/` (`nested-31`, `nested-32`, `outer-unprotected-nested-30`, `outer-unprotected-nested-31`, `int-max`, `int-min`, `int-past-max`, `int-past-min`, `label-past-min`, `outer-unprotected-int-past-max`). Receipts keep their own encoding rule (16 levels, integers up to 2^64-1).
+
 ## What's checkable with zero network
 
 Both viewer pages run a "ritual" of independent stages, named and rendered

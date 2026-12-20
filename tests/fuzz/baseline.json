@@ -1,11 +1,5 @@
 {
-  "_comment": "KNOWN Python<->Go verifier divergences for scripts/differential_fuzz.py. The fuzz CI job fails on ANY divergence not listed here. The pre-hardening findings (H1-H4, M1-M3, M6) were eliminated by a fix, not silenced: see docs/hardening-review.md. What is listed now are correctly signed statements that Python verifies and the Go verifier cannot decode. The last part of each signature names the limit, so no other divergence is covered. Do NOT add a signature here to mute a new divergence; investigate it.",
-  "known": [
-    "conformance:statement:py=VALID:go=INVALID:past-go-depth",
-    "conformance:statement:py=VALID:go=INVALID:past-int64"
-  ],
-  "_descriptions": {
-    "conformance:statement:py=VALID:go=INVALID:past-go-depth": "A header value nested past the 32 levels the Go verifier's COSE library decodes.",
-    "conformance:statement:py=VALID:go=INVALID:past-int64": "An integer outside 64 signed bits in a header, which the same library refuses."
-  }
+  "_comment": "KNOWN Python<->Go verifier divergences for scripts/differential_fuzz.py. The fuzz CI job fails on ANY divergence not listed here. This list is EMPTY: differential fuzzing across the two runtimes finds zero divergences. The pre-hardening findings (H1-H4, M1-M3, M6) were eliminated by a fix, not silenced: see docs/hardening-review.md. The two Signed Statement limits (32 levels, integers in 64 signed bits) are enforced by both verifiers: see docs/verification-trust-model.md. Do NOT add a signature here to mute a new divergence; investigate it.",
+  "known": [],
+  "_descriptions": {}
 }

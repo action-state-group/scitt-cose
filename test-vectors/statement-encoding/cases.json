@@ -206,7 +206,7 @@
   {
     "name": "go-only-uint-over-int64",
     "protected": "a2012718631bffffffffffffffff",
-    "python": "accept",
+    "python": "reject",
     "go": "reject"
   },
   {
@@ -218,7 +218,7 @@
   {
     "name": "go-only-nested-40",
     "protected": "a2012718638181818181818181818181818181818181818181818181818181818181818181818181818181818100",
-    "python": "accept",
+    "python": "reject",
     "go": "reject"
   },
   {
@@ -234,6 +234,48 @@
     "python": "reject",
     "go": "reject",
     "python_cbor2_5": "accept"
+  },
+  {
+    "name": "int-max",
+    "protected": "a2012718631b7fffffffffffffff",
+    "python": "accept",
+    "go": "accept"
+  },
+  {
+    "name": "int-min",
+    "protected": "a2012718633b7fffffffffffffff",
+    "python": "accept",
+    "go": "accept"
+  },
+  {
+    "name": "int-past-max",
+    "protected": "a2012718631b8000000000000000",
+    "python": "reject",
+    "go": "reject"
+  },
+  {
+    "name": "int-past-min",
+    "protected": "a2012718633b8000000000000000",
+    "python": "reject",
+    "go": "reject"
+  },
+  {
+    "name": "label-past-min",
+    "protected": "a201273b800000000000000000",
+    "python": "reject",
+    "go": "reject"
+  },
+  {
+    "name": "nested-31",
+    "protected": "a2012718638181818181818181818181818181818181818181818181818181818181818100",
+    "python": "accept",
+    "go": "accept"
+  },
+  {
+    "name": "nested-32",
+    "protected": "a201271863818181818181818181818181818181818181818181818181818181818181818100",
+    "python": "reject",
+    "go": "reject"
   },
   {
     "name": "outer-unsorted-unprotected",
@@ -303,6 +345,24 @@
   },
   {
     "name": "outer-trailing-octet",
+    "protected": "a20127186300",
+    "python": "reject",
+    "go": "reject"
+  },
+  {
+    "name": "outer-unprotected-nested-30",
+    "protected": "a20127186300",
+    "python": "accept",
+    "go": "accept"
+  },
+  {
+    "name": "outer-unprotected-nested-31",
+    "protected": "a20127186300",
+    "python": "reject",
+    "go": "reject"
+  },
+  {
+    "name": "outer-unprotected-int-past-max",
     "protected": "a20127186300",
     "python": "reject",
     "go": "reject"

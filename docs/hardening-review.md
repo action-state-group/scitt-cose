@@ -240,7 +240,8 @@ proof is the differential fuzzer's baseline: `tests/fuzz/baseline.json` is now
 known divergences**. Every entry that was once in that baseline was removed by a
 fix; a regression that reintroduces any class fails the `fuzz` CI job.
 (Later, signed inputs found two decoding limits of the Go verifier's COSE library;
-the baseline lists them.)
+both verifiers now enforce them as the Signed Statement limits in
+`verification-trust-model.md`, and the baseline is empty again.)
 
 | id | fix | where | regression |
 |----|-----|-------|------------|

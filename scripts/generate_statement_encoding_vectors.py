@@ -63,15 +63,26 @@ CASES = [
     ("keys-int-and-true", BASE + "a20100f500", NO, NO),
     ("keys-zero-and-false", BASE + "a20000f400", NO, NO),
     ("keys-zero-floats", BASE + "a2f9000000f9800000", NO, NO),
-    # Refused by Go only: limits of the COSE library's decoder.
+    # Refused by Go only: limits of the COSE library's decoder. Two of
+    # these, go-only-uint-over-int64 and go-only-nested-40, keep their names: the
+    # statement limits now make Python refuse them too.
     ("go-only-array-key", BASE + "a1810100", OK, NO),
     ("go-only-map-key", BASE + "a1a000", OK, NO),
-    ("go-only-uint-over-int64", BASE + "1bffffffffffffffff", OK, NO),
+    ("go-only-uint-over-int64", BASE + "1bffffffffffffffff", NO, NO),
     ("go-only-null-and-undefined-keys", BASE + "a2f600f700", OK, NO),
-    ("go-only-nested-40", BASE + "81" * 40 + "00", OK, NO),
+    ("go-only-nested-40", BASE + "81" * 40 + "00", NO, NO),
     # cbor2 5 (the newest line for Python 3.9) decides these differently.
     ("keys-simple-and-int", BASE + "a2e1000100", NO, NO, OK),
     ("two-byte-simple-26", BASE + "f81a", NO, NO, OK),
+    # The Signed Statement limits (docs/verification-trust-model.md): 32 levels of
+    # arrays and maps, counted with the header map, and integers in -2^63..2^63-1.
+    ("int-max", BASE + "1b7fffffffffffffff", OK, OK),
+    ("int-min", BASE + "3b7fffffffffffffff", OK, OK),
+    ("int-past-max", BASE + "1b8000000000000000", NO, NO),
+    ("int-past-min", BASE + "3b8000000000000000", NO, NO),
+    ("label-past-min", "a20127" "3b800000000000000000", NO, NO),
+    ("nested-31", BASE + "81" * 31 + "00", OK, OK),
+    ("nested-32", BASE + "81" * 32 + "00", NO, NO),
 ]
 
 
@@ -94,6 +105,9 @@ OUTER_CASES = [
     ("outer-unprotected-indefinite", NO, NO, {"unprotected": "bfff"}),
     ("outer-unprotected-int-and-float-keys", NO, NO, {"unprotected": "a20100f93c0000"}),
     ("outer-trailing-octet", NO, NO, {"trailing": "00"}),
+    ("outer-unprotected-nested-30", OK, OK, {"unprotected": "a11863" + "81" * 30 + "00"}),
+    ("outer-unprotected-nested-31", NO, NO, {"unprotected": "a11863" + "81" * 31 + "00"}),
+    ("outer-unprotected-int-past-max", NO, NO, {"unprotected": "a118631b8000000000000000"}),
 ]
 
 

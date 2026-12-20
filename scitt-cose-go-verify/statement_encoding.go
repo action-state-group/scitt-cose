@@ -21,9 +21,13 @@ import (
 // receipt encoding rule (encoding.go): floats, simple values, undefined and
 // other key types stay accepted, and map order is not checked.
 
-// maxStatementDepth only bounds this walk's recursion. The COSE library
-// refuses nesting well before it.
-const maxStatementDepth = 64
+// maxStatementDepth is the most arrays and maps one inside another, counted
+// from the message and from the protected header item alone: the outer tag does
+// not count, the outer array and a header map do, so a protected header value
+// nests 31 levels and an unprotected one 30. It is the COSE library's own limit
+// (fxamacker/cbor MaxNestedLevels), stated so that Python refuses the same
+// statements. Python's MAX_STATEMENT_DEPTH is the same number.
+const maxStatementDepth = 32
 
 // maxStatementCount is the COSE library's cap on array elements and map pairs.
 const maxStatementCount = 131072
@@ -66,11 +70,9 @@ func statementOctets(octets []byte) error {
 	return err
 }
 
-// statementItem checks the item at pos and returns the position after it.
+// statementItem checks the item at pos, which sits inside depth arrays and
+// maps, and returns the position after it.
 func statementItem(octets []byte, pos, depth int) (int, error) {
-	if depth > maxStatementDepth {
-		return 0, errors.New("an item nested too deeply")
-	}
 	major, info, argument, pos, err := encodingHead(octets, pos)
 	if err != nil {
 		return 0, err
@@ -78,8 +80,14 @@ func statementItem(octets []byte, pos, depth int) (int, error) {
 	if (major == 4 || major == 5) && argument > maxStatementCount {
 		return 0, errors.New("more elements than the COSE library reads")
 	}
+	if (major == 4 || major == 5) && depth >= maxStatementDepth {
+		return 0, fmt.Errorf("an item nested more than %d levels deep", maxStatementDepth)
+	}
 	switch major {
 	case 0, 1:
+		if argument >= 1<<63 {
+			return 0, errors.New("an integer outside 64 signed bits")
+		}
 		return pos, nil
 	case 2, 3:
 		if argument > uint64(len(octets)-pos) {

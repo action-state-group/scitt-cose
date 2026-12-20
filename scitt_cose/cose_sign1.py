@@ -62,6 +62,15 @@ HDR_CRIT = 2
 #: the message-level guard at the trust boundary.
 MAX_MESSAGE_BYTES = 10 * 1024 * 1024  # 10 MiB
 
+#: The Signed Statement limits, the Go COSE library's own (go-cose 1.3.0 over
+#: fxamacker/cbor 2.9.2), so that one statement gets one verdict from both
+#: verifiers. No array or map nests more than 32 levels deep, counted from the
+#: message and from the protected header item alone (the outer tag does not
+#: count, the outer array and a header map do), and every integer lies in
+#: -2^63 .. 2^63-1. Receipts keep their own encoding rule.
+MAX_STATEMENT_DEPTH = 32
+_INT_ARGUMENT_LIMIT = 1 << 63  # an integer's argument, major 0 or 1, stays below it
+
 #: COSE algorithm code points (RFC 9053).
 COSE_ALG_EDDSA = -8
 #: RFC 9864 fully-specified Ed25519; verifies exactly like EdDSA (-8) on an
@@ -282,8 +291,13 @@ def sign_sign1(
     protected: dict | None = None,
     unprotected: dict | None = None,
     detached: bool = False,
+    statement: bool = True,
 ) -> bytes:
     """Produce a COSE_Sign1 message (CBOR tag-18) over ``payload``.
+
+    ``statement`` refuses, before signing, a header past the Signed Statement
+    limits (``MAX_STATEMENT_DEPTH``, integers in 64 signed bits), as
+    :func:`verify_sign1` would; a receipt passes ``False``.
 
     ``alg`` is ``"EdDSA"``, ``"Ed25519"``, ``"ES256"``, ``"ES384"``,
     ``"ML-DSA-65"`` or ``"ML-DSA-87"``. Give exactly one of ``private_key_pem``
@@ -321,11 +335,11 @@ def sign_sign1(
     protected_bstr = cbor2.dumps(protected) if protected else b""
     # Refuse, before anything is signed, headers the verifier would refuse.
     if protected_bstr:
-        _prescan(protected_bstr, "the protected header", outer_tag=False)
+        _prescan(protected_bstr, "the protected header", outer_tag=False, limits=statement)
     # Encoded once: the bytes checked here are the bytes emitted, whatever the
     # signer does to the caller's objects.
     unprotected_cbor = cbor2.dumps(unprotected)
-    _prescan(unprotected_cbor, "the unprotected header", outer_tag=False)
+    _prescan(unprotected_cbor, "the unprotected header", outer_tag=False, limits=statement, levels=1)
     tbs = _sig_structure(protected_bstr, payload)
 
     if signer is None:
@@ -400,7 +414,7 @@ def _decoded_pairs(value) -> int:
     return pairs
 
 
-def _prescan(raw: bytes, what: str, *, outer_tag: bool) -> int:
+def _prescan(raw: bytes, what: str, *, outer_tag: bool, limits: bool = False, levels: int = 0) -> int:
     """Walk the CBOR heads of ``raw`` and refuse, before cbor2 builds any value,
     what a small input could use to make the decoder or the later re-encoding
     allocate far more than the input holds: any tag (value-sharing and
@@ -411,10 +425,15 @@ def _prescan(raw: bytes, what: str, *, outer_tag: bool) -> int:
     Indefinite lengths, truncation and trailing bytes are refused here too,
     since the walk has to decide where the item ends.
 
+    ``limits`` also enforces the Signed Statement limits (see
+    ``MAX_STATEMENT_DEPTH``); ``levels`` is how many containers already enclose
+    ``raw`` (the unprotected header sits in the message array).
+
     Returns the number of map entries the input declares.
     """
     pos, owed = 0, 1  # owed: items still needed to complete the top item
     pairs = 0
+    open_containers: list = []  # items still owed by each open array or map
     while owed:
         if pos >= len(raw):
             raise CoseError(f"{what} is not valid CBOR (truncated)")
@@ -431,13 +450,23 @@ def _prescan(raw: bytes, what: str, *, outer_tag: bool) -> int:
             width = 1 << (info - 24)
             argument = int.from_bytes(raw[pos:pos + width], "big")
             pos += width
+        if limits and major in (0, 1) and argument >= _INT_ARGUMENT_LIMIT:
+            raise CoseError(f"{what} carries an integer outside 64 signed bits")
+        if limits and open_containers:
+            open_containers[-1] -= 1
         if major in (2, 3):
             pos += argument
-        elif major == 4:
-            owed += argument
-        elif major == 5:
-            owed += 2 * argument
-            pairs += argument
+        elif major in (4, 5):
+            count = argument if major == 4 else 2 * argument
+            owed += count
+            if major == 5:
+                pairs += argument
+            if limits:
+                if levels + len(open_containers) + 1 > MAX_STATEMENT_DEPTH:
+                    raise CoseError(
+                        f"{what} nests an item more than {MAX_STATEMENT_DEPTH} levels deep"
+                    )
+                open_containers.append(count)
         elif major == 6:
             if not (outer_tag and start == 0 and argument == COSE_SIGN1_TAG):
                 raise CoseError(
@@ -445,6 +474,8 @@ def _prescan(raw: bytes, what: str, *, outer_tag: bool) -> int:
                     "tag 18 is accepted"
                 )
             owed += 1
+        while open_containers and open_containers[-1] == 0:
+            open_containers.pop()
         # Every item takes at least one byte.
         if owed > len(raw) - pos:
             raise CoseError(f"{what} is not valid CBOR (truncated)")
@@ -455,7 +486,7 @@ def _prescan(raw: bytes, what: str, *, outer_tag: bool) -> int:
     return pairs
 
 
-def _strict_decode_item(raw: bytes, what: str, *, outer_tag: bool = False):
+def _strict_decode_item(raw: bytes, what: str, *, outer_tag: bool = False, limits: bool = False):
     """Decode one self-contained CBOR item under deterministic-encoding rules,
     returning the decoded value. Rejects (CoseError): malformed CBOR, trailing
     bytes, any tag (except, with ``outer_tag``, tag 18 on the top item), map
@@ -473,7 +504,7 @@ def _strict_decode_item(raw: bytes, what: str, *, outer_tag: bool = False):
     deterministic ordering of the unprotected header). Only genuinely ambiguous
     or non-minimal encodings — which always change the length — are rejected.
     """
-    declared = _prescan(raw, what, outer_tag=outer_tag)
+    declared = _prescan(raw, what, outer_tag=outer_tag, limits=limits)
     try:
         value = cbor2.CBORDecoder(io.BytesIO(raw)).decode()
     except Exception as exc:  # noqa: BLE001 - any parser error -> typed CoseError
@@ -500,7 +531,7 @@ def _strict_decode_item(raw: bytes, what: str, *, outer_tag: bool = False):
     return value
 
 
-def strict_decode(data: bytes) -> cbor2.CBORTag:
+def strict_decode(data: bytes, *, statement: bool = True) -> cbor2.CBORTag:
     """Decode attacker-controlled COSE bytes under strict, malleability-resistant
     rules, returning the decoded :class:`cbor2.CBORTag`.
 
@@ -526,7 +557,7 @@ def strict_decode(data: bytes) -> cbor2.CBORTag:
     if len(data) > MAX_MESSAGE_BYTES:
         raise CoseError(f"COSE message too large ({len(data)} > {MAX_MESSAGE_BYTES} bytes)")
 
-    value = _strict_decode_item(data, "the COSE_Sign1 message", outer_tag=True)
+    value = _strict_decode_item(data, "the COSE_Sign1 message", outer_tag=True, limits=statement)
     if not isinstance(value, cbor2.CBORTag):
         raise CoseError("top-level value is not a CBOR tag; expected COSE_Sign1 (tag 18)")
 
@@ -539,15 +570,15 @@ def strict_decode(data: bytes) -> cbor2.CBORTag:
         prot = value.value[0]
         if isinstance(prot, (bytes, bytearray)) and prot:
             _check_header_labels(
-                _strict_decode_item(bytes(prot), "the protected header"), "protected header"
+                _strict_decode_item(bytes(prot), "the protected header", limits=statement), "protected header"
             )
         _check_header_labels(value.value[1], "unprotected header")
     return value
 
 
-def _decode_envelope(msg: bytes):
+def _decode_envelope(msg: bytes, statement: bool = True):
     """Decode the COSE_Sign1 outer structure strictly; return its four elements."""
-    outer = strict_decode(msg)
+    outer = strict_decode(msg, statement=statement)
     if outer.tag != COSE_SIGN1_TAG:
         raise CoseError(f"wrong CBOR tag {outer.tag}; expected COSE_Sign1 (tag 18)")
     value = _plain(outer.value)
@@ -637,8 +668,13 @@ def verify_sign1(
     cose_key: dict | None = None,
     detached_payload: bytes | None = None,
     understood_labels=frozenset({HDR_ALG, HDR_CRIT}),
+    statement: bool = True,
 ) -> Sign1:
     """Verify a COSE_Sign1 message and return its decoded :class:`Sign1`.
+
+    ``statement`` applies the Signed Statement limits (``MAX_STATEMENT_DEPTH``,
+    integers in 64 signed bits); a receipt passes ``False`` and keeps its own
+    encoding rule.
 
     Raises :class:`CoseError` on a structural problem or a bad signature. When
     the message carries a detached (``nil``) payload, ``detached_payload`` must
@@ -659,7 +695,7 @@ def verify_sign1(
     """
     if (public_key_pem is None) == (cose_key is None):
         raise CoseError("give exactly one of public_key_pem and cose_key")
-    protected_bstr, unprotected, payload_slot, signature = _decode_envelope(msg)
+    protected_bstr, unprotected, payload_slot, signature = _decode_envelope(msg, statement)
 
     if not isinstance(protected_bstr, (bytes, bytearray)):
         raise CoseError("protected header must be a bstr-wrapped map")
