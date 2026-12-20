@@ -47,12 +47,13 @@ This library has no checkpoint format of its own, so it cannot verify a signed t
 
 ## Signed Statement decoding limits
 
-A Signed Statement is decoded under two limits, the ones the Go verifier's COSE library (go-cose 1.3.0 over fxamacker/cbor 2.9.2) enforces. The Python package and the Go verifier both enforce them identically. A statement past either limit is refused before its signature is checked.
+A Signed Statement is decoded under three limits, the ones the Go verifier's COSE library (go-cose 1.3.0 over fxamacker/cbor 2.9.2) enforces. The Python package and the Go verifier both enforce them identically. A statement past either limit is refused before its signature is checked.
 
 - **Nesting: 32 levels.** No array or map is nested more than 32 levels deep. The count starts again for the whole message and for the protected header item, and it includes the containers themselves: the outer tag 18 does not count, the outer array and a header map do. So a protected header value can nest 31 levels (the header map is level 1) and an unprotected header value 30 (the outer array is level 1, the unprotected map level 2). The payload is an opaque byte string and is not walked.
 - **Integers: 64 signed bits.** Every integer in the message and in the protected header, whether a label, a value or a nested item, lies in -2^63 .. 2^63-1.
+- **Element count: 131072.** No array holds more than 131072 elements and no map more than 131072 pairs. Each array and each map is counted by itself, wherever it sits: in the protected header, in the unprotected header, or nested inside either. The declared count is what is checked, so a statement is refused for it without reading the elements. The payload is opaque and is not walked. `attach_receipts` refuses an append that would take the receipt array, or the unprotected map, past the limit, so the library never emits a statement its own verifier refuses.
 
-Test vectors on both sides of each limit are in `test-vectors/statement-encoding/` (`nested-31`, `nested-32`, `outer-unprotected-nested-30`, `outer-unprotected-nested-31`, `int-max`, `int-min`, `int-past-max`, `int-past-min`, `label-past-min`, `outer-unprotected-int-past-max`). Receipts keep their own encoding rule (16 levels, integers up to 2^64-1).
+Test vectors on both sides of each limit are in `test-vectors/statement-encoding/` (`nested-31`, `nested-32`, `outer-unprotected-nested-30`, `outer-unprotected-nested-31`, `int-max`, `int-min`, `int-past-max`, `int-past-min`, `label-past-min`, `outer-unprotected-int-past-max`, and `array-131072-*`, `array-131073-*`, `map-131072-*`, `map-131073-*`, each in a protected and an unprotected variant). Receipts keep their own encoding rule (16 levels, integers up to 2^64-1).
 
 ## What's checkable with zero network
 

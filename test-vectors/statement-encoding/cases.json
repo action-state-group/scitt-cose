@@ -366,5 +366,53 @@
     "protected": "a20127186300",
     "python": "reject",
     "go": "reject"
+  },
+  {
+    "name": "array-131072-protected",
+    "protected_sha256": "73a6fd984da117ec079fbf138cc1a3925ed97a89e5ebbf709d2c7dd42a35a2a7",
+    "python": "accept",
+    "go": "accept"
+  },
+  {
+    "name": "array-131072-unprotected",
+    "protected": "a20127186300",
+    "python": "accept",
+    "go": "accept"
+  },
+  {
+    "name": "array-131073-protected",
+    "protected_sha256": "68bd690ac8aae56eea0d4c25ae1698b17a2233a886fd6843ddab79752de818e8",
+    "python": "reject",
+    "go": "reject"
+  },
+  {
+    "name": "array-131073-unprotected",
+    "protected": "a20127186300",
+    "python": "reject",
+    "go": "reject"
+  },
+  {
+    "name": "map-131072-protected",
+    "protected_sha256": "8f9b633a508f8f879cc180456d9b20eccb351ad0fdfc34087c7ab8e8a0c8f94d",
+    "python": "accept",
+    "go": "accept"
+  },
+  {
+    "name": "map-131072-unprotected",
+    "protected": "a20127186300",
+    "python": "accept",
+    "go": "accept"
+  },
+  {
+    "name": "map-131073-protected",
+    "protected_sha256": "95fe34c42344ee397e46362952c7df48fc23cb52261eaca6052cef7cd1809559",
+    "python": "reject",
+    "go": "reject"
+  },
+  {
+    "name": "map-131073-unprotected",
+    "protected": "a20127186300",
+    "python": "reject",
+    "go": "reject"
   }
 ]

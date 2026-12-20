@@ -10,6 +10,7 @@ cases.json grows and is not pinned there.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 from pathlib import Path
 
@@ -86,6 +87,24 @@ CASES = [
 ]
 
 
+def _count_value(kind: str, size: int) -> str:
+    """An array of ``size`` zeros, or a map of ``size`` pairs 0..size-1 -> 0, as hex."""
+    if kind == "array":
+        return (b"\x9a" + size.to_bytes(4, "big") + b"\x00" * size).hex()
+    return (b"\xba" + size.to_bytes(4, "big")
+            + b"".join(cbor2.dumps(i) + b"\x00" for i in range(size))).hex()
+
+
+# The element-count limit: 131072 elements or pairs are accepted, one more is
+# refused. The values are large, so cases.json pins a protected header by its
+# sha256 ("protected_sha256") instead of spelling it out.
+COUNT_CASES = [
+    (f"{kind}-{size}-{where}", kind, size, where)
+    for kind in ("array", "map")
+    for size in (131072, 131073)
+    for where in ("protected", "unprotected")
+]
+
 PAYLOAD = b"statement-encoding"
 
 # Cases about the COSE_Sign1 around a plain protected header. The signature
@@ -142,6 +161,17 @@ def main() -> None:
     for name, python, go, parts in OUTER_CASES:
         (OUT / f"{name}.cose").write_bytes(statement(bytes.fromhex(plain), **parts))
         cases.append({"name": name, "protected": plain, "python": python, "go": go})
+    for name, kind, size, where in COUNT_CASES:
+        verdict = OK if size == 131072 else NO
+        value = _count_value(kind, size)
+        if where == "protected":
+            protected = bytes.fromhex(BASE + value)
+            (OUT / f"{name}.cose").write_bytes(statement(protected))
+            cases.append({"name": name, "protected_sha256": hashlib.sha256(protected).hexdigest(),
+                          "python": verdict, "go": verdict})
+        else:
+            (OUT / f"{name}.cose").write_bytes(statement(bytes.fromhex(plain), unprotected="a11863" + value))
+            cases.append({"name": name, "protected": plain, "python": verdict, "go": verdict})
     (OUT / "cases.json").write_text(json.dumps(cases, indent=2) + "\n")
 
 

@@ -161,6 +161,7 @@ def test_a_verifier_with_no_defect_agrees(stand_in, capsys):
     ("statement", "signature", "cose_sign1._ed25519.verify = lambda *a: None"),
     ("statement", "crit", NO_CRIT),
     ("statement", "depth", "cose_sign1.MAX_STATEMENT_DEPTH = 64"),
+    ("statement", "count", "cose_sign1.MAX_STATEMENT_COUNT = 1 << 20"),
     ("statement", "item", "cose_sign1._INT_ARGUMENT_LIMIT = 1 << 64"),
     ("statement", "repeat", "cose_sign1._strict_decode_item = lambda raw, *a, **k: cbor2.loads(raw)"),
     ("receipt", "signature", "cose_sign1._ed25519.verify = lambda *a: None"),

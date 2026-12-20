@@ -66,9 +66,11 @@ MAX_MESSAGE_BYTES = 10 * 1024 * 1024  # 10 MiB
 #: fxamacker/cbor 2.9.2), so that one statement gets one verdict from both
 #: verifiers. No array or map nests more than 32 levels deep, counted from the
 #: message and from the protected header item alone (the outer tag does not
-#: count, the outer array and a header map do), and every integer lies in
-#: -2^63 .. 2^63-1. Receipts keep their own encoding rule.
+#: count, the outer array and a header map do), every integer lies in
+#: -2^63 .. 2^63-1, and no array has more than 131072 elements and no map more
+#: than 131072 pairs. Receipts keep their own encoding rule.
 MAX_STATEMENT_DEPTH = 32
+MAX_STATEMENT_COUNT = 131072
 _INT_ARGUMENT_LIMIT = 1 << 63  # an integer's argument, major 0 or 1, stays below it
 
 #: COSE algorithm code points (RFC 9053).
@@ -426,7 +428,7 @@ def _prescan(raw: bytes, what: str, *, outer_tag: bool, limits: bool = False, le
     since the walk has to decide where the item ends.
 
     ``limits`` also enforces the Signed Statement limits (see
-    ``MAX_STATEMENT_DEPTH``); ``levels`` is how many containers already enclose
+    ``MAX_STATEMENT_DEPTH`` and ``MAX_STATEMENT_COUNT``); ``levels`` is how many containers already enclose
     ``raw`` (the unprotected header sits in the message array).
 
     Returns the number of map entries the input declares.
@@ -448,6 +450,8 @@ def _prescan(raw: bytes, what: str, *, outer_tag: bool, limits: bool = False, le
         argument = info
         if info >= 24:
             width = 1 << (info - 24)
+            if pos + width > len(raw):
+                raise CoseError(f"{what} is not valid CBOR (truncated)")
             argument = int.from_bytes(raw[pos:pos + width], "big")
             pos += width
         if limits and major in (0, 1) and argument >= _INT_ARGUMENT_LIMIT:
@@ -457,6 +461,10 @@ def _prescan(raw: bytes, what: str, *, outer_tag: bool, limits: bool = False, le
         if major in (2, 3):
             pos += argument
         elif major in (4, 5):
+            if limits and argument > MAX_STATEMENT_COUNT:
+                raise CoseError(
+                    f"{what} has an array or map of more than {MAX_STATEMENT_COUNT} elements"
+                )
             count = argument if major == 4 else 2 * argument
             owed += count
             if major == 5:

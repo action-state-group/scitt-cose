@@ -98,8 +98,9 @@ rejected).
 `statement-encoding/` holds validly signed Signed Statements (payload
 `statement-encoding`, key `issuer-key.pub`) that differ only in how they are
 encoded; `outer-*` cases vary the COSE_Sign1 around a plain protected header. They are outside `manifest.json`, which is for statement and
-receipt pairs. `cases.json` gives each case's protected header and the Python and
-Go verdicts; `python_cbor2_5` is the Python verdict under `cbor2` 5 where it
+receipt pairs. `cases.json` gives each case's protected header (a large one, in the
+`array-*` and `map-*` cases at the element-count limit, by its `protected_sha256`)
+and the Python and Go verdicts; `python_cbor2_5` is the Python verdict under `cbor2` 5 where it
 differs. Cases named `go-only-*` were refused by the Go verifier's COSE library and
 accepted by Python; the Signed Statement limits (see
 `docs/verification-trust-model.md`) now make Python refuse two of them,

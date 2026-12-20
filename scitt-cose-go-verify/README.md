@@ -95,10 +95,11 @@ Before go-cose decodes a Signed Statement, its CBOR, and the CBOR inside its
 protected header, is checked (`statement_encoding.go`): one item with no
 trailing octets, no tag but the outer 18, no indefinite length, valid UTF-8,
 integers, lengths and floats in their shortest form, and no map keys that the
-Python package (with `cbor2` 6) treats as equal. It also enforces the two
+Python package (with `cbor2` 6) treats as equal. It also enforces the three
 statement limits the Python package enforces: no array or map nested more than
-32 levels (a protected header value nests 31, an unprotected one 30) and every
-integer within -2^63 .. 2^63-1; see
+32 levels (a protected header value nests 31, an unprotected one 30), every
+integer within -2^63 .. 2^63-1, and no array of more than 131072 elements or
+map of more than 131072 pairs; see
 [docs/verification-trust-model.md](../docs/verification-trust-model.md).
 Map order is not checked.
 Verdicts per case are in `../test-vectors/statement-encoding/`.
