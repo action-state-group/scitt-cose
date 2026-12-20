@@ -1,0 +1,70 @@
+# SPDX-License-Identifier: Apache-2.0
+# Differential fuzzing with the Rust receipt verifier taking part. ci.yml's fuzz
+# job compares Python and Go on every pull request; this one adds Rust, and runs
+# for 30 minutes each night.
+#
+# The log and the artifacts are public, so neither job shows a new finding's
+# input, category or seed (the seed is random): only the input's sha256. Run
+# scripts/differential_fuzz.py with several seeds and --write-findings to look
+# for it.
+name: fuzz
+
+on:
+  pull_request:
+    paths:
+      - "scitt_cose/**"
+      - "scitt-cose-go-verify/**"
+      - "rust/**"
+      - "scripts/differential_fuzz.py"
+      - "scripts/fuzz_signed.py"
+      - "tests/fuzz/**"
+      - ".github/workflows/fuzz.yml"
+  schedule:
+    - cron: "20 10 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fuzz-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  python-go-rust:
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: stable
+          cache: false
+      - uses: dtolnay/rust-toolchain@02cb101ec7c40f2c49e1d9714d64511d8e1b74de # master
+        with:
+          toolchain: stable
+      - name: Install (runtime deps)
+        run: pip install .
+      - name: Build the Go verifier
+        working-directory: scitt-cose-go-verify
+        run: go build -o "$RUNNER_TEMP/gv" .
+      - name: Build the Rust verifier
+        working-directory: rust
+        run: cargo build --locked --bin scitt-cose-rust-verify
+      - name: Compare the verifiers
+        env:
+          LIMIT: ${{ github.event_name == 'pull_request' && '--iterations 2000' || '--seconds 1800' }}
+        run: |
+          # shellcheck disable=SC2086
+          python scripts/differential_fuzz.py $LIMIT --redact \
+            --go-binary "$RUNNER_TEMP/gv" \
+            --rust-binary rust/target/debug/scitt-cose-rust-verify

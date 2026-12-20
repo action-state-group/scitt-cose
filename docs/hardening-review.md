@@ -21,7 +21,7 @@ a trusted public key by its caller.
   below). CI fails on anything new; entries are removed as fixes land.
 - `tests/test_differential_fuzz.py` — a bounded, Go-gated smoke batch in the unit
   suite.
-- CI `fuzz` job — 600 iterations, fixed seed, ~1 min, uploads reproducing mutants.
+- CI `fuzz` job — 600 iterations, ~1 min; a new divergence shows as the input's sha256 only.
 
 The fuzzer independently **confirmed three findings** on its first runs
 (indefinite-length malleability, trailing-byte acceptance, and the Go
@@ -222,6 +222,8 @@ proof is the differential fuzzer's baseline: `tests/fuzz/baseline.json` is now
 **empty** — differential fuzzing across the Python and Go runtimes finds **zero
 known divergences**. Every entry that was once in that baseline was removed by a
 fix; a regression that reintroduces any class fails the `fuzz` CI job.
+(Later, signed inputs found two decoding limits of the Go verifier's COSE library;
+the baseline lists them.)
 
 | id | fix | where | regression |
 |----|-----|-------|------------|

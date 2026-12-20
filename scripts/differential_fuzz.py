@@ -1,12 +1,16 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""Differential fuzzer for the scitt-cose verifiers (Python vs Go clean-room).
+"""Differential fuzzer for the scitt-cose verifiers (Python vs Go clean-room,
+and the Rust receipt verifier when ``--rust-binary`` names it).
 
-Seeds a corpus from the committed v1 test vectors, applies byte-level and
-CBOR-structural mutations, and runs every mutant through BOTH verifiers as
-isolated subprocesses (timeout + memory rlimit). Two oracles:
+Two sources of inputs: byte-level and CBOR-structural mutations of the committed
+v1 test vectors, and messages changed first and signed afterwards
+(``fuzz_signed.py``), which get past the signature check. Every file in
+``tests/fuzz/corpus/`` is replayed first. Each input goes through every
+verifier as an isolated subprocess with a timeout. Rust has no statement
+verifier, so statements are compared between Python and Go only. Two oracles:
 
-* **Conformance:** the two runtimes must agree on accept/reject for every
+* **Conformance:** the runtimes must agree on accept/reject for every
   mutant. A mutant that one VERIFIES and the other REJECTS is a finding (a
   cross-implementation split — at worst a forgery one side accepts).
 * **Robustness:** no input may crash or hang either verifier. A non-zero/
@@ -25,22 +29,42 @@ re-introduce them as a hard failure.
 Usage:
     python scripts/differential_fuzz.py --go-binary ./gv --iterations 400 --seed 1
     python scripts/differential_fuzz.py --go-binary ./gv --write-findings out/
+    python scripts/differential_fuzz.py --go-binary ./gv --rust-binary ./rv --seconds 1800
+
+CI runs with ``--redact``: a finding outside the baseline may be a forgery one
+verifier accepts, so a public log gets only the count and the inputs' sha256.
+The seed is then random and not printed. Run without it, with several seeds, to
+look for the finding.
+
+``--write-findings`` writes each finding's bytes, and beside them the JSON file to
+add to ``tests/fuzz/corpus/`` once the finding is fixed.
 """
 from __future__ import annotations
 
 import argparse
+import hashlib
+import itertools
 import json
+import os
 import random
+import secrets
 import subprocess
 import sys
 import tempfile
+import time
+from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import cbor2
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import fuzz_signed  # noqa: E402
+
 REPO = Path(__file__).resolve().parents[1]
 VECTORS = REPO / "test-vectors" / "v1"
 BASELINE = REPO / "tests" / "fuzz" / "baseline.json"
+CORPUS = REPO / "tests" / "fuzz" / "corpus"
 
 # A verifier must answer fast: a hang -> TIMEOUT finding. (We deliberately do
 # NOT impose an RLIMIT_AS memory cap on the children — it breaks the Go
@@ -48,6 +72,9 @@ BASELINE = REPO / "tests" / "fuzz" / "baseline.json"
 # crashes. Pathological allocations raise MemoryError on their own, and the
 # classifier below treats a tracebacked/aborted exit as CRASH.)
 SUBPROC_TIMEOUT_S = 3
+#: Inputs checked at once; each runs its verifiers one after another.
+WORKERS = min(4, os.cpu_count() or 1)
+BATCH = 64
 
 
 def _load_seeds() -> list[dict]:
@@ -266,29 +293,68 @@ def _go_verdict(go_binary: str, mutant: Path, seed: dict) -> str:
     return _classify(_run(cmd))
 
 
-def _signature(seed_kind: str, py: str, go: str) -> str | None:
-    """Stable category for a (py, go) outcome pair, or None if it's agreement
-    on a clean verdict (VALID/VALID or INVALID/INVALID)."""
-    if py == go and py in ("VALID", "INVALID"):
+def _rust_verdict(rust_binary: str, mutant: Path, seed: dict) -> str:
+    return _classify(_run([rust_binary, "--receipt", str(mutant), "--log-pubkey", str(seed["pubkey"]),
+                           "--leaf-entry-hex", seed["leaf_entry"]]))
+
+
+def _signature(seed_kind: str, verdicts: dict[str, str], trait: str | None = None) -> str | None:
+    """Stable category for the verdicts, or None if they all agree on a clean
+    one (VALID or INVALID). ``trait`` is the limit a correctly signed input goes
+    past, so that listing it in the baseline hides no other input."""
+    if len(set(verdicts.values())) == 1 and set(verdicts.values()) <= {"VALID", "INVALID"}:
         return None
-    bad = {"CRASH", "TIMEOUT"}
-    if py in bad or go in bad:
-        return f"robustness:{seed_kind}:py={py}:go={go}"
-    # both answered cleanly but disagree
-    return f"conformance:{seed_kind}:py={py}:go={go}"
+    # A crash or a hang, or clean answers that disagree.
+    robust = {"CRASH", "TIMEOUT"}.isdisjoint(verdicts.values())
+    listed = ":".join(f"{name}={verdict}" for name, verdict in verdicts.items())
+    return f"{'conformance' if robust else 'robustness'}:{seed_kind}:{listed}{f':{trait}' if trait else ''}"
+
+
+def _corpus(folder: Path, keys: Path) -> Iterator[tuple[dict, str, bytes]]:
+    for path in sorted(folder.glob("*.json")):
+        entry = json.loads(path.read_text())
+        pubkey = keys / f"{path.stem}.pub"
+        pubkey.write_text(entry["pubkey_pem"])
+        yield {**entry, "id": path.stem, "pubkey": pubkey}, "corpus", bytes.fromhex(entry["input_hex"])
+
+
+def _generated(rng: random.Random, seeds: list[dict], keys: Path) -> Iterator[tuple[dict, str, bytes]]:
+    """(seed, what was done to it, input), without end."""
+    pubkey = keys / "fuzz-signed.pub"
+    pubkey.write_bytes(fuzz_signed.PEM)
+    while True:
+        source = rng.randrange(4)
+        if source == 0:
+            change, data = fuzz_signed.statement(rng)
+            seed = {"id": "signed", "kind": "statement", "pubkey": pubkey, "alg": "EdDSA"}
+            if change in fuzz_signed.GO_LIMITS:
+                seed["trait"] = change
+            yield seed, change, data
+        elif source == 1:
+            change, data, leaf = fuzz_signed.receipt(rng)
+            yield {"id": "signed", "kind": "receipt", "pubkey": pubkey, "leaf_entry": leaf}, change, data
+        else:
+            seed = rng.choice(seeds)
+            mutator = rng.choice(MUTATORS)
+            yield seed, mutator.__name__, mutator(rng, seed["bytes"])
 
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="Differential fuzzer: Python vs Go scitt-cose verifiers.")
     ap.add_argument("--go-binary", required=True, help="path to the built Go verifier")
+    ap.add_argument("--rust-binary", help="path to the built scitt-cose-rust-verify (receipts only)")
     ap.add_argument("--iterations", type=int, default=400)
-    ap.add_argument("--seed", type=int, default=1)
+    ap.add_argument("--seconds", type=float, help="run for this long instead of --iterations")
+    ap.add_argument("--seed", type=int, help="default 1; with --redact, a random one that is not printed")
+    ap.add_argument("--redact", action="store_true",
+                    help="of a finding outside the baseline print only the input's sha256, for a log others can read")
     ap.add_argument("--write-findings", help="dir to write reproducing mutant bytes")
     ap.add_argument("--update-baseline", action="store_true",
                     help="write the observed signatures to baseline.json and exit 0")
     args = ap.parse_args(argv)
 
-    rng = random.Random(args.seed)
+    seed_number = args.seed if args.seed is not None else secrets.randbits(63) if args.redact else 1
+    rng = random.Random(seed_number)
     seeds = _load_seeds()
     if not seeds:
         print("no seeds found under", VECTORS, file=sys.stderr)
@@ -296,25 +362,43 @@ def main(argv=None) -> int:
 
     baseline = set(json.loads(BASELINE.read_text())["known"]) if BASELINE.is_file() else set()
     findings: dict[str, dict] = {}
+    accepted = {"statement": 0, "receipt": 0}
     out_dir = Path(args.write_findings) if args.write_findings else None
     if out_dir:
         out_dir.mkdir(parents=True, exist_ok=True)
 
-    with tempfile.TemporaryDirectory() as td:
-        mutant = Path(td) / "mutant.bin"
-        for i in range(args.iterations):
-            seed = rng.choice(seeds)
-            mutator = rng.choice(MUTATORS)
-            data = mutator(rng, seed["bytes"])
+    with tempfile.TemporaryDirectory() as td, ThreadPoolExecutor(WORKERS) as pool:
+        def check(numbered: tuple[int, tuple[dict, str, bytes]]) -> dict[str, str]:
+            number, (seed, _, data) = numbered
+            mutant = Path(td) / f"mutant-{number % BATCH}.bin"
             mutant.write_bytes(data)
-            py = _py_verdict(mutant, seed)
-            go = _go_verdict(args.go_binary, mutant, seed)
-            sig = _signature(seed["kind"], py, go)
-            if sig and sig not in findings:
-                findings[sig] = {"iteration": i, "seed_id": seed["id"],
-                                 "mutator": mutator.__name__, "py": py, "go": go}
+            verdicts = {"py": _py_verdict(mutant, seed), "go": _go_verdict(args.go_binary, mutant, seed)}
+            if args.rust_binary and seed["kind"] == "receipt":
+                verdicts["rust"] = _rust_verdict(args.rust_binary, mutant, seed)
+            return verdicts
+
+        corpus = list(_corpus(CORPUS, Path(td)))
+        stream = itertools.chain(corpus, _generated(rng, seeds, Path(td)))
+        total = None if args.seconds else len(corpus) + args.iterations
+        end = time.monotonic() + (args.seconds or 0)
+        done = 0
+        while done < total if total is not None else time.monotonic() < end:
+            size = BATCH if total is None else min(BATCH, total - done)
+            batch = list(enumerate(itertools.islice(stream, size), done))
+            for (i, (seed, change, data)), verdicts in zip(batch, pool.map(check, batch)):
+                accepted[seed["kind"]] += set(verdicts.values()) == {"VALID"}
+                sig = _signature(seed["kind"], verdicts, seed.get("trait"))
+                if not sig or sig in findings:
+                    continue
+                findings[sig] = {"iteration": i, "seed_id": seed["id"], "mutator": change,
+                                 "sha256": hashlib.sha256(data).hexdigest()}
                 if out_dir:
-                    (out_dir / f"{sig.replace(':', '_')}.bin").write_bytes(data)
+                    stem = out_dir / sig.replace(":", "_")
+                    stem.with_suffix(".bin").write_bytes(data)
+                    entry = {k: seed[k] for k in ("kind", "alg", "leaf_entry", "trait") if k in seed}
+                    entry |= {"pubkey_pem": Path(seed["pubkey"]).read_text(), "input_hex": data.hex()}
+                    stem.with_suffix(".json").write_text(json.dumps(entry, indent=1) + "\n")
+            done += size
 
     observed = set(findings)
     if args.update_baseline:
@@ -326,11 +410,17 @@ def main(argv=None) -> int:
     new = observed - baseline
     cleared = baseline - observed  # baseline entries no longer reproduced (fixed)
 
-    print(f"differential fuzz: {args.iterations} iterations, seed {args.seed}")
+    print(f"differential fuzz: {done} inputs ({len(corpus)} from the corpus), "
+          f"seed {'not shown' if args.redact else seed_number}")
+    print(f"  accepted by every verifier: {accepted['statement']} statements, {accepted['receipt']} receipts")
     print(f"  signatures observed: {len(observed)}  known(baseline): {len(baseline)}")
     for sig, meta in sorted(findings.items()):
+        if args.redact:
+            print(f"  [NEW] input sha256 {meta['sha256']}" if sig in new else f"  [known] {sig}")
+            continue
         mark = "NEW" if sig in new else "known"
-        print(f"  [{mark}] {sig}  (seed={meta['seed_id']} mutator={meta['mutator']} iter={meta['iteration']})")
+        print(f"  [{mark}] {sig}  (seed={meta['seed_id']} mutator={meta['mutator']} iter={meta['iteration']} "
+              f"sha256={meta['sha256']})")
     if cleared:
         print("  baseline signatures NOT reproduced this run (candidate-fixed or under-sampled):")
         for sig in sorted(cleared):
@@ -338,6 +428,9 @@ def main(argv=None) -> int:
     if new:
         print(f"\nFAIL: {len(new)} new verifier divergence(s) not in baseline.")
         return 1
+    if not all(accepted.values()):
+        print("\nFAIL: the verifiers accepted no statement or no receipt, so the run says nothing.")
+        return 2
     print("\nPASS: no divergence outside the known baseline.")
     return 0
 
