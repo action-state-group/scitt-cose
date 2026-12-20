@@ -21,7 +21,24 @@ a trusted public key by its caller.
   below). CI fails on anything new; entries are removed as fixes land.
 - `tests/test_differential_fuzz.py` — a bounded, Go-gated smoke batch in the unit
   suite.
-- CI `fuzz` job — 600 iterations, fixed seed, ~1 min, uploads reproducing mutants.
+- CI `fuzz` job — 600 iterations, ~1 min, with a fixed seed.
+
+**Seeds and logs.** Pull requests (the required `fuzz` job, the pull-request run
+of `.github/workflows/fuzz.yml`, and `test_no_new_verifier_divergence`) use fixed,
+committed seeds and print each divergence in full. That is deliberate: this
+repository has no undisclosed finding, and the author of a red pull request
+must be able to repeat it. Only the nightly run of `fuzz.yml` draws new inputs. Its finding may be a forgery that merged code accepts, so its public log
+shows a new divergence only as the input's sha256.
+
+**A red nightly run** is for the repository's maintainers (`MAINTAINERS.md`).
+GitHub notifies one person of it, the last to change the workflow's cron line;
+nothing else in this repository announces it. The seed comes from the repository
+secret `FUZZ_SEED_KEY` and the run id. With both, a maintainer regenerates the
+input using the command at the top of `fuzz.yml` and matches its sha256. That
+takes the number of generated inputs (the log's input count minus its corpus
+count) and the Go and Rust versions the log prints. While that secret is unset the nightly seed is random and lost, the run's log warns of
+it, and only a search with other seeds can find the input. A forgery is reported
+as `SECURITY.md` says.
 
 The fuzzer independently **confirmed three findings** on its first runs
 (indefinite-length malleability, trailing-byte acceptance, and the Go
@@ -222,6 +239,8 @@ proof is the differential fuzzer's baseline: `tests/fuzz/baseline.json` is now
 **empty** — differential fuzzing across the Python and Go runtimes finds **zero
 known divergences**. Every entry that was once in that baseline was removed by a
 fix; a regression that reintroduces any class fails the `fuzz` CI job.
+(Later, signed inputs found two decoding limits of the Go verifier's COSE library;
+the baseline lists them.)
 
 | id | fix | where | regression |
 |----|-----|-------|------------|
