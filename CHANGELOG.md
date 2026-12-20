@@ -20,6 +20,17 @@ All notable changes to this project will be documented in this file.
   `docs/verification-trust-model.md`; the vectors are in
   `test-vectors/statement-encoding/`, and the two entries for these limits leave
   `tests/fuzz/baseline.json`.
+- **Signed Statements: both verifiers enforce one element-count limit**
+  (#198). The Go verifier's COSE library refused an array of more than 131072
+  elements or a map of more than 131072 pairs in a statement's header that the
+  Python package verified, so one correctly signed statement got two verdicts.
+  Both now refuse it, in the protected header, the unprotected header and
+  anything nested in them. Python `verify_sign1`, `strict_decode` and
+  `sign_sign1` therefore refuse statements they accepted before, and
+  `attach_receipts` raises `CoseError` instead of emitting a Transparent
+  Statement past the limit. The Go verifier is unchanged. Receipts keep their
+  own encoding rule. See `docs/verification-trust-model.md`; the vectors are
+  `array-*` and `map-*` in `test-vectors/statement-encoding/`.
 
 ## [0.7.0] — 2026-12-16
 

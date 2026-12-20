@@ -85,3 +85,26 @@ func TestStatementCountCap(t *testing.T) {
 		}
 	}
 }
+
+// The cap is the COSE library's own: it decodes the vectors at the cap and
+// refuses the ones one past it, in the protected and the unprotected header,
+// so the encoding check adds no refusal the library would not make.
+func TestStatementCountIsTheLibrarysCap(t *testing.T) {
+	dir := filepath.Join("..", "test-vectors", "statement-encoding")
+	for _, kind := range []string{"array", "map"} {
+		for _, where := range []string{"protected", "unprotected"} {
+			for _, size := range []string{"131072", "131073"} {
+				name := kind + "-" + size + "-" + where
+				data, err := os.ReadFile(filepath.Join(dir, name+".cose"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				var msg cose.Sign1Message
+				err = msg.UnmarshalCBOR(data)
+				if (err == nil) != (size == "131072") {
+					t.Errorf("%s: the library's verdict is %v", name, err)
+				}
+			}
+		}
+	}
+}

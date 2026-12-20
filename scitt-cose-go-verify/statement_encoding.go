@@ -29,7 +29,12 @@ import (
 // statements. Python's MAX_STATEMENT_DEPTH is the same number.
 const maxStatementDepth = 32
 
-// maxStatementCount is the COSE library's cap on array elements and map pairs.
+// maxStatementCount is the most elements an array, or pairs a map, may hold in a
+// Signed Statement, in the message and in the protected header alike. It is the
+// COSE library's own cap (fxamacker/cbor MaxArrayElements and MaxMapPairs
+// defaults), stated so that Python refuses the same statements: Python's
+// MAX_STATEMENT_COUNT is the same number. TestStatementCountIsTheLibrarysCap
+// fails if the library's cap moves.
 const maxStatementCount = 131072
 
 // checkStatementEncoding checks a tagged COSE_Sign1 before the COSE library

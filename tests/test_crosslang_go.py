@@ -23,6 +23,7 @@ never silently disappear from the credibility story.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import shutil
@@ -410,7 +411,10 @@ def test_statement_encoding_in_python_and_go(case, go_verifier):
     # the signature.
     message = path.read_bytes()
     protected, _, payload, signature = cbor2.loads(message).value
-    assert protected == bytes.fromhex(case["protected"])
+    if "protected_sha256" in case:  # a large header, pinned by its hash
+        assert hashlib.sha256(protected).hexdigest() == case["protected_sha256"]
+    else:
+        assert protected == bytes.fromhex(case["protected"])
     serialization.load_pem_public_key(pub).verify(
         signature, cbor2.dumps(["Signature1", protected, b"", payload])
     )
@@ -426,5 +430,6 @@ def test_statement_encoding_in_python_and_go(case, go_verifier):
     assert report["valid"] is (case["go"] == "accept"), report
     # What Python 6 and Go both refuse is refused by the encoding check itself.
     if case["go"] == "reject" and case["python"] == "reject":
-        where = "message" if case["name"].startswith("outer-") else "protected header"
+        outer = case["name"].startswith("outer-") or case["name"].endswith("-unprotected")
+        where = "message" if outer else "protected header"
         assert f"{where} encoding:" in report["error"], report

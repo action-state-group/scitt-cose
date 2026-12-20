@@ -28,10 +28,12 @@ ITEMS = [bytes.fromhex(h) for h in (
     "a20100180100", "a2616101614102", "a261610178016102", "a1f600", "a1410100")]
 
 #: The Signed Statement limits both verifiers enforce (docs/verification-trust-model.md):
-#: 32 levels of arrays and maps, and integers within 64 signed bits. The depths
-#: and the items here sit on both sides of each, so a verifier that drifts from
-#: the other on either limit is a divergence.
+#: 32 levels of arrays and maps, integers within 64 signed bits, and at most 131072
+#: elements in an array or pairs in a map. The depths, the items and the counts
+#: here sit on both sides of each, so a verifier that drifts from the other on
+#: any limit is a divergence.
 STATEMENT_DEPTHS = [1, 13, 14, 15, 16, 17, 28, 29, 30, 31, 32, 33, 64]
+STATEMENT_COUNTS = [131071, 131072, 131073]
 STATEMENT_ITEMS = ITEMS
 
 Pairs = list[tuple[bytes, bytes]]
@@ -104,13 +106,17 @@ def _signed(rng: random.Random, change: str, protected: Pairs, unprotected: Pair
 
 def statement(rng: random.Random) -> tuple[str, bytes]:
     """A change and the Signed Statement that has it."""
-    change = rng.choice([*SHARED, "payload", "claims"])
+    change = rng.choice([*SHARED, "payload", "claims", "count"])
     claims = [(_enc(1), _enc("https://issuer.invalid")), (_enc(2), _enc("urn:fuzz"))]
     protected = [(_enc(1), _enc(-8)), (_enc(3), _enc("application/json"))]
     unprotected: Pairs = []
     payload = b'{"a":1}'
     encoded = _enc(payload)
     _change(rng, change, protected, unprotected, claims, STATEMENT_DEPTHS, STATEMENT_ITEMS)
+    if change == "count":
+        size = rng.choice(STATEMENT_COUNTS)
+        # An array of zeros, whose head the CBOR encoder writes (_head stops at 255).
+        rng.choice([protected, unprotected, claims]).append((_enc(PRIVATE), _enc([0] * size)))
     if change == "payload":
         encoded = rng.choice([b"\xf6", _enc("x"), b"\x58\x07" + payload, b"\x5f" + encoded + b"\xff", _enc([1])])
     if change == "claims":

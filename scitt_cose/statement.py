@@ -26,6 +26,7 @@ from .cose_sign1 import (
     COSE_SIGN1_TAG,
     HDR_ALG,
     HDR_CRIT,
+    MAX_STATEMENT_COUNT,
     CoseError,
     _plain,
     sign_sign1,
@@ -266,6 +267,13 @@ def attach_receipts(statement: bytes, receipts: list[bytes]) -> bytes:
         existing = []
     unprotected = dict(unprotected)
     unprotected[HDR_RECEIPTS] = list(existing) + [bytes(r) for r in receipts]
+    # The verifier refuses an array or map past the statement limit, so do not
+    # emit a statement it would refuse.
+    if len(unprotected[HDR_RECEIPTS]) > MAX_STATEMENT_COUNT or len(unprotected) > MAX_STATEMENT_COUNT:
+        raise CoseError(
+            f"attaching these receipts would leave an array or map of more than "
+            f"{MAX_STATEMENT_COUNT} elements in the unprotected header"
+        )
     return cbor2.dumps(
         cbor2.CBORTag(outer.tag, [protected_bstr, unprotected, payload_slot, signature])
     )
