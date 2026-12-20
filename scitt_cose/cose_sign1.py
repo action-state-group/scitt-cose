@@ -291,8 +291,13 @@ def sign_sign1(
     protected: dict | None = None,
     unprotected: dict | None = None,
     detached: bool = False,
+    statement: bool = True,
 ) -> bytes:
     """Produce a COSE_Sign1 message (CBOR tag-18) over ``payload``.
+
+    ``statement`` refuses, before signing, a header past the Signed Statement
+    limits (``MAX_STATEMENT_DEPTH``, integers in 64 signed bits), as
+    :func:`verify_sign1` would; a receipt passes ``False``.
 
     ``alg`` is ``"EdDSA"``, ``"Ed25519"``, ``"ES256"``, ``"ES384"``,
     ``"ML-DSA-65"`` or ``"ML-DSA-87"``. Give exactly one of ``private_key_pem``
@@ -330,11 +335,11 @@ def sign_sign1(
     protected_bstr = cbor2.dumps(protected) if protected else b""
     # Refuse, before anything is signed, headers the verifier would refuse.
     if protected_bstr:
-        _prescan(protected_bstr, "the protected header", outer_tag=False, limits=True)
+        _prescan(protected_bstr, "the protected header", outer_tag=False, limits=statement)
     # Encoded once: the bytes checked here are the bytes emitted, whatever the
     # signer does to the caller's objects.
     unprotected_cbor = cbor2.dumps(unprotected)
-    _prescan(unprotected_cbor, "the unprotected header", outer_tag=False, limits=True, levels=1)
+    _prescan(unprotected_cbor, "the unprotected header", outer_tag=False, limits=statement, levels=1)
     tbs = _sig_structure(protected_bstr, payload)
 
     if signer is None:

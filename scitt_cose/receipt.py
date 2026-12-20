@@ -438,6 +438,7 @@ def build_receipt(
         protected=protected,
         unprotected=unprotected,
         detached=True,
+        statement=False,
     )
 
 

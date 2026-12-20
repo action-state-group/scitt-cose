@@ -23,11 +23,12 @@ def message_alg(msg: bytes, *, payload: str = "attached") -> int | None:
     """The ``alg`` of a well-formed COSE_Sign1's protected header, or ``None``
     when the message is not one (wrong tag, not four items, trailing bytes,
     a protected header that is not a map): the normal verify path then reports
-    the structural fault, so a malformed message is never "not checked"."""
+    the structural fault, so a malformed message is never "not checked". The
+    peek applies no Signed Statement limit: the verify path does."""
     try:
         from scitt_cose.cose_sign1 import _decode_envelope
 
-        protected_bstr, unprotected, payload_slot, signature = _decode_envelope(msg)
+        protected_bstr, unprotected, payload_slot, signature = _decode_envelope(msg, statement=False)
         if not (
             isinstance(protected_bstr, (bytes, bytearray))
             and isinstance(unprotected, dict)

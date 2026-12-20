@@ -100,8 +100,11 @@ rejected).
 encoded; `outer-*` cases vary the COSE_Sign1 around a plain protected header. They are outside `manifest.json`, which is for statement and
 receipt pairs. `cases.json` gives each case's protected header and the Python and
 Go verdicts; `python_cbor2_5` is the Python verdict under `cbor2` 5 where it
-differs. Cases named `go-only-*` are refused by the Go verifier's COSE library
-and accepted by Python. Rebuild with
+differs. Cases named `go-only-*` were refused by the Go verifier's COSE library and
+accepted by Python; the Signed Statement limits (see
+`docs/verification-trust-model.md`) now make Python refuse two of them,
+`go-only-uint-over-int64` and `go-only-nested-40`, so `cases.json` is the
+verdict. Rebuild with
 `scripts/generate_statement_encoding_vectors.py`.
 
 ## `expected.json` fields

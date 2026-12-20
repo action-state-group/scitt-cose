@@ -73,3 +73,23 @@ def test_integers_stay_within_64_signed_bits(value, ok):
 def test_receipt_decoding_keeps_its_own_rule():
     msg = _message(protected={99: 2**63})
     assert strict_decode(msg, statement=False).tag == 18
+
+
+def test_a_receipt_is_signed_and_verified_under_its_own_rule(eddsa_keys):
+    from scitt_cose.receipt import build_receipt, verify_receipt
+
+    priv, pub = eddsa_keys
+    entries = ["aa", "bb", "cc"]
+    receipt = build_receipt(
+        leaf_entry_hex="bb", leaf_index=1, tree_entries_hex=entries, alg="EdDSA",
+        log_private_key_pem=priv, iat=2**63,
+    )
+    assert verify_receipt(receipt, leaf_entry_hex="bb", log_public_key_pem=pub).ok
+
+
+def test_the_ml_dsa_peek_reads_a_receipt_the_statement_limits_would_refuse():
+    from hosted_profiles.mldsa_backend import message_alg
+
+    protected = cbor2.dumps({1: -49, 99: 2**63})
+    msg = cbor2.dumps(cbor2.CBORTag(18, [protected, {}, None, bytes(64)]))
+    assert message_alg(msg, payload="detached") == -49

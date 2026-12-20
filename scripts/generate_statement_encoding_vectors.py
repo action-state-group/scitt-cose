@@ -63,7 +63,8 @@ CASES = [
     ("keys-int-and-true", BASE + "a20100f500", NO, NO),
     ("keys-zero-and-false", BASE + "a20000f400", NO, NO),
     ("keys-zero-floats", BASE + "a2f9000000f9800000", NO, NO),
-    # Refused by Go only: limits of the COSE library's decoder.
+    # Refused by Go only: limits of the COSE library's decoder. The last two
+    # names are historical: the statement limits now make Python refuse them too.
     ("go-only-array-key", BASE + "a1810100", OK, NO),
     ("go-only-map-key", BASE + "a1a000", OK, NO),
     ("go-only-uint-over-int64", BASE + "1bffffffffffffffff", NO, NO),
