@@ -54,26 +54,40 @@ def go_binary(tmp_path_factory: pytest.TempPathFactory) -> str:
     return str(out)
 
 
+@pytest.fixture(autouse=True)
+def empty_corpus(monkeypatch, tmp_path: Path) -> None:
+    """What these tests expect must not change when a file joins the corpus."""
+    folder = tmp_path / "empty-corpus"
+    folder.mkdir()
+    monkeypatch.setattr(differential_fuzz, "CORPUS", folder)
+
+
 def test_no_new_verifier_divergence(go_binary):
     """A small deterministic fuzz batch must surface no divergence outside the
-    committed baseline. (The big run is the CI `fuzz` job.)"""
+    committed baseline. (The big run is the CI `fuzz` job.)
+
+    The committed seed and the full output are a deliberate exception to the
+    nightly run's redaction: a red pull request must be reproducible by its
+    author. This is a separate process, so it replays the committed corpus too."""
     proc = subprocess.run(
         [sys.executable, str(REPO / "scripts" / "differential_fuzz.py"),
-         "--go-binary", go_binary, "--iterations", "120", "--seed", "20250612", "--redact"],
+         "--go-binary", go_binary, "--iterations", "120", "--seed", "20250612"],
         capture_output=True, text=True, timeout=600,
     )
     if proc.returncode:
-        # CI logs are public: no category, and no traceback with the seed.
-        pytest.fail("differential fuzz found a NEW Python<->Go verifier divergence not in tests/fuzz/baseline.json; "
-                    f"run this test's command without --redact:\n{proc.stdout}", pytrace=False)
+        pytest.fail(f"scripts/differential_fuzz.py --iterations 120 --seed 20250612 exited {proc.returncode}:\n"
+                    f"{proc.stdout}{proc.stderr}", pytrace=False)
 
 
 @pytest.mark.parametrize("limit", fuzz_signed.GO_LIMITS)
 def test_statements_past_a_go_limit_are_a_known_divergence(monkeypatch, go_binary, capsys, limit):
     _only(monkeypatch, "statement", limit)
-    assert differential_fuzz.main(["--go-binary", go_binary, "--iterations", "64"]) == 2  # no receipts here
+    code = differential_fuzz.main(["--go-binary", go_binary, "--iterations", "64", "--seed", "1", "--redact"])
     out = capsys.readouterr().out
-    assert f"[known] conformance:statement:py=VALID:go=INVALID:{limit}" in out and "[NEW]" not in out
+    known, new = out.count(f"[known] conformance:statement:py=VALID:go=INVALID:{limit}"), out.count("[NEW]")
+    if (code, known, new) != (2, 1, 0):  # 2: no receipts here
+        # Counts only: an assert would show the run's output.
+        pytest.fail(f"exit code {code}, {known} known and {new} new differences", pytrace=False)
 
 
 def test_a_known_limit_hides_no_other_statement():
@@ -202,6 +216,24 @@ def test_a_written_finding_replays_from_the_corpus(monkeypatch, stand_in, tmp_pa
     monkeypatch.setattr(differential_fuzz, "CORPUS", found)
     assert differential_fuzz.main(["--go-binary", wrong, "--iterations", "0"]) == 1
     assert "mutator=corpus" in capsys.readouterr().out
+
+
+def test_accepted_corpus_inputs_do_not_make_a_run_pass(monkeypatch, stand_in, tmp_path, capsys):
+    folder = tmp_path / "accepted"
+    folder.mkdir()
+    rng = random.Random(5)
+    for kind in ("statement", "receipt"):
+        change = None
+        while change != "none":
+            change, data, *leaf = getattr(fuzz_signed, kind)(rng)
+        (folder / f"{kind}.json").write_text(json.dumps({
+            "kind": kind, "alg": "EdDSA", "leaf_entry": leaf[0] if leaf else "",
+            "pubkey_pem": fuzz_signed.PEM.decode(), "input_hex": data.hex()}))
+    monkeypatch.setattr(differential_fuzz, "CORPUS", folder)
+    assert differential_fuzz.main(["--go-binary", stand_in(), "--iterations", "0"]) == 2
+    out = capsys.readouterr().out
+    assert "2 inputs (2 from the corpus)" in out and "signatures observed: 0" in out
+    assert "accepted by every verifier: 0 statements, 0 receipts" in out
 
 
 @pytest.mark.parametrize("kind", ["statement", "receipt"])

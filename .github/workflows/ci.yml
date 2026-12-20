@@ -116,8 +116,9 @@ jobs:
     # Bounded differential fuzz: seed from the v1 vectors, mutate, run every
     # mutant through BOTH verifiers (isolated subprocesses, timeout + mem cap)
     # and fail on any Python<->Go divergence NOT in tests/fuzz/baseline.json.
-    # Minutes, not hours. The log is public, so a new divergence shows as the
-    # input's sha256 only: no input, category or seed (the seed is random).
+    # Minutes, not hours. This check is required, so the seed is fixed and the
+    # log shows each divergence: the author of a red pull request can repeat the
+    # run with the same command. New inputs are drawn nightly, by fuzz.yml.
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -136,7 +137,7 @@ jobs:
         run: |
           python scripts/differential_fuzz.py \
             --go-binary "$RUNNER_TEMP/gv" \
-            --iterations 600 --redact
+            --iterations 600 --seed 20250612
 
   vectors:
     # The cross-implementation test-vector set, verified from a FRESH

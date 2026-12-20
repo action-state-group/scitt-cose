@@ -3,10 +3,27 @@
 # job compares Python and Go on every pull request; this one adds Rust, and runs
 # for 30 minutes each night.
 #
-# The log and the artifacts are public, so neither job shows a new finding's
-# input, category or seed (the seed is random): only the input's sha256. Run
-# scripts/differential_fuzz.py with several seeds and --write-findings to look
-# for it.
+# Pull requests: the seed is fixed and the log shows each divergence, so the
+# author can repeat a red run with the same command.
+#
+# Nightly (and by hand): new inputs each run. A finding may be a forgery that
+# merged code accepts, and the log is public, so it shows as a sha256 only.
+# A red run is for the repository's maintainers (MAINTAINERS.md). GitHub notifies
+# one person of a failed scheduled run, the last to change the cron line below;
+# nothing else in this repository announces it.
+# The seed is the first 15 hex digits of sha256("$FUZZ_SEED_KEY:<run id>"), where
+# FUZZ_SEED_KEY is a repository secret and the run id is the number in the run's
+# URL. GitHub does not show a secret again, so the maintainers keep a copy. To
+# get the input, build both verifiers as below at the run's commit, with the Go
+# and Rust versions printed in the run's log (the jobs ask only for stable). Then:
+#   seed=$((16#$(printf '%s' "$FUZZ_SEED_KEY:<run id>" | sha256sum | cut -c1-15)))
+#   python scripts/differential_fuzz.py --seed "$seed" --iterations <n> \
+#     --go-binary <gv> --rust-binary <rv> --write-findings out/
+# and match the sha256. The log's "differential fuzz: <inputs> inputs (<corpus>
+# from the corpus)" line gives n: inputs minus corpus.
+# Without the secret the seed is random and lost, and the log says so; then only
+# a search with other seeds can find the input.
+# Report a forgery as SECURITY.md says, not in a public issue.
 name: fuzz
 
 on:
@@ -62,9 +79,17 @@ jobs:
         run: cargo build --locked --bin scitt-cose-rust-verify
       - name: Compare the verifiers
         env:
-          LIMIT: ${{ github.event_name == 'pull_request' && '--iterations 2000' || '--seconds 1800' }}
+          FUZZ_SEED_KEY: ${{ github.event_name != 'pull_request' && secrets.FUZZ_SEED_KEY || '' }}
         run: |
-          # shellcheck disable=SC2086
-          python scripts/differential_fuzz.py $LIMIT --redact \
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            limit=(--iterations 2000 --seed 20250613)
+          elif [ -n "$FUZZ_SEED_KEY" ]; then
+            seed=$((16#$(printf '%s' "$FUZZ_SEED_KEY:$GITHUB_RUN_ID" | sha256sum | cut -c1-15)))
+            limit=(--seconds 1800 --redact --seed "$seed")
+          else
+            echo "::warning::FUZZ_SEED_KEY is not set, so this run's seed is random and cannot be recovered."
+            limit=(--seconds 1800 --redact)
+          fi
+          python scripts/differential_fuzz.py "${limit[@]}" \
             --go-binary "$RUNNER_TEMP/gv" \
             --rust-binary rust/target/debug/scitt-cose-rust-verify

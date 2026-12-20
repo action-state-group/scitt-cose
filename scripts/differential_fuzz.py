@@ -31,10 +31,11 @@ Usage:
     python scripts/differential_fuzz.py --go-binary ./gv --write-findings out/
     python scripts/differential_fuzz.py --go-binary ./gv --rust-binary ./rv --seconds 1800
 
-CI runs with ``--redact``: a finding outside the baseline may be a forgery one
-verifier accepts, so a public log gets only the count and the inputs' sha256.
-The seed is then random and not printed. Run without it, with several seeds, to
-look for the finding.
+CI runs a fixed seed on pull requests and prints what it finds, so the author
+can repeat a red run. The nightly run draws new inputs and uses ``--redact``: its
+finding may be a forgery that merged code accepts, so the public log gets only
+the count and the inputs' sha256. ``.github/workflows/fuzz.yml`` says where its
+seed comes from.
 
 ``--write-findings`` writes each finding's bytes, and beside them the JSON file to
 add to ``tests/fuzz/corpus/`` once the finding is fixed.
@@ -362,7 +363,7 @@ def main(argv=None) -> int:
 
     baseline = set(json.loads(BASELINE.read_text())["known"]) if BASELINE.is_file() else set()
     findings: dict[str, dict] = {}
-    accepted = {"statement": 0, "receipt": 0}
+    accepted = {"statement": 0, "receipt": 0}  # generated inputs only
     out_dir = Path(args.write_findings) if args.write_findings else None
     if out_dir:
         out_dir.mkdir(parents=True, exist_ok=True)
@@ -386,7 +387,7 @@ def main(argv=None) -> int:
             size = BATCH if total is None else min(BATCH, total - done)
             batch = list(enumerate(itertools.islice(stream, size), done))
             for (i, (seed, change, data)), verdicts in zip(batch, pool.map(check, batch)):
-                accepted[seed["kind"]] += set(verdicts.values()) == {"VALID"}
+                accepted[seed["kind"]] += i >= len(corpus) and set(verdicts.values()) == {"VALID"}
                 sig = _signature(seed["kind"], verdicts, seed.get("trait"))
                 if not sig or sig in findings:
                     continue
@@ -412,7 +413,7 @@ def main(argv=None) -> int:
 
     print(f"differential fuzz: {done} inputs ({len(corpus)} from the corpus), "
           f"seed {'not shown' if args.redact else seed_number}")
-    print(f"  accepted by every verifier: {accepted['statement']} statements, {accepted['receipt']} receipts")
+    print(f"  generated inputs accepted by every verifier: {accepted['statement']} statements, {accepted['receipt']} receipts")
     print(f"  signatures observed: {len(observed)}  known(baseline): {len(baseline)}")
     for sig, meta in sorted(findings.items()):
         if args.redact:
@@ -429,7 +430,7 @@ def main(argv=None) -> int:
         print(f"\nFAIL: {len(new)} new verifier divergence(s) not in baseline.")
         return 1
     if not all(accepted.values()):
-        print("\nFAIL: the verifiers accepted no statement or no receipt, so the run says nothing.")
+        print("\nFAIL: the verifiers accepted no generated statement or no generated receipt, so the run says nothing.")
         return 2
     print("\nPASS: no divergence outside the known baseline.")
     return 0
