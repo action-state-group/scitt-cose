@@ -36,7 +36,7 @@ Issues = "https://github.com/action-state-group/scitt-cose/issues"
 # on the base Python image to ship setuptools ambiently -- it doesn't on
 # every image (e.g. CI's 3.12 runner vs. 3.9), which left `build --no-isolation`
 # without a backend and failed CI.
-dev = ["pytest>=7.0", "ruff>=0.4,<0.16", "pycose>=1.1", "build>=1.0", "setuptools>=68", "wheel"]
+dev = ["pytest>=7.0", "pytest-xdist>=3.0", "ruff>=0.4,<0.16", "pycose>=1.1", "build>=1.0", "setuptools>=68", "wheel"]
 # serve: pulls in a production ASGI server for running the hosted verify
 # surface (hosted_profiles/hosted.py) from a full repo checkout — see the
 # Dockerfile. hosted_profiles/ is NOT part of this package (excluded from the
