@@ -506,7 +506,7 @@ def _verify_receipt(
     # (the same gate the statement path uses). verify_receipt never raises, so
     # the structural CoseError is captured into errors rather than propagated.
     try:
-        outer = strict_decode(receipt)
+        outer = strict_decode(receipt, statement=False)
     except CoseError as exc:
         result.errors.append(f"receipt rejected: {exc}")
         return result
@@ -643,6 +643,7 @@ def _verify_receipt(
                     public_key_pem=log_public_key_pem,
                     detached_payload=bytes.fromhex(reconstructed),
                     understood_labels=_RECEIPT_UNDERSTOOD,
+                    statement=False,
                 )
             except CoseError as exc:
                 last_error = exc
@@ -696,6 +697,7 @@ def _verify_receipt(
                 public_key_pem=log_public_key_pem,
                 detached_payload=root_bytes,
                 understood_labels=_CCF_RECEIPT_UNDERSTOOD,
+                statement=False,
             )
         except CoseError as exc:
             result.failed_at = "signature"

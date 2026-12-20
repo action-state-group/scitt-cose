@@ -4,6 +4,23 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Changed
+
+- **Signed Statements: both verifiers enforce one nesting limit and one integer
+  range** (#197). The Go verifier's COSE library refused a statement nested
+  more than 32 levels and an integer outside 64 signed bits that the Python
+  package verified, so one correctly signed statement got two verdicts. Both
+  now refuse an array or map nested more than 32 levels (the header map and
+  the outer array count: a protected header value nests 31 levels, an
+  unprotected one 30) and an integer outside -2^63 .. 2^63-1. Python
+  `verify_sign1`, `strict_decode` and `sign_sign1` therefore refuse statements
+  they accepted before. The Go verifier also refuses some statements it
+  accepted before: a header integer below -2^63 (for example -2^63-1), which
+  go-cose decoded as a big integer. Receipts keep their own encoding rule. See
+  `docs/verification-trust-model.md`; the vectors are in
+  `test-vectors/statement-encoding/`, and the two entries for these limits leave
+  `tests/fuzz/baseline.json`.
+
 ## [0.7.0] — 2026-12-16
 
 ### Fixed

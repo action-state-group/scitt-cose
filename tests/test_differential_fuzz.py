@@ -79,27 +79,6 @@ def test_no_new_verifier_divergence(go_binary):
                     f"{proc.stdout}{proc.stderr}", pytrace=False)
 
 
-@pytest.mark.parametrize("limit", fuzz_signed.GO_LIMITS)
-def test_statements_past_a_go_limit_are_a_known_divergence(monkeypatch, go_binary, capsys, limit):
-    _only(monkeypatch, "statement", limit)
-    code = differential_fuzz.main(["--go-binary", go_binary, "--iterations", "64", "--seed", "1", "--redact"])
-    out = capsys.readouterr().out
-    known, new = out.count(f"[known] conformance:statement:py=VALID:go=INVALID:{limit}"), out.count("[NEW]")
-    if (code, known, new) != (2, 1, 0):  # 2: no receipts here
-        # Counts only: an assert would show the run's output.
-        pytest.fail(f"exit code {code}, {known} known and {new} new differences", pytrace=False)
-
-
-def test_a_known_limit_hides_no_other_statement():
-    known = json.loads(differential_fuzz.BASELINE.read_text())["known"]
-    split = {"py": "VALID", "go": "INVALID"}
-    assert differential_fuzz._signature("statement", split) not in known
-    for limit in fuzz_signed.GO_LIMITS:
-        assert differential_fuzz._signature("statement", split, limit) in known
-        for other in ({"py": "INVALID", "go": "VALID"}, {"py": "CRASH", "go": "INVALID"}):
-            assert differential_fuzz._signature("statement", other, limit) not in known
-
-
 def test_redact_says_only_that_an_input_differs(monkeypatch, stand_in, capsys):
     _only(monkeypatch, "receipt", "crit")
     argv = ["--go-binary", stand_in(NO_CRIT), "--iterations", "64", "--seed", "77001", "--redact"]
@@ -167,8 +146,6 @@ def _only(monkeypatch, kind: str, change: str) -> None:
             if made in ("none", change):
                 seed = {"id": "signed", "kind": kind, "pubkey": pubkey, "alg": "EdDSA",
                         "leaf_entry": leaf[0] if leaf else ""}
-                if made in fuzz_signed.GO_LIMITS:
-                    seed["trait"] = made
                 yield seed, made, data
 
     monkeypatch.setattr(differential_fuzz, "_generated", inputs)
@@ -183,6 +160,8 @@ def test_a_verifier_with_no_defect_agrees(stand_in, capsys):
 @pytest.mark.parametrize("kind, change, defect", [
     ("statement", "signature", "cose_sign1._ed25519.verify = lambda *a: None"),
     ("statement", "crit", NO_CRIT),
+    ("statement", "depth", "cose_sign1.MAX_STATEMENT_DEPTH = 64"),
+    ("statement", "item", "cose_sign1._INT_ARGUMENT_LIMIT = 1 << 64"),
     ("statement", "repeat", "cose_sign1._strict_decode_item = lambda raw, *a, **k: cbor2.loads(raw)"),
     ("receipt", "signature", "cose_sign1._ed25519.verify = lambda *a: None"),
     ("receipt", "depth", "receipt._encoding_rule.MAX_DEPTH = 64"),

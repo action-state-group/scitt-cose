@@ -27,15 +27,12 @@ ITEMS = [bytes.fromhex(h) for h in (
     "61ff", "62c080", "63eda080", "780161", "7f6161ff", "580161", "5f4161ff", "9f01ff", "bf0101ff", "a201000100",
     "a20100180100", "a2616101614102", "a261610178016102", "a1f600", "a1410100")]
 
-#: The Go verifier's COSE library refuses a statement nested more than 32 levels
-#: deep, and an integer outside 64 signed bits anywhere in a statement's
-#: headers. Python reads both. Each is a change of its own, so that
-#: ``tests/fuzz/baseline.json`` can list it and nothing else.
-GO_LIMITS = ("past-go-depth", "past-int64")
-STATEMENT_DEPTHS = [1, 13, 14, 15, 16, 17, 28, 29, 30]
-PAST_GO_DEPTHS = [31, 32, 33, 64]
-PAST_INT64 = [item for item in ITEMS if item[1:] == b"\xff" * 8]
-STATEMENT_ITEMS = [item for item in ITEMS if item not in PAST_INT64]
+#: The Signed Statement limits both verifiers enforce (docs/verification-trust-model.md):
+#: 32 levels of arrays and maps, and integers within 64 signed bits. The depths
+#: and the items here sit on both sides of each, so a verifier that drifts from
+#: the other on either limit is a divergence.
+STATEMENT_DEPTHS = [1, 13, 14, 15, 16, 17, 28, 29, 30, 31, 32, 33, 64]
+STATEMENT_ITEMS = ITEMS
 
 Pairs = list[tuple[bytes, bytes]]
 
@@ -107,18 +104,13 @@ def _signed(rng: random.Random, change: str, protected: Pairs, unprotected: Pair
 
 def statement(rng: random.Random) -> tuple[str, bytes]:
     """A change and the Signed Statement that has it."""
-    change = rng.choice([*SHARED, *GO_LIMITS, "payload", "claims"])
+    change = rng.choice([*SHARED, "payload", "claims"])
     claims = [(_enc(1), _enc("https://issuer.invalid")), (_enc(2), _enc("urn:fuzz"))]
     protected = [(_enc(1), _enc(-8)), (_enc(3), _enc("application/json"))]
     unprotected: Pairs = []
     payload = b'{"a":1}'
     encoded = _enc(payload)
-    if change == "past-go-depth":
-        _change(rng, "depth", protected, unprotected, claims, PAST_GO_DEPTHS, [])
-    elif change == "past-int64":
-        _change(rng, rng.choice(["item", "label"]), protected, unprotected, claims, [], PAST_INT64)
-    else:
-        _change(rng, change, protected, unprotected, claims, STATEMENT_DEPTHS, STATEMENT_ITEMS)
+    _change(rng, change, protected, unprotected, claims, STATEMENT_DEPTHS, STATEMENT_ITEMS)
     if change == "payload":
         encoded = rng.choice([b"\xf6", _enc("x"), b"\x58\x07" + payload, b"\x5f" + encoded + b"\xff", _enc([1])])
     if change == "claims":

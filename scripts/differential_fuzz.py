@@ -299,16 +299,15 @@ def _rust_verdict(rust_binary: str, mutant: Path, seed: dict) -> str:
                            "--leaf-entry-hex", seed["leaf_entry"]]))
 
 
-def _signature(seed_kind: str, verdicts: dict[str, str], trait: str | None = None) -> str | None:
+def _signature(seed_kind: str, verdicts: dict[str, str]) -> str | None:
     """Stable category for the verdicts, or None if they all agree on a clean
-    one (VALID or INVALID). ``trait`` is the limit a correctly signed input goes
-    past, so that listing it in the baseline hides no other input."""
+    one (VALID or INVALID)."""
     if len(set(verdicts.values())) == 1 and set(verdicts.values()) <= {"VALID", "INVALID"}:
         return None
     # A crash or a hang, or clean answers that disagree.
     robust = {"CRASH", "TIMEOUT"}.isdisjoint(verdicts.values())
     listed = ":".join(f"{name}={verdict}" for name, verdict in verdicts.items())
-    return f"{'conformance' if robust else 'robustness'}:{seed_kind}:{listed}{f':{trait}' if trait else ''}"
+    return f"{'conformance' if robust else 'robustness'}:{seed_kind}:{listed}"
 
 
 def _corpus(folder: Path, keys: Path) -> Iterator[tuple[dict, str, bytes]]:
@@ -328,8 +327,6 @@ def _generated(rng: random.Random, seeds: list[dict], keys: Path) -> Iterator[tu
         if source == 0:
             change, data = fuzz_signed.statement(rng)
             seed = {"id": "signed", "kind": "statement", "pubkey": pubkey, "alg": "EdDSA"}
-            if change in fuzz_signed.GO_LIMITS:
-                seed["trait"] = change
             yield seed, change, data
         elif source == 1:
             change, data, leaf = fuzz_signed.receipt(rng)
@@ -388,7 +385,7 @@ def main(argv=None) -> int:
             batch = list(enumerate(itertools.islice(stream, size), done))
             for (i, (seed, change, data)), verdicts in zip(batch, pool.map(check, batch)):
                 accepted[seed["kind"]] += i >= len(corpus) and set(verdicts.values()) == {"VALID"}
-                sig = _signature(seed["kind"], verdicts, seed.get("trait"))
+                sig = _signature(seed["kind"], verdicts)
                 if not sig or sig in findings:
                     continue
                 findings[sig] = {"iteration": i, "seed_id": seed["id"], "mutator": change,
@@ -396,7 +393,7 @@ def main(argv=None) -> int:
                 if out_dir:
                     stem = out_dir / sig.replace(":", "_")
                     stem.with_suffix(".bin").write_bytes(data)
-                    entry = {k: seed[k] for k in ("kind", "alg", "leaf_entry", "trait") if k in seed}
+                    entry = {k: seed[k] for k in ("kind", "alg", "leaf_entry") if k in seed}
                     entry |= {"pubkey_pem": Path(seed["pubkey"]).read_text(), "input_hex": data.hex()}
                     stem.with_suffix(".json").write_text(json.dumps(entry, indent=1) + "\n")
             done += size
