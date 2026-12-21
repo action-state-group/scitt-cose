@@ -28,7 +28,9 @@
 </p>
 
 <p align="center"><b>New here?</b> To record what your agent did, start with
-<a href="https://github.com/action-state-group/capsule-evidence">capsule-evidence</a>.</p>
+<a href="https://github.com/action-state-group/capsule-evidence">capsule-evidence</a>.
+To verify records, ask for records or implement the spec, start with
+<a href="https://github.com/action-state-group/agent-action-capsule">agent-action-capsule</a>.</p>
 
 **For AI agents:** [llms.txt](https://agentactioncapsule.org/llms.txt) indexes
 the project's documentation as plain text.
@@ -722,7 +724,7 @@ cross-checking, hosting or history, and stays out of the wheel:
 - `scitt-cose-go-verify/`: the independent Go verifier CI cross-checks against ([above](#correctness--cross-implementation-evidence))
 - `rust/scitt-cose/`: the independent, receipt-only Rust verifier ([above](#correctness--cross-implementation-evidence))
 - `hosted_profiles/`: the hosted HTTP verifier and its viewers ([above](#hosted-verification--a-standalone-scitt-only-verifier)). Unlike the package, it renders application profiles: `aac.py` for Agent Action Capsules and `machine_mandate.py`, plus `published-witnesses.json`
-- `viewer/`: the source of the hosted viewers' bundled browser checks (`aac-crypto.js`, `witness-check.js`), built from vendored copies of the agent-action-capsule and CLL TypeScript libraries
+- `viewer/`: the source of the hosted viewers' bundled browser checks (`aac-crypto.js`, `witness-check.js`); the built bundles are committed in `viewer/dist/`. A rebuild installs the agent-action-capsule and CLL TypeScript libraries and `cborg` from npm, at the versions `viewer/package.json` pins, so it needs npm registry access and Bun: `cd viewer && npm ci && npm run check`
 - `demo/`: a synthetic, worked example: a fictional bank's three-capsule refund chain registered on a live Transparency Service. It shows one application profile on top of this substrate; nothing in it is part of the package
 - `interop/ccf/`: the IETF 126 cross-service check: one statement with receipts from two independent Transparency Services (an RFC 9162 log and a CCF node), both verified by `verify_receipt`
 - `interop/vcp/`: an envelope probe: a VeritasChain VCP event payload wrapped in a Signed Statement verifies through `parse_signed_statement` as opaque bytes
