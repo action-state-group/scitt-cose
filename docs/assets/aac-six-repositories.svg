@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 976" width="600" height="976" role="img" aria-labelledby="sr-t sr-d">
+<title id="sr-t">Agent Action Capsule: four verbs, six repositories</title>
+<desc id="sr-d">RECORD seals what an agent did, through a hook in its harness: capsule-evidence. ASK asks the other party for exactly the records it needs: agent-action-capsule, capsule-evidence. VERIFY checks records offline, without trusting the sender: agent-action-capsule, checkpointed-local-log, scitt-cose, scitt-payload-binding, capsule-anchor. SHOW lets a person read the same records: the viewers in capsule-evidence and scitt-cose. Highlighted: scitt-cose, this repository.</desc>
+<style>
+  text{font-family:Inter,system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;fill:#0B0E14}
+  .h{font-size:26px;font-weight:700}
+  .k{font-family:'IBM Plex Mono',ui-monospace,Menlo,monospace;font-weight:600;font-size:22px;letter-spacing:1px}
+  .d{font-size:23px}
+  .r{font-family:'IBM Plex Mono',ui-monospace,Menlo,monospace;font-size:19px;fill:#2F3742}
+  .mt{fill:#07614A;font-weight:600}
+  .n{font-size:19px;fill:#6B7280}
+  .t{fill:#FFFFFF;stroke:#8A919C;stroke-width:1.5}
+  .kb{fill:#F2F5F7}
+  .me{fill:#D8EFE6;stroke:#07614A;stroke-width:1.5}
+  .a{stroke:#6B7280;stroke-width:2;fill:none}
+</style>
+<defs><marker id="sr-ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10z" fill="#6B7280"/></marker></defs>
+<rect x="0" y="0" width="600" height="976" rx="16" fill="#FFFFFF"/>
+<text class="h" x="24" y="46">Four verbs, six repositories</text>
+<rect class="me" x="24" y="64" width="40" height="22" rx="6"/>
+<text class="n" x="76" y="82">this repository</text>
+<rect class="t" x="12" y="106" width="576" height="144" rx="14"/>
+<rect class="kb" x="32" y="126" width="124" height="38" rx="8"/>
+<text class="k" x="94" y="153" text-anchor="middle">RECORD</text>
+<text class="d" x="176" y="153">Seals what an agent did,</text>
+<text class="d" x="176" y="184">through a hook in its harness.</text>
+<text class="r" x="176" y="232">capsule-evidence</text>
+<path class="a" d="M300 254V282" marker-end="url(#sr-ar)"/>
+<rect class="t" x="12" y="288" width="576" height="172" rx="14"/>
+<rect class="kb" x="32" y="308" width="124" height="38" rx="8"/>
+<text class="k" x="94" y="335" text-anchor="middle">ASK</text>
+<text class="d" x="176" y="335">Asks the other party for</text>
+<text class="d" x="176" y="366">exactly the records it needs.</text>
+<text class="r" x="176" y="414">agent-action-capsule</text>
+<text class="r" x="176" y="442">capsule-evidence</text>
+<path class="a" d="M300 464V492" marker-end="url(#sr-ar)"/>
+<rect class="t" x="12" y="498" width="576" height="256" rx="14"/>
+<rect class="kb" x="32" y="518" width="124" height="38" rx="8"/>
+<text class="k" x="94" y="545" text-anchor="middle">VERIFY</text>
+<text class="d" x="176" y="545">Checks records offline,</text>
+<text class="d" x="176" y="576">without trusting the sender.</text>
+<text class="r" x="176" y="624">agent-action-capsule</text>
+<text class="r" x="176" y="652">checkpointed-local-log</text>
+<rect class="me" x="168" y="660" width="130" height="27" rx="6"/>
+<text class="r mt" x="176" y="680">scitt-cose</text>
+<text class="r" x="176" y="708">scitt-payload-binding</text>
+<text class="r" x="176" y="736">capsule-anchor</text>
+<path class="a" d="M300 758V786" marker-end="url(#sr-ar)"/>
+<rect class="t" x="12" y="792" width="576" height="172" rx="14"/>
+<rect class="kb" x="32" y="812" width="124" height="38" rx="8"/>
+<text class="k" x="94" y="839" text-anchor="middle">SHOW</text>
+<text class="d" x="176" y="839">Lets a person read</text>
+<text class="d" x="176" y="870">the same records.</text>
+<text class="r" x="176" y="918">capsule-evidence</text>
+<text class="n" x="378" y="918">viewer</text>
+<rect class="me" x="168" y="926" width="130" height="27" rx="6"/>
+<text class="r mt" x="176" y="946">scitt-cose</text>
+<text class="n" x="310" y="946">viewer</text>
+</svg>

@@ -1,8 +1,14 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <p align="center">
-  <img src="https://raw.githubusercontent.com/action-state-group/scitt-cose/main/docs/assets/aac-mark.svg" alt="Agent Action Capsule mark" width="120">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/action-state-group/scitt-cose/main/docs/assets/aac-mark-dark.svg">
+    <img src="https://raw.githubusercontent.com/action-state-group/scitt-cose/main/docs/assets/aac-mark.svg" alt="Agent Action Capsule mark" width="80">
+  </picture>
   &nbsp;&nbsp;&nbsp;
-  <img src="https://raw.githubusercontent.com/action-state-group/scitt-cose/main/docs/assets/aac-secretary-bird.svg" alt="secretary bird" title="secretary bird" width="132">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/action-state-group/scitt-cose/main/docs/assets/aac-secretary-bird-dark.svg">
+    <img src="https://raw.githubusercontent.com/action-state-group/scitt-cose/main/docs/assets/aac-secretary-bird.svg" alt="secretary bird" title="secretary bird" width="88">
+  </picture>
 </p>
 
 <h1 align="center">scitt-cose</h1>
@@ -21,14 +27,34 @@
   <a href="https://agentactioncapsule.org/docs/verify-a-capsule.html">Verify a capsule</a>
 </p>
 
+<p align="center"><b>New here?</b> To record what your agent did, start with
+<a href="https://github.com/action-state-group/capsule-evidence">capsule-evidence</a>.</p>
+
+**For AI agents:** [llms.txt](https://agentactioncapsule.org/llms.txt) indexes
+the project's documentation as plain text.
+
 ## Part of Agent Action Capsule
 
 Agent Action Capsule is [proposed to AAIF](https://github.com/aaif/project-proposals/issues/80)
 as one project with four verbs: **RECORD** what an agent did, **ASK** another party for exactly
 the records you need, **VERIFY** them offline without trusting the sender, and **SHOW** them to
-a person.
+a person. Six repositories carry it:
 
-This repository serves **VERIFY** and **SHOW**: COSE Receipts, and a viewer for the records.
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/action-state-group/scitt-cose/main/docs/assets/aac-six-repositories-dark.svg">
+    <img src="https://raw.githubusercontent.com/action-state-group/scitt-cose/main/docs/assets/aac-six-repositories.svg" width="440" alt="Four verbs, six repositories. RECORD seals what an agent did, through a hook in its harness: capsule-evidence. ASK asks the other party for exactly the records it needs: agent-action-capsule, capsule-evidence. VERIFY checks records offline, without trusting the sender: agent-action-capsule, checkpointed-local-log, scitt-cose, scitt-payload-binding, capsule-anchor. SHOW lets a person read the same records: the viewers in capsule-evidence and scitt-cose. Highlighted: scitt-cose, this repository.">
+  </picture>
+</p>
+
+| Repository | Use it when |
+|---|---|
+| [capsule-evidence](https://github.com/action-state-group/capsule-evidence) (start here) | **RECORD, ASK, SHOW.** You run an agent and want a capsule for each action it takes, sealed through a hook in its harness ([adapters for agent frameworks](https://github.com/action-state-group/capsule-evidence/tree/main/docs/adapters)), or you need to answer another party's request for records. |
+| [agent-action-capsule](https://github.com/action-state-group/agent-action-capsule) | **ASK, VERIFY.** You check capsules someone else made, ask another party for records, or implement the format yourself: verifiers in Python, TypeScript, Go and Rust, and the conformance vectors. |
+| [checkpointed-local-log](https://github.com/action-state-group/checkpointed-local-log) | **VERIFY.** Lower-level plumbing: use it directly only when you build your own log layer. An append-only log whose signed checkpoints witnesses check; capsule-evidence already uses it. |
+| [scitt-cose](https://github.com/action-state-group/scitt-cose) (**this repository**) | **VERIFY, SHOW.** Lower-level plumbing: use it directly only when you build your own receipt layer. A transparency log's receipt that a record is included in it, in the SCITT format (RFC 9943), and a viewer for the records. |
+| [scitt-payload-binding](https://github.com/action-state-group/scitt-payload-binding) | **VERIFY.** Lower-level plumbing: use it directly only when you build your own canonicalization layer. A record declares which canonicalization produced its digest, so anyone holding the content can recompute it. |
+| [capsule-anchor](https://github.com/action-state-group/capsule-anchor) | **VERIFY.** You want to run your own Transparency Service that witnesses checkpoints. Optional: anyone can run it, and using it is not required. |
 
 A generic, **payload-agnostic** IETF **SCITT + COSE Receipts** substrate for Python:
 build/verify COSE_Sign1 **Signed Statements**, verify **Receipts** and RFC 9162
@@ -148,69 +174,119 @@ Out of scope (documented, deliberately not built):
 ## Install
 
 ```bash
-pip install cbor2 cryptography          # runtime deps
-# from a checkout (package root):
-pip install -e .
+pip install scitt-cose
 ```
+
+From a checkout (package root), instead: `pip install cbor2 cryptography`
+(the runtime dependencies), then `pip install -e .`
 
 ## Quick start
 
+**1. Install**, in a new directory:
+
+```bash
+python3 -m venv .venv
+. .venv/bin/activate
+pip install scitt-cose
+```
+
+**2. Save this as `quickstart.py`:**
+
 ```python
-from cryptography.hazmat.primitives.asymmetric import ed25519
-from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives \
+    .asymmetric import ed25519
+from cryptography.hazmat.primitives \
+    import serialization as ser
 from scitt_cose import (
-    build_signed_statement, parse_signed_statement,
-    merkle_root, inclusion_proof, verify_inclusion,
-    consistency_proof, verify_consistency,
+    build_signed_statement,
+    parse_signed_statement,
+    merkle_root, inclusion_proof,
+    verify_inclusion,
+    consistency_proof,
+    verify_consistency,
     build_receipt, verify_receipt,
     attach_receipts, extract_receipts,
 )
 
-# --- a key (caller supplies everything) ---
-sk = ed25519.Ed25519PrivateKey.generate()
-priv = sk.private_bytes(serialization.Encoding.PEM,
-                        serialization.PrivateFormat.PKCS8,
-                        serialization.NoEncryption())
-pub = sk.public_key().public_bytes(serialization.Encoding.PEM,
-                                    serialization.PublicFormat.SubjectPublicKeyInfo)
+# --- a key (caller supplies
+# everything) ---
+sk = (ed25519.Ed25519PrivateKey
+      .generate())
+priv = sk.private_bytes(
+    ser.Encoding.PEM,
+    ser.PrivateFormat.PKCS8,
+    ser.NoEncryption())
+pub = sk.public_key().public_bytes(
+    ser.Encoding.PEM,
+    ser.PublicFormat
+    .SubjectPublicKeyInfo)
 
-# --- Signed Statement (generic; no profile) ---
+# --- Signed Statement (generic;
+# no profile) ---
 stmt = build_signed_statement(
     b'{"hello":"world"}',
     alg="EdDSA", private_key_pem=priv,
     issuer="https://issuer.example",
     subject="my-artifact",
     content_type="application/json",
-    extra_cwt_claims={"my_claim": "x", 99: 1},  # str- or int-keyed
+    # str- or int-keyed
+    extra_cwt_claims={"my_claim": "x",
+                      99: 1},
 )
-parsed = parse_signed_statement(stmt, public_key_pem=pub)
-assert parsed["signature_verified"] is True
-assert parsed["issuer"] == "https://issuer.example"
+parsed = parse_signed_statement(
+    stmt, public_key_pem=pub)
+assert (parsed["signature_verified"]
+        is True)
+assert (parsed["issuer"]
+        == "https://issuer.example")
 
-# --- Merkle (RFC 9162 SHA-256; hex in/out) ---
-entries = [b"a".hex(), b"b".hex(), b"c".hex(), b"d".hex()]
+# --- Merkle (RFC 9162 SHA-256;
+# hex in/out) ---
+entries = [b"a".hex(), b"b".hex(),
+           b"c".hex(), b"d".hex()]
 root = merkle_root(entries)
 path = inclusion_proof(entries, 2)
-assert verify_inclusion(entries[2], 2, len(entries), path, root)
+assert verify_inclusion(
+    entries[2], 2, len(entries),
+    path, root)
 
-cproof = consistency_proof(entries, 2, 4)
-assert verify_consistency(merkle_root(entries[:2]), root, 2, 4, cproof)
+cproof = consistency_proof(
+    entries, 2, 4)
+assert verify_consistency(
+    merkle_root(entries[:2]), root,
+    2, 4, cproof)
 
 # --- Receipt (primitive) + verify ---
+# here the "log" key is our key
 receipt = build_receipt(
-    leaf_entry_hex=entries[2], leaf_index=2, tree_entries_hex=entries,
-    alg="EdDSA", log_private_key_pem=priv,     # here the "log" key is our key
+    leaf_entry_hex=entries[2],
+    leaf_index=2,
+    tree_entries_hex=entries,
+    alg="EdDSA",
+    log_private_key_pem=priv,
 )
-res = verify_receipt(receipt, leaf_entry_hex=entries[2], log_public_key_pem=pub)
+res = verify_receipt(
+    receipt, leaf_entry_hex=entries[2],
+    log_public_key_pem=pub)
 assert res.ok and res.root == root
-# res.tree_size / res.leaf_index are NOT authenticated: res.position_authenticated
-# is False. Pass trusted_tree_head=TreeHead(root_hex, tree_size) from a signed
-# tree head you verified yourself to authenticate them.
+# res.tree_size / res.leaf_index are
+# NOT authenticated:
+# res.position_authenticated is False.
+# Pass trusted_tree_head=TreeHead(
+# root_hex, tree_size) from a signed
+# tree head you verified yourself to
+# authenticate them.
 
-# --- Transparent Statement = Signed Statement + Receipts ---
-transparent = attach_receipts(stmt, [receipt])
-assert extract_receipts(transparent) == [receipt]
+# --- Transparent Statement =
+# Signed Statement + Receipts ---
+transparent = attach_receipts(
+    stmt, [receipt])
+assert (extract_receipts(transparent)
+        == [receipt])
+print("all checks passed")
 ```
+
+**3. Run it:** `python quickstart.py` prints `all checks passed`.
 
 ## CLI
 
