@@ -1,8 +1,14 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <p align="center">
-  <img src="https://raw.githubusercontent.com/action-state-group/scitt-cose/main/docs/assets/aac-mark.svg" alt="Agent Action Capsule mark" width="120">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/action-state-group/scitt-cose/main/docs/assets/aac-mark-dark.svg">
+    <img src="https://raw.githubusercontent.com/action-state-group/scitt-cose/main/docs/assets/aac-mark.svg" alt="Agent Action Capsule mark" width="80">
+  </picture>
   &nbsp;&nbsp;&nbsp;
-  <img src="https://raw.githubusercontent.com/action-state-group/scitt-cose/main/docs/assets/aac-secretary-bird.svg" alt="secretary bird" title="secretary bird" width="132">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/action-state-group/scitt-cose/main/docs/assets/aac-secretary-bird-dark.svg">
+    <img src="https://raw.githubusercontent.com/action-state-group/scitt-cose/main/docs/assets/aac-secretary-bird.svg" alt="secretary bird" title="secretary bird" width="88">
+  </picture>
 </p>
 
 <h1 align="center">scitt-cose</h1>
@@ -21,14 +27,34 @@
   <a href="https://agentactioncapsule.org/docs/verify-a-capsule.html">Verify a capsule</a>
 </p>
 
+<p align="center"><b>New here?</b> To record what your agent did, start with
+<a href="https://github.com/action-state-group/capsule-evidence">capsule-evidence</a>.</p>
+
+**For AI agents:** [llms.txt](https://agentactioncapsule.org/llms.txt) indexes
+the project's documentation as plain text.
+
 ## Part of Agent Action Capsule
 
 Agent Action Capsule is [proposed to AAIF](https://github.com/aaif/project-proposals/issues/80)
 as one project with four verbs: **RECORD** what an agent did, **ASK** another party for exactly
 the records you need, **VERIFY** them offline without trusting the sender, and **SHOW** them to
-a person.
+a person. Six repositories carry it:
 
-This repository serves **VERIFY** and **SHOW**: COSE Receipts, and a viewer for the records.
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/action-state-group/scitt-cose/main/docs/assets/aac-six-repositories-dark.svg">
+    <img src="https://raw.githubusercontent.com/action-state-group/scitt-cose/main/docs/assets/aac-six-repositories.svg" width="440" alt="Four verbs, six repositories. RECORD seals what an agent did, through a hook in its harness: capsule-evidence. ASK asks the other party for exactly the records it needs: agent-action-capsule, capsule-evidence. VERIFY checks records offline, without trusting the sender: agent-action-capsule, checkpointed-local-log, scitt-cose, scitt-payload-binding, capsule-anchor. SHOW lets a person read the same records: the viewers in capsule-evidence and scitt-cose. Highlighted: scitt-cose, this repository.">
+  </picture>
+</p>
+
+| Repository | Use it when |
+|---|---|
+| [capsule-evidence](https://github.com/action-state-group/capsule-evidence) (start here) | **RECORD, ASK, SHOW.** You run an agent and want a capsule for each action it takes, sealed through a hook in its harness ([adapters for agent frameworks](https://github.com/action-state-group/capsule-evidence/tree/main/docs/adapters)), or you need to answer another party's request for records. |
+| [agent-action-capsule](https://github.com/action-state-group/agent-action-capsule) | **ASK, VERIFY.** You check capsules someone else made, ask another party for records, or implement the format yourself: verifiers in Python, TypeScript, Go and Rust, and the conformance vectors. |
+| [checkpointed-local-log](https://github.com/action-state-group/checkpointed-local-log) | **VERIFY.** Lower-level plumbing: use it directly only when you build your own log layer. An append-only log whose signed checkpoints witnesses check; capsule-evidence already uses it. |
+| [scitt-cose](https://github.com/action-state-group/scitt-cose) (**this repository**) | **VERIFY, SHOW.** Lower-level plumbing: use it directly only when you build your own receipt layer. A transparency log's receipt that a record is included in it: a COSE Receipt (RFC 9942), as used in SCITT (RFC 9943), and a viewer for the records. |
+| [scitt-payload-binding](https://github.com/action-state-group/scitt-payload-binding) | **VERIFY.** Lower-level plumbing: use it directly only when you build your own canonicalization layer. A record declares which canonicalization produced its digest, so anyone holding the content can recompute it. |
+| [capsule-anchor](https://github.com/action-state-group/capsule-anchor) | **VERIFY.** You want to run your own Transparency Service that witnesses checkpoints. Optional: anyone can run it, and using it is not required. |
 
 A generic, **payload-agnostic** IETF **SCITT + COSE Receipts** substrate for Python:
 build/verify COSE_Sign1 **Signed Statements**, verify **Receipts** and RFC 9162
@@ -148,89 +174,147 @@ Out of scope (documented, deliberately not built):
 ## Install
 
 ```bash
-pip install cbor2 cryptography          # runtime deps
-# from a checkout (package root):
-pip install -e .
+pip install scitt-cose
 ```
+
+From a checkout (package root), instead: `pip install cbor2 cryptography`
+(the runtime dependencies), then `pip install -e .`
 
 ## Quick start
 
+**1. Install**, in a new directory:
+
+```bash
+python3 -m venv .venv
+. .venv/bin/activate
+pip install scitt-cose
+```
+
+**2. Save this as `quickstart.py`:**
+
 ```python
-from cryptography.hazmat.primitives.asymmetric import ed25519
-from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives \
+    .asymmetric import ed25519
+from cryptography.hazmat.primitives \
+    import serialization as ser
 from scitt_cose import (
-    build_signed_statement, parse_signed_statement,
-    merkle_root, inclusion_proof, verify_inclusion,
-    consistency_proof, verify_consistency,
+    build_signed_statement,
+    parse_signed_statement,
+    merkle_root, inclusion_proof,
+    verify_inclusion,
+    consistency_proof,
+    verify_consistency,
     build_receipt, verify_receipt,
     attach_receipts, extract_receipts,
 )
 
-# --- a key (caller supplies everything) ---
-sk = ed25519.Ed25519PrivateKey.generate()
-priv = sk.private_bytes(serialization.Encoding.PEM,
-                        serialization.PrivateFormat.PKCS8,
-                        serialization.NoEncryption())
-pub = sk.public_key().public_bytes(serialization.Encoding.PEM,
-                                    serialization.PublicFormat.SubjectPublicKeyInfo)
+# --- a key (caller supplies
+# everything) ---
+sk = (ed25519.Ed25519PrivateKey
+      .generate())
+priv = sk.private_bytes(
+    ser.Encoding.PEM,
+    ser.PrivateFormat.PKCS8,
+    ser.NoEncryption())
+pub = sk.public_key().public_bytes(
+    ser.Encoding.PEM,
+    ser.PublicFormat
+    .SubjectPublicKeyInfo)
 
-# --- Signed Statement (generic; no profile) ---
+# --- Signed Statement (generic;
+# no profile) ---
 stmt = build_signed_statement(
     b'{"hello":"world"}',
     alg="EdDSA", private_key_pem=priv,
     issuer="https://issuer.example",
     subject="my-artifact",
     content_type="application/json",
-    extra_cwt_claims={"my_claim": "x", 99: 1},  # str- or int-keyed
+    # str- or int-keyed
+    extra_cwt_claims={"my_claim": "x",
+                      99: 1},
 )
-parsed = parse_signed_statement(stmt, public_key_pem=pub)
-assert parsed["signature_verified"] is True
-assert parsed["issuer"] == "https://issuer.example"
+parsed = parse_signed_statement(
+    stmt, public_key_pem=pub)
+assert (parsed["signature_verified"]
+        is True)
+assert (parsed["issuer"]
+        == "https://issuer.example")
 
-# --- Merkle (RFC 9162 SHA-256; hex in/out) ---
-entries = [b"a".hex(), b"b".hex(), b"c".hex(), b"d".hex()]
+# --- Merkle (RFC 9162 SHA-256;
+# hex in/out) ---
+entries = [b"a".hex(), b"b".hex(),
+           b"c".hex(), b"d".hex()]
 root = merkle_root(entries)
 path = inclusion_proof(entries, 2)
-assert verify_inclusion(entries[2], 2, len(entries), path, root)
+assert verify_inclusion(
+    entries[2], 2, len(entries),
+    path, root)
 
-cproof = consistency_proof(entries, 2, 4)
-assert verify_consistency(merkle_root(entries[:2]), root, 2, 4, cproof)
+cproof = consistency_proof(
+    entries, 2, 4)
+assert verify_consistency(
+    merkle_root(entries[:2]), root,
+    2, 4, cproof)
 
 # --- Receipt (primitive) + verify ---
+# here the "log" key is our key
 receipt = build_receipt(
-    leaf_entry_hex=entries[2], leaf_index=2, tree_entries_hex=entries,
-    alg="EdDSA", log_private_key_pem=priv,     # here the "log" key is our key
+    leaf_entry_hex=entries[2],
+    leaf_index=2,
+    tree_entries_hex=entries,
+    alg="EdDSA",
+    log_private_key_pem=priv,
 )
-res = verify_receipt(receipt, leaf_entry_hex=entries[2], log_public_key_pem=pub)
+res = verify_receipt(
+    receipt, leaf_entry_hex=entries[2],
+    log_public_key_pem=pub)
 assert res.ok and res.root == root
-# res.tree_size / res.leaf_index are NOT authenticated: res.position_authenticated
-# is False. Pass trusted_tree_head=TreeHead(root_hex, tree_size) from a signed
-# tree head you verified yourself to authenticate them.
+# res.tree_size / res.leaf_index are
+# NOT authenticated:
+# res.position_authenticated is False.
+# Pass trusted_tree_head=TreeHead(
+# root_hex, tree_size) from a signed
+# tree head you verified yourself to
+# authenticate them.
 
-# --- Transparent Statement = Signed Statement + Receipts ---
-transparent = attach_receipts(stmt, [receipt])
-assert extract_receipts(transparent) == [receipt]
+# --- Transparent Statement =
+# Signed Statement + Receipts ---
+transparent = attach_receipts(
+    stmt, [receipt])
+assert (extract_receipts(transparent)
+        == [receipt])
+print("all checks passed")
 ```
+
+**3. Run it:** `python quickstart.py` prints `all checks passed`.
 
 ## CLI
 
 ```bash
-scitt-cose --statement stmt.cose --statement-pubkey issuer.pem
-scitt-cose --receipt receipt.cose --receipt-log-pubkey log.pem --leaf-entry-hex 61
-scitt-cose --statement stmt.cose --receipt receipt.cose \
-           --receipt-log-pubkey log.pem --leaf-entry-hex 61 --json
+# a signed statement
+scitt-cose --statement stmt.cose \
+  --statement-pubkey issuer.pem
+
+# a receipt
+scitt-cose --receipt receipt.cose \
+  --receipt-log-pubkey log.pem \
+  --leaf-entry-hex 61
+
+# both, as JSON
+scitt-cose --statement stmt.cose \
+  --receipt receipt.cose \
+  --receipt-log-pubkey log.pem \
+  --leaf-entry-hex 61 --json
 ```
 
 ## Public API
 
-| Area | Functions / types |
-|---|---|
-| COSE_Sign1 | `sign_sign1`, `verify_sign1`, `Sign1`, `CoseError` |
-| Statements | `build_signed_statement`, `parse_signed_statement`, `attach_receipts`, `extract_receipts` |
-| Merkle | `leaf_hash`, `merkle_root`, `inclusion_proof`, `verify_inclusion`, `consistency_proof`, `verify_consistency` |
-| Receipts | `build_receipt`, `verify_receipt`, `ReceiptResult`, `TreeHead` |
-| CLL (`scitt_cose.cll`, its own namespace) | `verify_leaf_against_checkpoint`, `verify_checkpoint_chain`, `verify_range_against_checkpoint`, `witness_status_line`; the proof types `InclusionProof`, `ConsistencyProof`, `RangeProof`, `Checkpoint`; the MMR primitives (`leaf_hash`, `interior_hash`, `root_from_peaks`, `peaks`, `verify_inclusion`, `verify_consistency`, `verify_range`) |
-| Status | `DRAFT_TRACKING_NOTICE`, `RFC_SCITT_ARCHITECTURE`, `RFC_COSE_RECEIPTS`, `SUBSTRATE_RFCS` (`DRAFT_*` names kept as aliases) |
+- **COSE_Sign1**: `sign_sign1`, `verify_sign1`, `Sign1`, `CoseError`
+- **Statements**: `build_signed_statement`, `parse_signed_statement`, `attach_receipts`, `extract_receipts`
+- **Merkle**: `leaf_hash`, `merkle_root`, `inclusion_proof`, `verify_inclusion`, `consistency_proof`, `verify_consistency`
+- **Receipts**: `build_receipt`, `verify_receipt`, `ReceiptResult`, `TreeHead`
+- **CLL (`scitt_cose.cll`, its own namespace)**: `verify_leaf_against_checkpoint`, `verify_checkpoint_chain`, `verify_range_against_checkpoint`, `witness_status_line`; the proof types `InclusionProof`, `ConsistencyProof`, `RangeProof`, `Checkpoint`; the MMR primitives (`leaf_hash`, `interior_hash`, `root_from_peaks`, `peaks`, `verify_inclusion`, `verify_consistency`, `verify_range`)
+- **Status**: `DRAFT_TRACKING_NOTICE`, `RFC_SCITT_ARCHITECTURE`, `RFC_COSE_RECEIPTS`, `SUBSTRATE_RFCS` (`DRAFT_*` names kept as aliases)
 
 ### Failure contract
 
@@ -258,7 +342,7 @@ continuous differential fuzzing (see below).
   bad signature) or no key was supplied, those top-level fields are `None`, and
   the structurally-decoded values are fenced under an explicit `unverified`
   sub-dict — so an integrator can never mistake an attacker-chosen issuer for a
-  signed one. `verified ⇒ trust the fields; not verified ⇒ they are under
+  signed one. Verified ⇒ trust the fields; not verified ⇒ they are under
   `unverified`, clearly labelled.
 - **Strict, non-malleable decoding.** Both verify paths reject trailing bytes
   after the COSE_Sign1, indefinite-length / non-deterministic encodings, and
@@ -367,7 +451,7 @@ boolean, and shows the lag when it is known.
 - **It knows one format.** `Checkpoint.digest()` is a byte-identical port of
   the checkpoint record that
   [checkpointed-local-log](https://github.com/action-state-group/checkpointed-local-log)
-  and `capsule-emit` produce. It is a port, not an import, so this package
+  and `capsule-evidence` produce. It is a port, not an import, so this package
   still depends only on `cbor2` and `cryptography`. The records under the
   leaves stay opaque: the module sees only their digests.
 - **It does not check the checkpoint's own signature.** The producer signs
@@ -417,7 +501,9 @@ It does **not** import `cwt` / `python-cwt`, `pycose`, or any consuming
 product/profile package. Verify:
 
 ```bash
-grep -rnE 'import (cwt|pycose)\b' scitt_cose/   # → nothing
+# prints nothing
+grep -rnE 'import (cwt|pycose)\b' \
+  scitt_cose/
 ```
 
 Two tests keep this true: the COSE-library import guard and the
@@ -515,16 +601,26 @@ operational trust obligations — deliberately out of scope here.
 Run it standalone from a repo checkout (no other service involved):
 
 ```bash
-# Under a production ASGI server (pip install ".[serve]" from the checkout):
-uvicorn hosted_profiles.hosted:make_asgi_app --factory --host 0.0.0.0 --port 8080
+# Under a production ASGI server
+# (pip install ".[serve]" from the
+# checkout):
+uvicorn \
+  hosted_profiles.hosted:make_asgi_app \
+  --factory --host 0.0.0.0 --port 8080
 
-# Or containerized (Dockerfile ships in the repo):
-docker build -t scitt-verifier . && docker run -p 8080:8080 scitt-verifier
+# Or containerized (the Dockerfile
+# ships in the repo):
+docker build -t scitt-verifier .
+docker run -p 8080:8080 scitt-verifier
 ```
 
 ```
-GET  /         -> capabilities (what it does / does not do)
-POST /verify   -> {valid, statement, receipt, reasons}   # JSON body, see below
+GET  /
+  -> capabilities
+     (what it does / does not do)
+POST /verify   (JSON body, see below)
+  -> {valid, statement, receipt,
+      reasons}
 ```
 
 `GET /` is content-negotiated: browsers (`Accept: text/html`) get a static
@@ -582,8 +678,11 @@ keys, and an `expected.json` documenting every protected-header field a
 verifier needs. Verify from a clean checkout:
 
 ```bash
-git clone https://github.com/action-state-group/scitt-cose
-cd scitt-cose && pip install -e . && python -m scitt_cose.vectors
+R=https://github.com/action-state-group
+git clone $R/scitt-cose
+cd scitt-cose
+pip install -e .
+python -m scitt_cose.vectors
 ```
 
 or from the published package (the runner ships in **scitt-cose ≥ 0.1.0**):
@@ -608,11 +707,9 @@ promise, own `SHA256SUMS`. Details:
 
 ### More vector sets in this repository
 
-| Set | What it pins | Checked by |
-|---|---|---|
-| [`test-vectors/mmr/`](test-vectors/mmr/) | MMR known answers (KAT39), inclusion and consistency proofs, and range proofs | `scitt_cose.cll` (`tests/test_cll.py`) and the browser range check |
-| [`test-vectors/capsule-id/`](test-vectors/capsule-id/) | the browser port of the Agent Action Capsule id recompute, against that library's Python reference | the hosted viewers only (`hosted_profiles/`); not the package |
-| [`test-vectors/tamper-states/`](test-vectors/tamper-states/) | four bundle states (offline pass, digest mismatch, chain gap, witness downgrade) for the bundle viewer's checks | the hosted viewers only (`hosted_profiles/`); not the package |
+- [`test-vectors/mmr/`](test-vectors/mmr/): MMR known answers (KAT39), inclusion and consistency proofs, and range proofs. Checked by `scitt_cose.cll` (`tests/test_cll.py`) and the browser range check.
+- [`test-vectors/capsule-id/`](test-vectors/capsule-id/): the browser port of the Agent Action Capsule id recompute, against that library's Python reference. Checked by the hosted viewers only (`hosted_profiles/`); not the package.
+- [`test-vectors/tamper-states/`](test-vectors/tamper-states/): four bundle states (offline pass, digest mismatch, chain gap, witness downgrade) for the bundle viewer's checks. Checked by the hosted viewers only (`hosted_profiles/`); not the package.
 
 The last two exist for the hosted viewers, which render one application
 profile. The package itself never reads them.
@@ -622,24 +719,25 @@ profile. The package itself never reads them.
 The published package is `scitt_cose/` alone. Everything else is here for
 cross-checking, hosting or history, and stays out of the wheel:
 
-| Path | What it is |
-|---|---|
-| `scitt-cose-go-verify/` | the independent Go verifier CI cross-checks against ([above](#correctness--cross-implementation-evidence)) |
-| `rust/scitt-cose/` | the independent, receipt-only Rust verifier ([above](#correctness--cross-implementation-evidence)) |
-| `hosted_profiles/` | the hosted HTTP verifier and its viewers ([above](#hosted-verification--a-standalone-scitt-only-verifier)). Unlike the package, it renders application profiles: `aac.py` for Agent Action Capsules and `machine_mandate.py`, plus `published-witnesses.json` |
-| `viewer/` | the source of the hosted viewers' bundled browser checks (`aac-crypto.js`, `witness-check.js`), built from vendored copies of the agent-action-capsule and CLL TypeScript libraries |
-| `demo/` | a synthetic, worked example: a fictional bank's three-capsule refund chain registered on a live Transparency Service. It shows one application profile on top of this substrate; nothing in it is part of the package |
-| `interop/ccf/` | the IETF 126 cross-service check: one statement with receipts from two independent Transparency Services (an RFC 9162 log and a CCF node), both verified by `verify_receipt` |
-| `interop/vcp/` | an envelope probe: a VeritasChain VCP event payload wrapped in a Signed Statement verifies through `parse_signed_statement` as opaque bytes |
-| `scripts/` | one-time vector generators (each says what it pins), the Python-vs-Go differential fuzzer, and `smoke_verify.py`, which checks a running verifier |
-| `docs/` | the hardening review, the hosted-verifier design, the verification trust model and the launch checklist |
-| `INTEROP.md` | a pointer: the interop registry moved to agent-action-capsule |
+- `scitt-cose-go-verify/`: the independent Go verifier CI cross-checks against ([above](#correctness--cross-implementation-evidence))
+- `rust/scitt-cose/`: the independent, receipt-only Rust verifier ([above](#correctness--cross-implementation-evidence))
+- `hosted_profiles/`: the hosted HTTP verifier and its viewers ([above](#hosted-verification--a-standalone-scitt-only-verifier)). Unlike the package, it renders application profiles: `aac.py` for Agent Action Capsules and `machine_mandate.py`, plus `published-witnesses.json`
+- `viewer/`: the source of the hosted viewers' bundled browser checks (`aac-crypto.js`, `witness-check.js`), built from vendored copies of the agent-action-capsule and CLL TypeScript libraries
+- `demo/`: a synthetic, worked example: a fictional bank's three-capsule refund chain registered on a live Transparency Service. It shows one application profile on top of this substrate; nothing in it is part of the package
+- `interop/ccf/`: the IETF 126 cross-service check: one statement with receipts from two independent Transparency Services (an RFC 9162 log and a CCF node), both verified by `verify_receipt`
+- `interop/vcp/`: an envelope probe: a VeritasChain VCP event payload wrapped in a Signed Statement verifies through `parse_signed_statement` as opaque bytes
+- `scripts/`: one-time vector generators (each says what it pins), the Python-vs-Go differential fuzzer, and `smoke_verify.py`, which checks a running verifier
+- `docs/`: the hardening review, the hosted-verifier design, the verification trust model and the launch checklist
+- `INTEROP.md`: a pointer: the interop registry moved to agent-action-capsule
 
 ## Tests
 
 ```bash
-python3 -m pytest -q                     # unit + conformance suite (package root)
-SCITT_REQUIRE_GO=1 python3 -m pytest -q  # also forces the Go cross-check
+# unit + conformance suite
+# (from the package root)
+python3 -m pytest -q
+# also forces the Go cross-check
+SCITT_REQUIRE_GO=1 python3 -m pytest -q
 python3 -m ruff check .
 ```
 
@@ -649,4 +747,7 @@ Apache-2.0 — see [LICENSE](LICENSE) and [NOTICE](NOTICE). Contributions are
 accepted under the Developer Certificate of Origin (sign your commits with
 `git commit -s`); scope rules and the standards-honesty gates are in
 [CONTRIBUTING.md](CONTRIBUTING.md). Releases are cut through a reviewed version-bump pull
-request; see [RELEASING.md](RELEASING.md).
+request; see [RELEASING.md](RELEASING.md). How the project is run is in
+[GOVERNANCE.md](GOVERNANCE.md); the maintainers are listed in
+[MAINTAINERS.md](MAINTAINERS.md), and security reports go through
+[SECURITY.md](SECURITY.md).
