@@ -2025,6 +2025,7 @@
   var CHECKPOINT_CONTENT_TYPE = "application/cll-checkpoint+cbor";
   var CADENCE_EXTENSIONS = ["x-cadence-witness/v0", "cadence-witness/v0", "x-deal-cadence-v0"];
   var CADENCE_DEPTH = 16;
+  var LOG_ID = /^[A-Za-z0-9._:/-]{1,191}$/;
   var ED25519_SPKI_PREFIX = "302a300506032b6570032100";
   var enc = new TextEncoder;
   var canonicalCbor = (value) => encode(value, rfc8949EncodeOptions);
@@ -2143,6 +2144,8 @@
       const subject = cwt.get(2);
       if (typeof logId !== "string" || typeof subject !== "string")
         return fail("malformed CWT claims");
+      if (!LOG_ID.test(logId))
+        return fail("malformed log id");
       const claims = decode(items[2], cborOptions);
       if (!(claims instanceof Map) || !bytesEqual(canonicalCbor(claims), items[2]))
         return fail("claims are not canonical CBOR");
@@ -2154,8 +2157,8 @@
       const issuedAt = claims.get("issued_at");
       if (!Number.isSafeInteger(size) || size < 1 || !Number.isSafeInteger(prevSize) || prevSize < 0 || prevSize >= size || typeof issuedAt !== "string")
         return fail("malformed sizes or time");
-      if (subject !== `${logId}#${size}`)
-        return fail("CWT subject does not name this log and size");
+      if (subject !== logId && subject !== `${logId}#${size}`)
+        return fail("CWT subject does not name this log");
       const peaks = decodePeaks(claims.get("commitment"));
       if (!peaks || peaks.length !== mmr.peaks(size).length)
         return fail("malformed commitment");

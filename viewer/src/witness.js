@@ -11,7 +11,8 @@
 //
 //   - the checkpoint's COSE signature (the CLL checkpoint profile: tagged
 //     COSE_Sign1, EdDSA, kid = the raw Ed25519 key, CWT iss = log id and
-//     sub = "<iss>#<size>", canonical CBOR claims);
+//     sub = the log id, or the pre-02 "<log id>#<signed log_size>",
+//     canonical CBOR claims);
 //   - each receipt: an RFC 9162 COSE receipt over the checkpoint's entry
 //     hash, verified under the key the READER's witness list names for that
 //     witness. No list, or no row for the witness: "present, not checked";
@@ -32,6 +33,8 @@ const CHECKPOINT_CONTENT_TYPE = "application/cll-checkpoint+cbor";
 // log in deal_log_id).
 const CADENCE_EXTENSIONS = ["x-cadence-witness/v0", "cadence-witness/v0", "x-deal-cadence-v0"];
 const CADENCE_DEPTH = 16;
+// The log identifier subset checkpointed-local-log's verifiers accept.
+const LOG_ID = /^[A-Za-z0-9._:/-]{1,191}$/;
 const ED25519_SPKI_PREFIX = "302a300506032b6570032100";
 
 const enc = new TextEncoder();
@@ -147,6 +150,7 @@ export async function verifyCheckpoint(cose, mmr) {
     const logId = cwt.get(1);
     const subject = cwt.get(2);
     if (typeof logId !== "string" || typeof subject !== "string") return fail("malformed CWT claims");
+    if (!LOG_ID.test(logId)) return fail("malformed log id");
     const claims = decode(items[2], cborOptions);
     if (!(claims instanceof Map) || !bytesEqual(canonicalCbor(claims), items[2])) return fail("claims are not canonical CBOR");
     const allowed = new Set(["kind", "log_size", "commitment", "prev_size", "prev_commitment", "issued_at", "cadence", "consistency_proof"]);
@@ -155,7 +159,9 @@ export async function verifyCheckpoint(cose, mmr) {
     const prevSize = claims.get("prev_size");
     const issuedAt = claims.get("issued_at");
     if (!Number.isSafeInteger(size) || size < 1 || !Number.isSafeInteger(prevSize) || prevSize < 0 || prevSize >= size || typeof issuedAt !== "string") return fail("malformed sizes or time");
-    if (subject !== `${logId}#${size}`) return fail("CWT subject does not name this log and size");
+    // CLL -02 and later: sub names the log. Checkpoints signed before carry
+    // "<log id>#<size>", still read, as `capsulectl verify` does.
+    if (subject !== logId && subject !== `${logId}#${size}`) return fail("CWT subject does not name this log");
     const peaks = decodePeaks(claims.get("commitment"));
     if (!peaks || peaks.length !== mmr.peaks(size).length) return fail("malformed commitment");
     const prevCommitment = claims.get("prev_commitment");
