@@ -494,3 +494,55 @@ def test_signed_only(js_paths):
     checked, described = check(js_paths, b, load("direct-witnesses.json"))
     assert checked["checkpoint"]["status"] == "pass"
     assert described["verdict"]["label"] == "Signed only"
+
+
+# ---------------------------------------------------------------------------
+# The checkpoint's CWT sub: the log id (#213)
+# ---------------------------------------------------------------------------
+
+
+def test_a_checkpoint_whose_sub_is_the_log_id_passes(js_paths):
+    """sub-log-id.json: written by capsulectl v0.1.22, cut to its checkpoint."""
+    checked, described = check(js_paths, load("sub-log-id.json"), None)
+    assert checked["checkpoint"]["status"] == "pass", checked["checkpoint"]
+    assert described["verdict"]["label"] == "Signed only"
+
+
+def _checkpoint_with_identity(iss, sub):
+    """The v0.1.22 checkpoint with its CWT iss and sub rewritten, re-signed."""
+    b = load("sub-log-id.json")
+    b = _resigned_checkpoint(b, lambda prot: cbor2.dumps({**prot, 15: {1: iss, 2: sub(iss)}}, canonical=True))
+    b["checkpoint"]["log_id"] = iss
+    return b
+
+
+@pytest.mark.parametrize("sub", [lambda iss: iss, lambda iss: iss + "#1"], ids=["log-id", "pre-02"])
+def test_either_subject_form_passes(js_paths, sub):
+    checked, _ = check(js_paths, _checkpoint_with_identity("test-log", sub), None)
+    assert checked["checkpoint"]["status"] == "pass", checked["checkpoint"]
+
+
+@pytest.mark.parametrize(
+    "sub",
+    [lambda iss: iss + "#2", lambda iss: iss + "#", lambda iss: "another-log", lambda iss: ""],
+    ids=["another-size", "no-size", "another-log", "empty"],
+)
+def test_a_subject_naming_another_log_or_size_fails(js_paths, sub):
+    checked, _ = check(js_paths, _checkpoint_with_identity("test-log", sub), None)
+    assert checked["checkpoint"]["status"] == "fail"
+    assert "subject" in checked["checkpoint"]["reason"]
+
+
+@pytest.mark.parametrize("iss", ["", "log#999", "a" * 192], ids=["empty", "hash", "too-long"])
+def test_a_log_id_outside_the_identifier_rule_fails(js_paths, iss):
+    checked, _ = check(js_paths, _checkpoint_with_identity(iss, lambda i: i), None)
+    assert checked["checkpoint"]["status"] == "fail"
+    assert "log id" in checked["checkpoint"]["reason"]
+
+
+def test_the_bundles_copy_of_the_size_must_match_the_signed_one(js_paths):
+    b = load("sub-log-id.json")
+    b["checkpoint"]["mmr_size"] += 2
+    checked, _ = check(js_paths, b, None)
+    assert checked["checkpoint"]["status"] == "fail"
+    assert "mmr_size" in checked["checkpoint"]["reason"]

@@ -4,6 +4,16 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Hosted viewer: a current checkpoint no longer fails its subject check**
+  (#213). `viewer/src/witness.js` required the CWT `sub` to be `<log id>#<size>`;
+  CLL -02 and later make it the log id, so the page failed every checkpoint of
+  `capsulectl` v0.1.22. It now accepts the log id, and still the older
+  `<log id>#<size>` with the checkpoint's own size, as `capsulectl verify` does.
+  It also refuses a log id outside the CLL identifier rule (1 to 191 characters
+  of `A-Z a-z 0-9 . _ : / -`).
+
 ### Changed
 
 - **The hosted page's in-browser statement check refuses an array or map past

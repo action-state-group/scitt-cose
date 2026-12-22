@@ -1,0 +1,12 @@
+{
+ "checkpoint": {
+  "cose": "0oRYaqQBJwN4H2FwcGxpY2F0aW9uL2NsbC1jaGVja3BvaW50K2Nib3IEWCCsZnRegnmqzm_uZGHG3OZY-iot6gNVFKJWI5ZX7ev_BA-iAW50ZXN0LWxvZy1zYzIxMwJudGVzdC1sb2ctc2MyMTOgWI-mZGtpbmRuY2xsLWNoZWNrcG9pbnRobG9nX3NpemUBaWlzc3VlZF9hdHgYMjAyNi0xMi0yMlQxODowMDozNy45OTFaaXByZXZfc2l6ZQBqY29tbWl0bWVudFgjgVggmQmc6fACS6dC5IvrSvfTljaZXlSWKNzH3F9brNk6NppvcHJldl9jb21taXRtZW50QFhAQVa4vtg8tVIzmTon87pVTsj54C3bhXpO1sSGeItMvRp-JzRHLdnziFKtV3Op-Vb_PUW8Ya0bRhGi1FSQPgBbAg",
+  "key_id": "ac66745e8279aace6fee6461c6dce658fa2a2dea035514a256239657edebff04",
+  "log_id": "test-log-sc213",
+  "mmr_size": 1,
+  "prev_root": "",
+  "prev_size": 0,
+  "root": "99099ce9f0024ba742e48beb4af7d39636995e549628dcc7dc5f5bacd93a369a",
+  "timestamp": "2026-12-22T18:00:37.991Z"
+ }
+}
