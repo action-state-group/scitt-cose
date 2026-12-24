@@ -45,10 +45,10 @@ Publishing is set up per crate, and only once the crate exists.
    CHANGELOG entry on the same branch if it is not in yet.
 3. **Run the consumers against the candidate.** Before merging, check out the
    release branch, then for each repository below clone its `main` and run, in
-   a new virtual environment:
+   a virtual environment of its own inside the clone:
 
    ```bash
-   python3 -m venv /tmp/rc && . /tmp/rc/bin/activate
+   python3 -m venv .venv && . .venv/bin/activate
    pip install -e "<package>[dev]" /path/to/scitt-cose-release-checkout
    (cd <package> && python -m pytest -q)
    ```
