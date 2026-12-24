@@ -6,6 +6,13 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- **Hosted viewer: a checkpoint in the CLL -04 form no longer fails as
+  malformed.** `viewer/src/witness.js` read only the older CBOR-array
+  commitment, so the "Signed checkpoint" row failed every checkpoint written by
+  checkpointed-local-log Python 0.18.0, TypeScript 0.11.0, Go v0.10.0 or Rust
+  0.12.0 and later. It now reads the concatenated peaks and the -04 consistency
+  proof, still reads the older form, and accepts a checkpoint of an unchanged
+  log, which carries no proof.
 - **Hosted viewer: an unknown leaf format fails beside an unsupported record.**
   A Bundle with a record format the page cannot read reported
   `leaf_format_invalid` as "not checked". It now fails. The pinned library does

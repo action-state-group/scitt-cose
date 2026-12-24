@@ -122,12 +122,40 @@ function canonicalJson(value) {
   return "{" + Object.keys(value).sort().map((k) => JSON.stringify(k) + ":" + canonicalJson(value[k])).join(",") + "}";
 }
 
-function decodePeaks(value) {
+// A commitment is the peaks concatenated, tallest first (CLL -04), or a CBOR
+// array of them (-01). The array is longer than 32 bytes a peak, so for `count`
+// peaks the length says which form this is.
+function decodePeaks(value, count) {
   if (!(value instanceof Uint8Array)) return undefined;
+  if (value.length === 32 * count) return { joined: true, peaks: Array.from({ length: count }, (_, i) => value.subarray(32 * i, 32 * i + 32)) };
   const peaks = decode(value, { allowIndefinite: false, coerceUndefinedToNull: false });
-  if (!Array.isArray(peaks) || peaks.some((p) => !(p instanceof Uint8Array) || p.length !== 32)) return undefined;
+  if (!Array.isArray(peaks) || peaks.length !== count || !peaks.every(isDigest)) return undefined;
   if (!bytesEqual(canonicalCbor(peaks), value)) return undefined;
-  return peaks;
+  return { joined: false, peaks };
+}
+const isDigest = (p) => p instanceof Uint8Array && p.length === 32;
+
+// The -04 consistency proof: a byte string holding [tree-size-1, tree-size-2,
+// consistency-paths, right-peaks]. The right peaks are the new peaks no path
+// reaches: those whose mountain starts at or after the old log's end.
+function profileProof(value, prevSize, size, peaks, mmr) {
+  if (!(value instanceof Uint8Array)) return undefined;
+  decodeReceiptItem(value, false);
+  const content = decode(value, cborOptions);
+  if (!Array.isArray(content) || content.length !== 4 || !bytesEqual(canonicalCbor(content), value)) return undefined;
+  const [sizeA, sizeB, paths, right] = content;
+  if (sizeA !== prevSize || sizeB !== size) return undefined;
+  if (!Array.isArray(paths) || !paths.every((p) => Array.isArray(p) && p.every(isDigest))) return undefined;
+  const positions = mmr.peaks(size);
+  const covered = positions.filter((_, i) => (i === 0 ? 0 : positions[i - 1] + 1) < prevSize).length;
+  if (!Array.isArray(right) || right.length !== peaks.length - covered || !right.every((p, i) => isDigest(p) && bytesEqual(p, peaks[covered + i]))) return undefined;
+  return paths;
+}
+
+// The -01 consistency proof: a map carrying both peak lists.
+function mapProof(value, prevSize, size) {
+  if (!(value instanceof Map) || value.size !== 5 || value.get("size_a") !== prevSize || value.get("size_b") !== size) return undefined;
+  return value.get("witness");
 }
 
 /** Verify a signed CLL checkpoint (COSE_Sign1). Returns its signed fields,
@@ -153,35 +181,45 @@ export async function verifyCheckpoint(cose, mmr) {
     if (!LOG_ID.test(logId)) return fail("malformed log id");
     const claims = decode(items[2], cborOptions);
     if (!(claims instanceof Map) || !bytesEqual(canonicalCbor(claims), items[2])) return fail("claims are not canonical CBOR");
-    const allowed = new Set(["kind", "log_size", "commitment", "prev_size", "prev_commitment", "issued_at", "cadence", "consistency_proof"]);
+    const allowed = new Set(["kind", "log_size", "commitment", "prev_size", "prev_commitment", "issued_at", "cadence", "consistency_proof", "leaf_count"]);
     if (claims.size < 6 || [...claims.keys()].some((k) => typeof k !== "string" || !allowed.has(k)) || claims.get("kind") !== "cll-checkpoint") return fail("not a CLL checkpoint");
     const size = claims.get("log_size");
     const prevSize = claims.get("prev_size");
     const issuedAt = claims.get("issued_at");
-    if (!Number.isSafeInteger(size) || size < 1 || !Number.isSafeInteger(prevSize) || prevSize < 0 || prevSize >= size || typeof issuedAt !== "string") return fail("malformed sizes or time");
+    if (!Number.isSafeInteger(size) || size < 1 || !Number.isSafeInteger(prevSize) || prevSize < 0 || prevSize > size || typeof issuedAt !== "string") return fail("malformed sizes or time");
     // CLL -02 and later: sub names the log. Checkpoints signed before carry
     // "<log id>#<size>", still read, as `capsulectl verify` does.
     if (subject !== logId && subject !== `${logId}#${size}`) return fail("CWT subject does not name this log");
-    const peaks = decodePeaks(claims.get("commitment"));
-    if (!peaks || peaks.length !== mmr.peaks(size).length) return fail("malformed commitment");
+    if (claims.has("leaf_count") && claims.get("leaf_count") !== mmr.leafCountFromSize(size)) return fail("leaf_count does not match the log size");
+    const current = decodePeaks(claims.get("commitment"), mmr.peaks(size).length);
+    if (!current) return fail("malformed commitment");
+    const peaks = current.peaks;
     const prevCommitment = claims.get("prev_commitment");
     if (!(prevCommitment instanceof Uint8Array)) return fail("malformed previous commitment");
     let prevPeaks = [];
     if (prevSize === 0) {
       if (prevCommitment.length !== 0 || claims.has("consistency_proof")) return fail("a first checkpoint carries no previous commitment");
     } else {
-      prevPeaks = decodePeaks(prevCommitment);
-      const proof = claims.get("consistency_proof");
-      if (!prevPeaks || !(proof instanceof Map)) return fail("missing consistency proof");
-      const wire = {
-        v: 1, kind: "consistency", size_a: proof.get("size_a"), size_b: proof.get("size_b"),
-        old_peaks: (proof.get("old_peaks") || []).map(bytesToHex),
-        witness: (proof.get("witness") || []).map((w) => (Array.isArray(w) ? w.map(bytesToHex) : w)),
-        new_peaks: (proof.get("new_peaks") || []).map(bytesToHex),
-      };
-      const oldRoot = bytesToHex(await mmr.rootFromPeaks(prevPeaks));
-      const newRoot = bytesToHex(await mmr.rootFromPeaks(peaks));
-      if (proof.size !== 5 || wire.size_a !== prevSize || wire.size_b !== size || !(await mmr.verifyConsistency(oldRoot, prevSize, newRoot, size, wire))) return fail("the checkpoint does not extend its previous one");
+      const previous = decodePeaks(prevCommitment, mmr.peaks(prevSize).length);
+      if (!previous || previous.joined !== current.joined) return fail("malformed previous commitment");
+      prevPeaks = previous.peaks;
+      if (prevSize === size) {
+        if (claims.has("consistency_proof") || !bytesEqual(prevCommitment, claims.get("commitment"))) return fail("an unchanged log repeats its commitment and carries no consistency proof");
+      } else {
+        const proof = claims.get("consistency_proof");
+        const paths = current.joined ? profileProof(proof, prevSize, size, peaks, mmr) : mapProof(proof, prevSize, size);
+        if (!paths) return fail("missing or malformed consistency proof");
+        const hex = (list) => (Array.isArray(list) ? list.map(bytesToHex) : list);
+        const wire = {
+          v: 1, kind: "consistency", size_a: prevSize, size_b: size,
+          old_peaks: hex(current.joined ? prevPeaks : proof.get("old_peaks") || []),
+          witness: Array.isArray(paths) ? paths.map(hex) : paths,
+          new_peaks: hex(current.joined ? peaks : proof.get("new_peaks") || []),
+        };
+        const oldRoot = bytesToHex(await mmr.rootFromPeaks(prevPeaks));
+        const newRoot = bytesToHex(await mmr.rootFromPeaks(peaks));
+        if (!(await mmr.verifyConsistency(oldRoot, prevSize, newRoot, size, wire))) return fail("the checkpoint does not extend its previous one");
+      }
     }
     const verified = await ed25519Verify(kid, sigStructure(items[0], items[2]), items[3]);
     if (verified === null) return { ...fail("not checked: this browser cannot verify Ed25519 signatures"), unchecked: true };
