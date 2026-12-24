@@ -1769,7 +1769,7 @@
   ]);
 
   // node_modules/@action-state-group/agent-action-capsule/dist/json.js
-  var utf8 = new TextDecoder("utf-8", { fatal: true });
+  var utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
   var encoder2 = new TextEncoder;
   class ComputationFailedError extends Error {
     operation;
@@ -1879,7 +1879,7 @@
     walk(value, 0);
     return value;
   }
-  function decodeCbor(data, shortest = true) {
+  function decodeCbor(data, shortest = true, maxDepth = MAX_RECEIPT_DEPTH) {
     let offset = 0;
     const byte = () => {
       const value2 = data[offset++];
@@ -1908,7 +1908,7 @@
       return value2;
     };
     const item = (depth) => {
-      if (depth > MAX_RECEIPT_DEPTH)
+      if (depth > maxDepth)
         throw new SyntaxError("CBOR nesting too deep");
       const first = byte(), major = first >>> 5, add = first & 31;
       if (major === 7) {
