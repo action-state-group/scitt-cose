@@ -64,6 +64,9 @@ vm.runInThisContext(bundleSrc, { filename: "bundle.js" });
 
 async function main() {
   let result;
+  // op.verified replaces the library's Bundle result, for a finding the pinned
+  // library does not report yet.
+  if (op.verified) globalThis.AacCrypto = { ...globalThis.AacCrypto, verifyBundle: async () => op.verified };
   switch (op.fn) {
     case "decodeFragment":
       result = decodeFragment(op.hash);

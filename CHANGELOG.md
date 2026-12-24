@@ -6,6 +6,11 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- **Hosted viewer: an unknown leaf format fails beside an unsupported record.**
+  A Bundle with a record format the page cannot read reported
+  `leaf_format_invalid` as "not checked". It now fails. The pinned library does
+  not report this finding yet; it takes effect with the release that does.
+
 - **Hosted viewer: a current checkpoint no longer fails its subject check**
   (#213). `viewer/src/witness.js` required the CWT `sub` to be `<log id>#<size>`;
   CLL -02 and later make it the log id, so the page failed every checkpoint of

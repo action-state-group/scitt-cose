@@ -288,6 +288,20 @@ def _run_js(js_paths, op: dict):
     return json.loads(result.stdout)
 
 
+@pytest.mark.parametrize("finding,status", [("leaf_format_invalid", "fail"), ("record_unsupported", "skip")])
+def test_an_unsupported_record_does_not_hide_an_unknown_leaf_format(js_paths, finding, status):
+    """A certificate-only finding stands beside a record this page cannot read."""
+    failed = {"status": "fail", "findings": [finding]}
+    result = _run_js(js_paths, {
+        "fn": "checkCompleteness",
+        "bundle": {"bundle_kind": "evidence-bundle/v2",
+                   "records": [{"format_version": "99", "capsule_id": "a" * 64}]},
+        "verified": {"graphClosure": failed, "intervalCoverage": failed, "perRecordMembership": failed},
+    })
+    assert result["status"] == status, result
+    assert (finding in result["detail"]) == (status == "fail"), result
+
+
 CAPSULE_A = {
     "capsule_id": "a" * 64,
     "chain": {},
