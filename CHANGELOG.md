@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.8.0] — 2026-12-23
+
 ### Fixed
 
 - **Hosted viewer: Range membership reads a checkpoint in the CLL -04 form and
@@ -16,7 +18,9 @@ All notable changes to this project will be documented in this file.
   checkpointed-local-log Python 0.18.0, TypeScript 0.11.0, Go v0.10.0 or Rust
   0.12.0 and later. It now reads the concatenated peaks and the -04 consistency
   proof, still reads the older form, and accepts a checkpoint of an unchanged
-  log, which carries no proof.
+  log, which carries no proof. A
+  `leaf_count` claim no longer makes it "not a CLL checkpoint"; a `leaf_count`
+  that does not match the log size fails.
 - **Hosted viewer: an unknown leaf format fails beside an unsupported record.**
   A Bundle with a record format the page cannot read reported
   `leaf_format_invalid` as "not checked". It now fails. The pinned library does
