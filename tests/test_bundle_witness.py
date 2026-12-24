@@ -546,3 +546,17 @@ def test_the_bundles_copy_of_the_size_must_match_the_signed_one(js_paths):
     checked, _ = check(js_paths, b, None)
     assert checked["checkpoint"]["status"] == "fail"
     assert "mmr_size" in checked["checkpoint"]["reason"]
+
+
+CHECKPOINTS = json.loads((HERE / "fixtures" / "checkpoint-04-vectors.json").read_text())["cases"]
+
+
+@pytest.mark.parametrize("case", CHECKPOINTS, ids=[c["name"] for c in CHECKPOINTS])
+def test_a_checkpoint_in_either_commitment_form(js_paths, case):
+    """CLL -04 concatenates the peaks; -01 wrote a CBOR array. Both are read."""
+    checked, _ = check(js_paths, {"checkpoint": {"cose": case["cose"]}})
+    result = checked["checkpoint"]
+    if case["expect"] == "pass":
+        assert result["status"] == "pass", result
+    else:
+        assert (result["status"], result["reason"]) == ("fail", case["expect"]), result

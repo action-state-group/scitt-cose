@@ -3301,7 +3301,7 @@ async function checkCompletenessUnguarded(bundle){
       });
       /* these are decided on the certificate and checkpoint alone */
       [].concat(interval.findings||[],members.findings||[]).forEach(function(f){
-        if(/^(completeness_certificate_invalid|range_proof_invalid|checkpoint_authentication_invalid)$/.test(f)&&stands.indexOf(f)<0)stands.push(f);
+        if(/^(completeness_certificate_invalid|range_proof_invalid|checkpoint_authentication_invalid|leaf_format_invalid)$/.test(f)&&stands.indexOf(f)<0)stands.push(f);
       });
       if(stands.length)return{status:"fail",detail:"evidence-bundle completeness verification failed: "+stands.join(", ")};
       return{status:"skip",detail:formatDetail(others.map(unsupportedFormat))+
