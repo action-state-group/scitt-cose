@@ -4,6 +4,16 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Changed
+
+- **Hosted viewer: a Bundle over an `mmr-profile-01` log verifies.** The page
+  now pins agent-action-capsule 0.24.0 and checkpointed-local-log 0.12.0. It
+  reads both leaf formats of an entry and fails an unknown one with
+  `leaf_format_invalid`. Version 0.24.0 reports the signature of a history
+  answer under `evidence-interop/0` to `/2` as `signature_unverified`
+  (agent-action-capsule#1133); this page shows no history answers, so nothing
+  it shows changes for them.
+
 ## [0.8.0] — 2026-12-23
 
 ### Fixed

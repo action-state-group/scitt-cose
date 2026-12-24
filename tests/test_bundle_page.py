@@ -288,18 +288,24 @@ def _run_js(js_paths, op: dict):
     return json.loads(result.stdout)
 
 
-@pytest.mark.parametrize("finding,status", [("leaf_format_invalid", "fail"), ("record_unsupported", "skip")])
-def test_an_unsupported_record_does_not_hide_an_unknown_leaf_format(js_paths, finding, status):
-    """A certificate-only finding stands beside a record this page cannot read."""
-    failed = {"status": "fail", "findings": [finding]}
+def test_an_unsupported_record_does_not_hide_an_unknown_leaf_format(js_paths):
+    """The pinned library's finding stands beside a record this page cannot read."""
+    bundle = json.loads(json.dumps(next(c for c in LEAF_FORMATS if c["name"] == "neg-leaf-unknown")["bundle"]))
+    bundle["records"][0]["format_version"] = "99"
+    result = _run_js(js_paths, {"fn": "checkCompleteness", "bundle": bundle})
+    assert result["status"] == "fail", result
+    assert "leaf_format_invalid" in result["detail"], result
+
+
+def test_an_unsupported_record_alone_is_not_checked(js_paths):
+    failed = {"status": "fail", "findings": ["record_unsupported"]}
     result = _run_js(js_paths, {
         "fn": "checkCompleteness",
         "bundle": {"bundle_kind": "evidence-bundle/v2",
                    "records": [{"format_version": "99", "capsule_id": "a" * 64}]},
         "verified": {"graphClosure": failed, "intervalCoverage": failed, "perRecordMembership": failed},
     })
-    assert result["status"] == status, result
-    assert (finding in result["detail"]) == (status == "fail"), result
+    assert result["status"] == "skip", result
 
 
 CAPSULE_A = {
@@ -1104,4 +1110,4 @@ def test_a_bundle_over_either_leaf_format(js_paths, case):
     result = _run_js(js_paths, {"fn": "checkCompleteness", "bundle": case["bundle"]})
     assert result["status"] == case["expect"], result
     if case["expect"] == "fail":
-        assert "range_proof_invalid" in result["detail"], result
+        assert case.get("finding", "range_proof_invalid") in result["detail"], result

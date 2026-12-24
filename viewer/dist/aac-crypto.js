@@ -3781,7 +3781,7 @@
     init_token();
   });
 
-  // node_modules/@action-state-group/cll/dist/chunk-UQYXRETV.js
+  // node_modules/@action-state-group/cll/dist/chunk-UMVKHJVL.js
   function guardHash(hash) {
     if (guarded.has(hash))
       return hash;
@@ -3797,6 +3797,286 @@
     };
     guarded.add(guard);
     return guard;
+  }
+  function sha2562(data) {
+    const length = data.length;
+    const blocks = Math.ceil((length + 9) / 64);
+    const message = new Uint8Array(blocks * 64);
+    message.set(data);
+    message[length] = 128;
+    const view = new DataView(message.buffer);
+    view.setUint32(message.length - 8, Math.floor(length / 536870912));
+    view.setUint32(message.length - 4, length << 3 >>> 0);
+    const h = H02.slice();
+    const w = new Uint32Array(64);
+    for (let block = 0;block < blocks; block += 1) {
+      for (let t = 0;t < 16; t += 1)
+        w[t] = view.getUint32(block * 64 + t * 4);
+      for (let t = 16;t < 64; t += 1) {
+        const a2 = w[t - 15];
+        const b2 = w[t - 2];
+        const s0 = rotr2(a2, 7) ^ rotr2(a2, 18) ^ a2 >>> 3;
+        const s1 = rotr2(b2, 17) ^ rotr2(b2, 19) ^ b2 >>> 10;
+        w[t] = w[t - 16] + s0 + w[t - 7] + s1 >>> 0;
+      }
+      let [a, b, c, d, e, f, g, hh] = h;
+      for (let t = 0;t < 64; t += 1) {
+        const s1 = rotr2(e, 6) ^ rotr2(e, 11) ^ rotr2(e, 25);
+        const ch = e & f ^ ~e & g;
+        const t1 = hh + s1 + ch + K2[t] + w[t] >>> 0;
+        const s0 = rotr2(a, 2) ^ rotr2(a, 13) ^ rotr2(a, 22);
+        const maj = a & b ^ a & c ^ b & c;
+        const t2 = s0 + maj >>> 0;
+        hh = g;
+        g = f;
+        f = e;
+        e = d + t1 >>> 0;
+        d = c;
+        c = b;
+        b = a;
+        a = t1 + t2 >>> 0;
+      }
+      h[0] = h[0] + a >>> 0;
+      h[1] = h[1] + b >>> 0;
+      h[2] = h[2] + c >>> 0;
+      h[3] = h[3] + d >>> 0;
+      h[4] = h[4] + e >>> 0;
+      h[5] = h[5] + f >>> 0;
+      h[6] = h[6] + g >>> 0;
+      h[7] = h[7] + hh >>> 0;
+    }
+    const out = new Uint8Array(32);
+    const outView = new DataView(out.buffer);
+    h.forEach((word, i) => outView.setUint32(i * 4, word));
+    return out;
+  }
+  function decodeReceiptItem(data, topTag, floats = false, maxItems = Number.POSITIVE_INFINITY, opaqueValue) {
+    let offset = 0;
+    let items = 0;
+    const byte = () => {
+      const value2 = data[offset++];
+      if (value2 === undefined)
+        throw new SyntaxError("truncated CBOR");
+      return value2;
+    };
+    const take = (length) => {
+      if (BigInt(offset) + length > BigInt(data.length))
+        throw new SyntaxError("truncated CBOR");
+      const value2 = data.slice(offset, offset + Number(length));
+      offset += Number(length);
+      return value2;
+    };
+    const argument = (add2) => {
+      if (add2 < 24)
+        return BigInt(add2);
+      const width = [1, 2, 4, 8][add2 - 24];
+      if (width === undefined)
+        throw new SyntaxError("indefinite or reserved CBOR length");
+      let value2 = 0n;
+      for (let i = 0;i < width; i += 1)
+        value2 = value2 << 8n | BigInt(byte());
+      if (value2 < [24n, 1n << 8n, 1n << 16n, 1n << 32n][add2 - 24])
+        throw new SyntaxError("CBOR argument is not in its shortest form");
+      return value2;
+    };
+    const item = (depth, opaque = false) => {
+      if (depth > MAX_DEPTH)
+        throw new SyntaxError("CBOR nesting too deep");
+      const first = byte(), major = first >>> 5, add2 = first & 31;
+      if (major === 7) {
+        if (add2 === 20)
+          return false;
+        if (add2 === 21)
+          return true;
+        if (add2 === 22)
+          return null;
+        if (opaque && (add2 < 20 || add2 === 23))
+          return new CborSimple;
+        if (opaque && add2 === 24) {
+          if (byte() < 32)
+            throw new SyntaxError("an extended simple value < 32");
+          return new CborSimple;
+        }
+        if (floats && add2 >= 25 && add2 <= 27) {
+          take(BigInt(1 << add2 - 24));
+          return new CborFloat;
+        }
+        throw new SyntaxError("a float or a simple value");
+      }
+      const length = argument(add2);
+      if (major === 0)
+        return length;
+      if (major === 1) {
+        if (-1n - length < INT64_MIN)
+          throw new SyntaxError("an integer below -2^63");
+        return -1n - length;
+      }
+      if (major === 2)
+        return take(length);
+      if (major === 3)
+        return utf82.decode(take(length));
+      if (major === 6) {
+        if (opaque)
+          return new CborTag(length, item(depth + 1, true));
+        if (!(depth === 0 && topTag && length === COSE_SIGN1_TAG))
+          throw new SyntaxError("a tag other than the outer tag 18");
+        return new CborTag(length, item(depth + 1));
+      }
+      if (length > BigInt(data.length - offset))
+        throw new SyntaxError("truncated CBOR");
+      items += Number(length);
+      if (items > maxItems)
+        throw new SyntaxError("too many CBOR elements");
+      if (major === 4) {
+        const out = [];
+        for (let i = 0n;i < length; i += 1n)
+          out.push(item(depth + 1, opaque));
+        return out;
+      }
+      const entries = [], keys = /* @__PURE__ */ new Set;
+      for (let i = 0n;i < length; i += 1n) {
+        const key = item(depth + 1, opaque);
+        if (typeof key !== "bigint" && typeof key !== "string")
+          throw new SyntaxError("a map key that is not an integer or text");
+        const identity = typeof key === "bigint" ? `i${key}` : `t${JSON.stringify(key)}`;
+        if (keys.has(identity))
+          throw new SyntaxError("duplicate CBOR map key");
+        keys.add(identity);
+        entries.push([
+          key,
+          item(depth + 1, opaque || depth === 0 && typeof key === "string" && !!opaqueValue?.(key))
+        ]);
+      }
+      return new CborMap(entries);
+    };
+    const value = item(0);
+    if (offset !== data.length)
+      throw new SyntaxError("trailing CBOR bytes");
+    return value;
+  }
+  function requireIndex(index) {
+    if (typeof index !== "bigint" || index < 0n || index >= INDEX_LIMIT)
+      throw new RangeError("index must be a bigint in [0, 2^64 - 1)");
+    return index;
+  }
+  function requireValue(value, what) {
+    if (!(value instanceof Uint8Array) || value.length !== DIGEST_LEN)
+      throw new TypeError(`${what} must be ${DIGEST_LEN} bytes`);
+    return Uint8Array.from(value);
+  }
+  function heightAt(pos) {
+    let pos1 = pos + 1n, h = 0n;
+    while ((1n << h + 1n) - 1n < pos1)
+      h += 1n;
+    while (h > 0n) {
+      if (pos1 === (1n << h + 1n) - 1n)
+        return Number(h);
+      const leftSize = (1n << h) - 1n;
+      if (pos1 > leftSize)
+        pos1 -= leftSize;
+      h -= 1n;
+    }
+    return 0;
+  }
+  function leafValue(index, tsLeafData, entryDigest) {
+    requireIndex(index);
+    if (!(tsLeafData instanceof Uint8Array))
+      throw new TypeError("tsLeafData must be a Uint8Array");
+    const digest = requireValue(entryDigest, "entryDigest");
+    return sha2562(concat3(Uint8Array.of(0), be64(index + 1n), sha2562(tsLeafData), digest));
+  }
+  function requireLeafFormat(format) {
+    if (typeof format !== "string" || !LEAF_FORMATS.includes(format))
+      throw new TypeError(`leaf format must be "mmr-profile-01" or "cll-02": ${String(format)}`);
+    return format;
+  }
+  function cllLeaf(format, index, entry) {
+    if (requireLeafFormat(format) === "mmr-profile-01")
+      return leafValue(index, new Uint8Array, entry);
+    return sha2562(concat3(Uint8Array.of(0), requireValue(entry, "entry")));
+  }
+  function detectLeafFormat(node0, entry1) {
+    const node = requireValue(node0, "node0");
+    const same2 = (x) => x.every((b, i) => b === node[i]);
+    if (same2(cllLeaf("mmr-profile-01", 0n, entry1)))
+      return "mmr-profile-01";
+    if (same2(cllLeaf("cll-02", 0n, entry1)))
+      return "cll-02";
+    throw new RangeError("the log's first node is not the leaf of its first entry in either leaf format");
+  }
+  function includedPeak(index, nodeValue, path2) {
+    let i = requireIndex(index);
+    let root = requireValue(nodeValue, "nodeValue");
+    let g = heightAt(i);
+    if (g + path2.length > MAX_PEAK_HEIGHT)
+      throw new RangeError("inclusion path is longer than any peak allows");
+    for (const element of path2) {
+      const sibling = requireValue(element, "inclusion path element");
+      if (heightAt(i + 1n) > g) {
+        i += 1n;
+        root = sha2562(concat3(be64(i + 1n), sibling, root));
+      } else {
+        i += 2n << BigInt(g);
+        root = sha2562(concat3(be64(i + 1n), root, sibling));
+      }
+      g += 1;
+    }
+    return root;
+  }
+  function head2(major, n) {
+    const m = major << 5;
+    if (n < 24n)
+      return Uint8Array.of(m | Number(n));
+    const [add2, width] = n < 1n << 8n ? [24, 1] : n < 1n << 16n ? [25, 2] : n < 1n << 32n ? [26, 4] : [27, 8];
+    const out = new Uint8Array(1 + width);
+    out[0] = m | add2;
+    for (let k = 0;k < width; k += 1)
+      out[width - k] = Number(n >> BigInt(8 * k) & 0xffn);
+    return out;
+  }
+  function encodeInclusionProof(index, path2, tsLeafData = new Uint8Array) {
+    requireIndex(index);
+    const elements = path2.map((x) => requireValue(x, "inclusion path element"));
+    if (!(tsLeafData instanceof Uint8Array))
+      throw new TypeError("tsLeafData must be a Uint8Array");
+    const parts = [
+      head2(4, tsLeafData.length ? 3n : 2n),
+      head2(0, index),
+      head2(4, BigInt(elements.length)),
+      ...elements.flatMap((x) => [head2(2, BigInt(x.length)), x])
+    ];
+    if (tsLeafData.length)
+      parts.push(head2(2, BigInt(tsLeafData.length)), tsLeafData);
+    return concat3(...parts);
+  }
+  function decodeInclusionProof(blob) {
+    let item;
+    try {
+      item = decodeReceiptItem(blob, false);
+    } catch (error) {
+      throw new TypeError(`inclusion proof: ${error.message}`);
+    }
+    if (!Array.isArray(item) || item.length !== 2 && item.length !== 3)
+      throw new TypeError("inclusion proof must be [index, inclusion-path, ? ts-leaf-data]");
+    const [index, path2, ts] = item;
+    if (typeof index !== "bigint" || index < 0n)
+      throw new TypeError("inclusion proof index must be an unsigned integer");
+    if (!Array.isArray(path2))
+      throw new TypeError("inclusion-path must be an array");
+    const elements = path2;
+    if (!elements.every((x) => x instanceof Uint8Array && x.length === DIGEST_LEN))
+      throw new TypeError(`every inclusion-path element must be ${DIGEST_LEN} bytes`);
+    let tsLeafData = new Uint8Array;
+    if (item.length === 3) {
+      if (!(ts instanceof Uint8Array))
+        throw new TypeError("ts-leaf-data must be a byte string");
+      if (ts.length === 0)
+        throw new TypeError("an empty ts-leaf-data must be omitted");
+      tsLeafData = ts;
+    }
+    if (heightAt(index) + elements.length > MAX_PEAK_HEIGHT)
+      throw new RangeError("inclusion path is longer than any peak allows");
+    return { index, path: elements, tsLeafData };
   }
   function shape(leaves) {
     const meta = [], peaks = [], positions = [];
@@ -3825,7 +4105,7 @@
     }
     return r;
   }
-  function heightAt(pos) {
+  function heightAt2(pos) {
     let pos1 = pos + 1, h = 0;
     while (2 ** (h + 1) - 1 < pos1)
       h += 1;
@@ -3864,7 +4144,7 @@
   }
   function findContainingPeak(pos, peaks) {
     for (let i = 0;i < peaks.length; i += 1) {
-      const peakPos = peaks[i], mountain = 2 ** (heightAt(peakPos) + 1) - 1;
+      const peakPos = peaks[i], mountain = 2 ** (heightAt2(peakPos) + 1) - 1;
       if (peakPos - mountain + 1 <= pos && pos <= peakPos)
         return i;
     }
@@ -3967,7 +4247,8 @@
       new_peaks: next.peaks.map((x) => toHex(nodes[x]))
     };
   }
-  async function verifyInclusionValue(platformHash, root, size, leafIndex, value, proof) {
+  async function verifyInclusionValue(platformHash, root, size, leafIndex, value, proof, leafFormat = UNNAMED_VERIFY_LEAF_FORMAT) {
+    requireLeafFormat(leafFormat);
     const hash = guardHash(platformHash);
     const leaves = leafCount(size);
     if (!ok(root) || !ok(value) || leaves === undefined || size >= MAX_MMR_SIZE || leafIndex < 0n || leafIndex >= leaves || !allOk(proof))
@@ -3975,8 +4256,8 @@
     const peaks = peakPositions(Number(size)), leafPos = nodeCount(Number(leafIndex)), peakIndex = findContainingPeak(leafPos, peaks);
     if (peakIndex < 0)
       return false;
-    const peakPos = peaks[peakIndex], steps = locatePath(peakPos, heightAt(peakPos), leafPos);
-    let v = await hash(Uint8Array.of(0), value), i = 0;
+    const peakPos = peaks[peakIndex], steps = locatePath(peakPos, heightAt2(peakPos), leafPos);
+    let v = await leafNode(hash, leafFormat, leafPos, value), i = 0;
     for (const step of steps) {
       const x = proof[i++];
       if (!x)
@@ -3997,9 +4278,9 @@
     }
     return i === proof.length && same(v, root);
   }
-  async function verifyHexInclusion(hash, root, size, leafIndex, identity, proof) {
+  async function verifyHexInclusion(hash, root, size, leafIndex, identity, proof, leafFormat = UNNAMED_VERIFY_LEAF_FORMAT) {
     const value = hex(identity);
-    return value !== undefined && verifyInclusionValue(hash, root, size, leafIndex, value, proof);
+    return value !== undefined && verifyInclusionValue(hash, root, size, leafIndex, value, proof, leafFormat);
   }
   async function verifyConsistency(platformHash, oldRoot, newRoot, proof) {
     const hash = guardHash(platformHash);
@@ -4015,7 +4296,7 @@
       const containing = findContainingPeak(oldPositions[j], newPositions);
       if (containing < 0)
         return false;
-      const newPeak = newPositions[containing], steps = locatePath(newPeak, heightAt(newPeak), oldPositions[j]);
+      const newPeak = newPositions[containing], steps = locatePath(newPeak, heightAt2(newPeak), oldPositions[j]);
       if (steps.length !== proof.witness[j].length)
         return false;
       let v = proof.oldPeaks[j], k = 0;
@@ -4062,7 +4343,8 @@
       witness
     };
   }
-  async function verifyRange(platformHash, root, size, fromIndex, toIndex, bodyDigests, proof) {
+  async function verifyRange(platformHash, root, size, fromIndex, toIndex, bodyDigests, proof, leafFormat = UNNAMED_VERIFY_LEAF_FORMAT) {
+    requireLeafFormat(leafFormat);
     const hash = guardHash(platformHash);
     try {
       if (!ok(root))
@@ -4100,14 +4382,14 @@
           return w;
         }
         if (height === 0)
-          return hash(Uint8Array.of(0), bodyDigests[leafStart2 - lo]);
+          return leafNode(hash, leafFormat, pos, bodyDigests[leafStart2 - lo]);
         const half = 2 ** (height - 1), left = await reconstruct(pos - span, height - 1, leafStart2), right = await reconstruct(pos - 1, height - 1, leafStart2 + half);
         return parent(hash, left, right, pos);
       };
       const reconstructedPeaks = [];
       let leafStart = 0;
       for (const p of peaks) {
-        const h = heightAt(p);
+        const h = heightAt2(p);
         reconstructedPeaks.push(await reconstruct(p, h, leafStart));
         leafStart += 2 ** h;
       }
@@ -4120,13 +4402,46 @@
       return false;
     }
   }
-  var HashFailureError, typedArrayTag, guarded, ok = (x) => x?.length === 32, allOk = (xs) => Array.from(xs).every(ok), same = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]), be64 = (n) => {
+  var HashFailureError, typedArrayTag, guarded, K2, H02, rotr2 = (x, n) => x >>> n | x << 32 - n, MAX_DEPTH = 16, COSE_SIGN1_TAG = 18n, INT64_MIN, CborFloat = class {
+  }, CborSimple = class {
+  }, CborMap = class {
+    constructor(entries) {
+      this.entries = entries;
+    }
+    entries;
+    has(key) {
+      return this.entries.some(([k]) => k === key);
+    }
+    get(key) {
+      return this.entries.find(([k]) => k === key)?.[1];
+    }
+  }, CborTag = class {
+    constructor(tag, value) {
+      this.tag = tag;
+      this.value = value;
+    }
+    tag;
+    value;
+  }, utf82, MAX_PEAK_HEIGHT = 62, DIGEST_LEN = 32, INDEX_LIMIT, concat3 = (...parts) => {
+    const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+    let offset = 0;
+    for (const part of parts) {
+      out.set(part, offset);
+      offset += part.length;
+    }
+    return out;
+  }, be64 = (n) => {
     const x = new Uint8Array(8);
     new DataView(x.buffer).setBigUint64(0, n);
     return x;
-  }, parent = (hash, l, r, p) => hash(be64(BigInt(p + 1)), l, r), toHex = (x) => Array.from(x, (b) => b.toString(16).padStart(2, "0")).join(""), hex = (x) => /^[0-9a-f]{64}$/u.test(x) ? Uint8Array.from(x.match(/../gu), (b) => Number.parseInt(b, 16)) : undefined, MAX_MMR_SIZE, MmrTree = class {
-    constructor(hash, nodes = []) {
+  }, DEFAULT_LEAF_FORMAT = "cll-02", LEAF_FORMATS, ok = (x) => x?.length === 32, allOk = (xs) => Array.from(xs).every(ok), same = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]), be642 = (n) => {
+    const x = new Uint8Array(8);
+    new DataView(x.buffer).setBigUint64(0, n);
+    return x;
+  }, parent = (hash, l, r, p) => hash(be642(BigInt(p + 1)), l, r), toHex = (x) => Array.from(x, (b) => b.toString(16).padStart(2, "0")).join(""), hex = (x) => /^[0-9a-f]{64}$/u.test(x) ? Uint8Array.from(x.match(/../gu), (b) => Number.parseInt(b, 16)) : undefined, EMPTY_TS_LEAF_DIGEST, leafNode = (hash, format, pos, entry) => format === "cll-02" ? hash(Uint8Array.of(0), entry) : hash(Uint8Array.of(0), be642(BigInt(pos + 1)), EMPTY_TS_LEAF_DIGEST, entry), MAX_MMR_SIZE, MmrTree = class {
+    constructor(hash, nodes = [], options = {}) {
       this.hash = hash;
+      this.leafFormat = requireLeafFormat(options.leafFormat ?? DEFAULT_LEAF_FORMAT);
       const leaves = leafCount(BigInt(nodes.length));
       if (leaves === undefined || nodes.some((x) => !ok(x)))
         throw new TypeError("invalid complete MMR nodes");
@@ -4143,6 +4458,7 @@
     peaks = [];
     leafPositions = [];
     ready;
+    leafFormat;
     async validate() {
       for (let position = 0;position < this.meta.length; position += 1) {
         const node = this.meta[position];
@@ -4172,17 +4488,29 @@
     siblingPath(start) {
       return path({ meta: this.meta, peaks: this.peaks, leaves: this.leafPositions }, this.nodes_, start);
     }
+    appending = Promise.resolve();
+    serial(operation) {
+      const run = this.appending.then(operation);
+      this.appending = run.catch(() => {
+        return;
+      });
+      return run;
+    }
     async append(value) {
-      await this.ready;
-      if (!ok(value))
-        throw new TypeError("CLL leaf value must be exactly 32 bytes");
-      return this.appendLeafNode(await this.hash(Uint8Array.of(0), value));
+      return this.serial(async () => {
+        await this.ready;
+        if (!ok(value))
+          throw new TypeError("CLL leaf value must be exactly 32 bytes");
+        return this.appendLeafNode(await leafNode(this.hash, this.leafFormat, this.nodes_.length, value));
+      });
     }
     async appendLeafValue(leaf) {
-      await this.ready;
-      if (!ok(leaf))
-        throw new TypeError("MMR leaf node must be 32 bytes");
-      return this.appendLeafNode(Uint8Array.from(leaf));
+      return this.serial(async () => {
+        await this.ready;
+        if (!ok(leaf))
+          throw new TypeError("MMR leaf node must be 32 bytes");
+        return this.appendLeafNode(Uint8Array.from(leaf));
+      });
     }
     async appendLeafNode(leaf) {
       let p = this.nodes_.length;
@@ -4241,8 +4569,8 @@
         newPeaks: this.peakHashes()
       };
     }
-  };
-  var init_chunk_UQYXRETV = __esm(() => {
+  }, UNNAMED_VERIFY_LEAF_FORMAT = "cll-02";
+  var init_chunk_UMVKHJVL = __esm(() => {
     init_cborg();
     HashFailureError = class extends Error {
       constructor(cause) {
@@ -4252,6 +4580,87 @@
     };
     typedArrayTag = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(Uint8Array.prototype), Symbol.toStringTag).get;
     guarded = /* @__PURE__ */ new WeakSet;
+    K2 = new Uint32Array([
+      1116352408,
+      1899447441,
+      3049323471,
+      3921009573,
+      961987163,
+      1508970993,
+      2453635748,
+      2870763221,
+      3624381080,
+      310598401,
+      607225278,
+      1426881987,
+      1925078388,
+      2162078206,
+      2614888103,
+      3248222580,
+      3835390401,
+      4022224774,
+      264347078,
+      604807628,
+      770255983,
+      1249150122,
+      1555081692,
+      1996064986,
+      2554220882,
+      2821834349,
+      2952996808,
+      3210313671,
+      3336571891,
+      3584528711,
+      113926993,
+      338241895,
+      666307205,
+      773529912,
+      1294757372,
+      1396182291,
+      1695183700,
+      1986661051,
+      2177026350,
+      2456956037,
+      2730485921,
+      2820302411,
+      3259730800,
+      3345764771,
+      3516065817,
+      3600352804,
+      4094571909,
+      275423344,
+      430227734,
+      506948616,
+      659060556,
+      883997877,
+      958139571,
+      1322822218,
+      1537002063,
+      1747873779,
+      1955562222,
+      2024104815,
+      2227730452,
+      2361852424,
+      2428436474,
+      2756734187,
+      3204031479,
+      3329325298
+    ]);
+    H02 = [
+      1779033703,
+      3144134277,
+      1013904242,
+      2773480762,
+      1359893119,
+      2600822924,
+      528734635,
+      1541459225
+    ];
+    INT64_MIN = -(1n << 63n);
+    utf82 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+    INDEX_LIMIT = (1n << 64n) - 1n;
+    LEAF_FORMATS = ["mmr-profile-01", "cll-02"];
+    EMPTY_TS_LEAF_DIGEST = hex("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
     MAX_MMR_SIZE = 2n ** 50n;
   });
 
@@ -5282,16 +5691,16 @@
       const len = lengths.secretKey;
       abytes2(key, lengths.secretKey, "secretKey");
       const hashed = abytes2(hash(key), 2 * len, "hashedSecretKey");
-      const head2 = adjustScalarBytes(hashed.slice(0, len));
+      const head3 = adjustScalarBytes(hashed.slice(0, len));
       const prefix = hashed.slice(len, 2 * len);
-      const scalar = modN_LE(head2);
-      return { head: head2, prefix, scalar };
+      const scalar = modN_LE(head3);
+      return { head: head3, prefix, scalar };
     }
     function getExtendedPublicKey(secretKey) {
-      const { head: head2, prefix, scalar } = getPrivateScalar(secretKey);
+      const { head: head3, prefix, scalar } = getPrivateScalar(secretKey);
       const point = BASE.multiply(scalar);
       const pointBytes = point.toBytes();
-      return { head: head2, prefix, scalar, point, pointBytes };
+      return { head: head3, prefix, scalar, point, pointBytes };
     }
     function getPublicKey(secretKey) {
       return getExtendedPublicKey(secretKey).pointBytes;
@@ -5492,7 +5901,7 @@
     ed25519 = /* @__PURE__ */ ed({});
   });
 
-  // node_modules/@action-state-group/cll/dist/chunk-WWSS266U.js
+  // node_modules/@action-state-group/cll/dist/chunk-JING4FIL.js
   function verifyEd25519(publicKey, message, signature) {
     if (publicKey.length !== 32 || signature.length !== 64)
       return false;
@@ -5516,58 +5925,6 @@
     digest.set(message, 64);
     const k = littleEndian(sha512(digest)) % Point.Fn.ORDER;
     return Point.BASE.multiplyUnsafe(s).equals(rPoint.add(a.multiplyUnsafe(k)));
-  }
-  function sha2562(data) {
-    const length = data.length;
-    const blocks = Math.ceil((length + 9) / 64);
-    const message = new Uint8Array(blocks * 64);
-    message.set(data);
-    message[length] = 128;
-    const view = new DataView(message.buffer);
-    view.setUint32(message.length - 8, Math.floor(length / 536870912));
-    view.setUint32(message.length - 4, length << 3 >>> 0);
-    const h = H02.slice();
-    const w = new Uint32Array(64);
-    for (let block = 0;block < blocks; block += 1) {
-      for (let t = 0;t < 16; t += 1)
-        w[t] = view.getUint32(block * 64 + t * 4);
-      for (let t = 16;t < 64; t += 1) {
-        const a2 = w[t - 15];
-        const b2 = w[t - 2];
-        const s0 = rotr3(a2, 7) ^ rotr3(a2, 18) ^ a2 >>> 3;
-        const s1 = rotr3(b2, 17) ^ rotr3(b2, 19) ^ b2 >>> 10;
-        w[t] = w[t - 16] + s0 + w[t - 7] + s1 >>> 0;
-      }
-      let [a, b, c, d, e, f, g, hh] = h;
-      for (let t = 0;t < 64; t += 1) {
-        const s1 = rotr3(e, 6) ^ rotr3(e, 11) ^ rotr3(e, 25);
-        const ch = e & f ^ ~e & g;
-        const t1 = hh + s1 + ch + K2[t] + w[t] >>> 0;
-        const s0 = rotr3(a, 2) ^ rotr3(a, 13) ^ rotr3(a, 22);
-        const maj = a & b ^ a & c ^ b & c;
-        const t2 = s0 + maj >>> 0;
-        hh = g;
-        g = f;
-        f = e;
-        e = d + t1 >>> 0;
-        d = c;
-        c = b;
-        b = a;
-        a = t1 + t2 >>> 0;
-      }
-      h[0] = h[0] + a >>> 0;
-      h[1] = h[1] + b >>> 0;
-      h[2] = h[2] + c >>> 0;
-      h[3] = h[3] + d >>> 0;
-      h[4] = h[4] + e >>> 0;
-      h[5] = h[5] + f >>> 0;
-      h[6] = h[6] + g >>> 0;
-      h[7] = h[7] + hh >>> 0;
-    }
-    const out = new Uint8Array(32);
-    const outView = new DataView(out.buffer);
-    h.forEach((word, i) => outView.setUint32(i * 4, word));
-    return out;
   }
   function keyAlgs(publicKey) {
     switch (publicKey.length) {
@@ -5627,7 +5984,7 @@
       return data.subarray(offset - length, offset);
     };
     const item = (depth, opaque = false) => {
-      if (depth > MAX_DEPTH)
+      if (depth > MAX_DEPTH2)
         bad();
       const first = take(1)[0];
       const major = first >>> 5;
@@ -5660,7 +6017,7 @@
       } else if (major === 2) {
         take(argument);
       } else if (major === 3) {
-        utf82.decode(take(argument));
+        utf83.decode(take(argument));
       } else if (major === 6) {
         if (!opaque)
           bad();
@@ -6019,215 +6376,6 @@
       ...decoded.cadence
     };
   }
-  function decodeReceiptItem(data, topTag, floats = false, maxItems = Number.POSITIVE_INFINITY, opaqueValue) {
-    let offset = 0;
-    let items = 0;
-    const byte = () => {
-      const value2 = data[offset++];
-      if (value2 === undefined)
-        throw new SyntaxError("truncated CBOR");
-      return value2;
-    };
-    const take = (length) => {
-      if (BigInt(offset) + length > BigInt(data.length))
-        throw new SyntaxError("truncated CBOR");
-      const value2 = data.slice(offset, offset + Number(length));
-      offset += Number(length);
-      return value2;
-    };
-    const argument = (add2) => {
-      if (add2 < 24)
-        return BigInt(add2);
-      const width = [1, 2, 4, 8][add2 - 24];
-      if (width === undefined)
-        throw new SyntaxError("indefinite or reserved CBOR length");
-      let value2 = 0n;
-      for (let i = 0;i < width; i += 1)
-        value2 = value2 << 8n | BigInt(byte());
-      if (value2 < [24n, 1n << 8n, 1n << 16n, 1n << 32n][add2 - 24])
-        throw new SyntaxError("CBOR argument is not in its shortest form");
-      return value2;
-    };
-    const item = (depth, opaque = false) => {
-      if (depth > MAX_DEPTH2)
-        throw new SyntaxError("CBOR nesting too deep");
-      const first = byte(), major = first >>> 5, add2 = first & 31;
-      if (major === 7) {
-        if (add2 === 20)
-          return false;
-        if (add2 === 21)
-          return true;
-        if (add2 === 22)
-          return null;
-        if (opaque && (add2 < 20 || add2 === 23))
-          return new CborSimple;
-        if (opaque && add2 === 24) {
-          if (byte() < 32)
-            throw new SyntaxError("an extended simple value < 32");
-          return new CborSimple;
-        }
-        if (floats && add2 >= 25 && add2 <= 27) {
-          take(BigInt(1 << add2 - 24));
-          return new CborFloat;
-        }
-        throw new SyntaxError("a float or a simple value");
-      }
-      const length = argument(add2);
-      if (major === 0)
-        return length;
-      if (major === 1) {
-        if (-1n - length < INT64_MIN)
-          throw new SyntaxError("an integer below -2^63");
-        return -1n - length;
-      }
-      if (major === 2)
-        return take(length);
-      if (major === 3)
-        return utf822.decode(take(length));
-      if (major === 6) {
-        if (opaque)
-          return new CborTag(length, item(depth + 1, true));
-        if (!(depth === 0 && topTag && length === COSE_SIGN1_TAG))
-          throw new SyntaxError("a tag other than the outer tag 18");
-        return new CborTag(length, item(depth + 1));
-      }
-      if (length > BigInt(data.length - offset))
-        throw new SyntaxError("truncated CBOR");
-      items += Number(length);
-      if (items > maxItems)
-        throw new SyntaxError("too many CBOR elements");
-      if (major === 4) {
-        const out = [];
-        for (let i = 0n;i < length; i += 1n)
-          out.push(item(depth + 1, opaque));
-        return out;
-      }
-      const entries = [], keys = /* @__PURE__ */ new Set;
-      for (let i = 0n;i < length; i += 1n) {
-        const key = item(depth + 1, opaque);
-        if (typeof key !== "bigint" && typeof key !== "string")
-          throw new SyntaxError("a map key that is not an integer or text");
-        const identity = typeof key === "bigint" ? `i${key}` : `t${JSON.stringify(key)}`;
-        if (keys.has(identity))
-          throw new SyntaxError("duplicate CBOR map key");
-        keys.add(identity);
-        entries.push([
-          key,
-          item(depth + 1, opaque || depth === 0 && typeof key === "string" && !!opaqueValue?.(key))
-        ]);
-      }
-      return new CborMap(entries);
-    };
-    const value = item(0);
-    if (offset !== data.length)
-      throw new SyntaxError("trailing CBOR bytes");
-    return value;
-  }
-  function requireIndex(index) {
-    if (typeof index !== "bigint" || index < 0n || index >= INDEX_LIMIT)
-      throw new RangeError("index must be a bigint in [0, 2^64 - 1)");
-    return index;
-  }
-  function requireValue(value, what) {
-    if (!(value instanceof Uint8Array) || value.length !== DIGEST_LEN)
-      throw new TypeError(`${what} must be ${DIGEST_LEN} bytes`);
-    return Uint8Array.from(value);
-  }
-  function heightAt2(pos) {
-    let pos1 = pos + 1n, h = 0n;
-    while ((1n << h + 1n) - 1n < pos1)
-      h += 1n;
-    while (h > 0n) {
-      if (pos1 === (1n << h + 1n) - 1n)
-        return Number(h);
-      const leftSize = (1n << h) - 1n;
-      if (pos1 > leftSize)
-        pos1 -= leftSize;
-      h -= 1n;
-    }
-    return 0;
-  }
-  function leafValue(index, tsLeafData, entryDigest) {
-    requireIndex(index);
-    if (!(tsLeafData instanceof Uint8Array))
-      throw new TypeError("tsLeafData must be a Uint8Array");
-    const digest = requireValue(entryDigest, "entryDigest");
-    return sha2562(concat3(Uint8Array.of(0), be642(index + 1n), sha2562(tsLeafData), digest));
-  }
-  function includedPeak(index, nodeValue, path2) {
-    let i = requireIndex(index);
-    let root = requireValue(nodeValue, "nodeValue");
-    let g = heightAt2(i);
-    if (g + path2.length > MAX_PEAK_HEIGHT)
-      throw new RangeError("inclusion path is longer than any peak allows");
-    for (const element of path2) {
-      const sibling = requireValue(element, "inclusion path element");
-      if (heightAt2(i + 1n) > g) {
-        i += 1n;
-        root = sha2562(concat3(be642(i + 1n), sibling, root));
-      } else {
-        i += 2n << BigInt(g);
-        root = sha2562(concat3(be642(i + 1n), root, sibling));
-      }
-      g += 1;
-    }
-    return root;
-  }
-  function head2(major, n) {
-    const m = major << 5;
-    if (n < 24n)
-      return Uint8Array.of(m | Number(n));
-    const [add2, width] = n < 1n << 8n ? [24, 1] : n < 1n << 16n ? [25, 2] : n < 1n << 32n ? [26, 4] : [27, 8];
-    const out = new Uint8Array(1 + width);
-    out[0] = m | add2;
-    for (let k = 0;k < width; k += 1)
-      out[width - k] = Number(n >> BigInt(8 * k) & 0xffn);
-    return out;
-  }
-  function encodeInclusionProof(index, path2, tsLeafData = new Uint8Array) {
-    requireIndex(index);
-    const elements = path2.map((x) => requireValue(x, "inclusion path element"));
-    if (!(tsLeafData instanceof Uint8Array))
-      throw new TypeError("tsLeafData must be a Uint8Array");
-    const parts = [
-      head2(4, tsLeafData.length ? 3n : 2n),
-      head2(0, index),
-      head2(4, BigInt(elements.length)),
-      ...elements.flatMap((x) => [head2(2, BigInt(x.length)), x])
-    ];
-    if (tsLeafData.length)
-      parts.push(head2(2, BigInt(tsLeafData.length)), tsLeafData);
-    return concat3(...parts);
-  }
-  function decodeInclusionProof(blob) {
-    let item;
-    try {
-      item = decodeReceiptItem(blob, false);
-    } catch (error) {
-      throw new TypeError(`inclusion proof: ${error.message}`);
-    }
-    if (!Array.isArray(item) || item.length !== 2 && item.length !== 3)
-      throw new TypeError("inclusion proof must be [index, inclusion-path, ? ts-leaf-data]");
-    const [index, path2, ts] = item;
-    if (typeof index !== "bigint" || index < 0n)
-      throw new TypeError("inclusion proof index must be an unsigned integer");
-    if (!Array.isArray(path2))
-      throw new TypeError("inclusion-path must be an array");
-    const elements = path2;
-    if (!elements.every((x) => x instanceof Uint8Array && x.length === DIGEST_LEN))
-      throw new TypeError(`every inclusion-path element must be ${DIGEST_LEN} bytes`);
-    let tsLeafData = new Uint8Array;
-    if (item.length === 3) {
-      if (!(ts instanceof Uint8Array))
-        throw new TypeError("ts-leaf-data must be a byte string");
-      if (ts.length === 0)
-        throw new TypeError("an empty ts-leaf-data must be omitted");
-      tsLeafData = ts;
-    }
-    if (heightAt2(index) + elements.length > MAX_PEAK_HEIGHT)
-      throw new RangeError("inclusion path is longer than any peak allows");
-    return { index, path: elements, tsLeafData };
-  }
   async function verifyWire02Checkpoint(statement, producerKey) {
     const algs = keyAlgs(producerKey);
     if (algs === undefined)
@@ -6355,7 +6503,7 @@
     for (let i = bytes2.length - 1;i >= 0; i -= 1)
       value = value << 8n | BigInt(bytes2[i]);
     return value;
-  }, K2, H02, rotr3 = (x, n) => x >>> n | x << 32 - n, copyTrustedKeys = (keys) => keys?.map(({ logId, publicKey }) => ({
+  }, copyTrustedKeys = (keys) => keys?.map(({ logId, publicKey }) => ({
     logId,
     publicKey: Uint8Array.from(publicKey)
   })), CHECKPOINT_CONTENT_TYPE = "application/cll-checkpoint+cbor", guardedCrypto = (crypto) => ({
@@ -6372,7 +6520,7 @@
       return false;
     const utcYear = (/* @__PURE__ */ new Date(`${value.slice(0, 19)}${match[7]}`)).getUTCFullYear();
     return utcYear >= 0 && utcYear <= 9999;
-  }, keysAtCall = (trustedKeys) => trustedKeys === undefined ? undefined : copyTrustedKeys(trustedKeys) ?? [], ED25519_ALGORITHMS, ALGORITHMS, MAX_DEPTH = 16, MAX_ITEMS = 1e4, utf82, compareBytes2 = (a, b) => {
+  }, keysAtCall = (trustedKeys) => trustedKeys === undefined ? undefined : copyTrustedKeys(trustedKeys) ?? [], ED25519_ALGORITHMS, ALGORITHMS, MAX_DEPTH2 = 16, MAX_ITEMS = 1e4, utf83, compareBytes2 = (a, b) => {
     for (let i = 0;i < a.length && i < b.length; i += 1)
       if (a[i] !== b[i])
         return a[i] - b[i];
@@ -6462,7 +6610,7 @@
     const text = (label) => {
       const encoded = entry(claims, label);
       const info = encoded[0] & 31;
-      return utf82.decode(encoded.subarray(info < 24 ? 1 : 1 + 2 ** (info - 24)));
+      return utf83.decode(encoded.subarray(info < 24 ? 1 : 1 + 2 ** (info - 24)));
     };
     return [text(1), text(2)];
   }, signatureLength = (alg) => alg === -49 ? 3309 : alg === -50 ? 4627 : 64, signatureMessage = (items) => encodeCanonical(["Signature1", items[0], new Uint8Array, items[2]]), MAX_LOG_SIZE, decodePeaks01 = (value) => {
@@ -6487,39 +6635,7 @@
     for (let i = 0;i < value.length; i += 32)
       out.push(value.subarray(i, i + 32));
     return out;
-  }, RUST_0_2_0_CLAIM_ORDERS, MAX_DEPTH2 = 16, COSE_SIGN1_TAG = 18n, INT64_MIN, CborFloat = class {
-  }, CborSimple = class {
-  }, CborMap = class {
-    constructor(entries) {
-      this.entries = entries;
-    }
-    entries;
-    has(key) {
-      return this.entries.some(([k]) => k === key);
-    }
-    get(key) {
-      return this.entries.find(([k]) => k === key)?.[1];
-    }
-  }, CborTag = class {
-    constructor(tag, value) {
-      this.tag = tag;
-      this.value = value;
-    }
-    tag;
-    value;
-  }, utf822, MAX_PEAK_HEIGHT = 62, DIGEST_LEN = 32, INDEX_LIMIT, concat3 = (...parts) => {
-    const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
-    let offset = 0;
-    for (const part of parts) {
-      out.set(part, offset);
-      offset += part.length;
-    }
-    return out;
-  }, be642 = (n) => {
-    const x = new Uint8Array(8);
-    new DataView(x.buffer).setBigUint64(0, n);
-    return x;
-  }, MAX_CHECKPOINT_BYTES, sha = (...parts) => {
+  }, RUST_0_2_0_CLAIM_ORDERS, MAX_CHECKPOINT_BYTES, sha = (...parts) => {
     const joined = new Uint8Array(parts.reduce((n, part) => n + part.length, 0));
     let at = 0;
     for (const part of parts) {
@@ -6543,8 +6659,8 @@
         out.push(bit);
     return out;
   };
-  var init_chunk_WWSS266U = __esm(() => {
-    init_chunk_UQYXRETV();
+  var init_chunk_JING4FIL = __esm(() => {
+    init_chunk_UMVKHJVL();
     init_chunk_P32GBQ2L();
     init_ed25519();
     init_sha2();
@@ -6553,85 +6669,9 @@
     init_cborg();
     init_cborg();
     ({ Point } = ed25519);
-    K2 = new Uint32Array([
-      1116352408,
-      1899447441,
-      3049323471,
-      3921009573,
-      961987163,
-      1508970993,
-      2453635748,
-      2870763221,
-      3624381080,
-      310598401,
-      607225278,
-      1426881987,
-      1925078388,
-      2162078206,
-      2614888103,
-      3248222580,
-      3835390401,
-      4022224774,
-      264347078,
-      604807628,
-      770255983,
-      1249150122,
-      1555081692,
-      1996064986,
-      2554220882,
-      2821834349,
-      2952996808,
-      3210313671,
-      3336571891,
-      3584528711,
-      113926993,
-      338241895,
-      666307205,
-      773529912,
-      1294757372,
-      1396182291,
-      1695183700,
-      1986661051,
-      2177026350,
-      2456956037,
-      2730485921,
-      2820302411,
-      3259730800,
-      3345764771,
-      3516065817,
-      3600352804,
-      4094571909,
-      275423344,
-      430227734,
-      506948616,
-      659060556,
-      883997877,
-      958139571,
-      1322822218,
-      1537002063,
-      1747873779,
-      1955562222,
-      2024104815,
-      2227730452,
-      2361852424,
-      2428436474,
-      2756734187,
-      3204031479,
-      3329325298
-    ]);
-    H02 = [
-      1779033703,
-      3144134277,
-      1013904242,
-      2773480762,
-      1359893119,
-      2600822924,
-      528734635,
-      1541459225
-    ];
     ED25519_ALGORITHMS = [-8, -19];
     ALGORITHMS = [...ED25519_ALGORITHMS, -49, -50];
-    utf82 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+    utf83 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
     KNOWN_CLAIMS = [
       "kind",
       "log_size",
@@ -6665,9 +6705,6 @@
       "issued_at",
       ...tail
     ]);
-    INT64_MIN = -(1n << 63n);
-    utf822 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
-    INDEX_LIMIT = (1n << 64n) - 1n;
     MAX_CHECKPOINT_BYTES = 1 << 20;
     READ_CLAIMS = /* @__PURE__ */ new Set([
       "kind",
@@ -6693,15 +6730,18 @@
     verifyConsistency: () => verifyConsistency2,
     verifyCheckpoint: () => verifyCheckpoint,
     rootFromPeaks: () => rootFromPeaks2,
+    requireLeafFormat: () => requireLeafFormat,
     rangeProof: () => rangeProof,
     leafValue: () => leafValue,
     leafCount: () => leafCount,
     inclusionProof: () => inclusionProof,
     includedPeak: () => includedPeak,
     encodeInclusionProof: () => encodeInclusionProof,
+    detectLeafFormat: () => detectLeafFormat,
     decodeInclusionProof: () => decodeInclusionProof,
     consistencyProof: () => consistencyProof,
     commitmentObject: () => commitmentObject,
+    cllLeaf: () => cllLeaf,
     checkpointRejectionField: () => checkpointRejectionField,
     checkpointOutcomeDetail: () => checkpointOutcomeDetail,
     checkpointOutcome: () => checkpointOutcome,
@@ -6709,6 +6749,7 @@
     MmrTree: () => MmrTree2,
     MAX_PEAK_HEIGHT: () => MAX_PEAK_HEIGHT,
     HashFailureError: () => HashFailureError,
+    DEFAULT_LEAF_FORMAT: () => DEFAULT_LEAF_FORMAT,
     CHECKPOINT_CONTENT_TYPE: () => CHECKPOINT_CONTENT_TYPE
   });
   var join = (...parts) => {
@@ -6722,14 +6763,14 @@
   }, hash = async (...parts) => {
     const subtle = globalThis.crypto?.subtle;
     return typeof subtle?.digest === "function" ? new Uint8Array(await subtle.digest("SHA-256", join(...parts))) : sha2562(join(...parts));
-  }, MmrTree2, rootFromPeaks2 = (peaks) => rootFromPeaks(hash, peaks), verifyInclusionValue2 = (root, size, leafIndex, value, proof) => verifyInclusionValue(hash, root, size, leafIndex, value, proof), verifyHexInclusion2 = (root, size, leafIndex, identity, proof) => verifyHexInclusion(hash, root, size, leafIndex, identity, proof), verifyConsistency2 = (oldRoot, newRoot, proof) => verifyConsistency(hash, oldRoot, newRoot, proof), verifyRange2 = (root, size, fromIndex, toIndex, bodyDigests, proof) => verifyRange(hash, root, size, fromIndex, toIndex, bodyDigests, proof), checkpointCrypto, checkpointRejectionField = (cose) => checkpointRejectionFieldWith(checkpointCrypto, cose), keyList = (trustedKeys) => trustedKeys === undefined || Array.isArray(trustedKeys) ? trustedKeys : [], verifyCheckpoint = (cose, trustedKeys) => verifyCheckpointWith(checkpointCrypto, cose, keyList(trustedKeys)), checkpointMetadata = (cose, trustedKeys) => checkpointMetadataWith(checkpointCrypto, cose, keyList(trustedKeys)), checkpointOutcome = (cose, trustedKeys) => checkpointOutcomeWith(checkpointCrypto, cose, keyList(trustedKeys)), checkpointOutcomeDetail = (cose, trustedKeys) => checkpointOutcomeDetailWith(checkpointCrypto, cose, keyList(trustedKeys));
+  }, MmrTree2, rootFromPeaks2 = (peaks) => rootFromPeaks(hash, peaks), verifyInclusionValue2 = (root, size, leafIndex, value, proof, leafFormat) => verifyInclusionValue(hash, root, size, leafIndex, value, proof, leafFormat), verifyHexInclusion2 = (root, size, leafIndex, identity, proof, leafFormat) => verifyHexInclusion(hash, root, size, leafIndex, identity, proof, leafFormat), verifyConsistency2 = (oldRoot, newRoot, proof) => verifyConsistency(hash, oldRoot, newRoot, proof), verifyRange2 = (root, size, fromIndex, toIndex, bodyDigests, proof, leafFormat) => verifyRange(hash, root, size, fromIndex, toIndex, bodyDigests, proof, leafFormat), checkpointCrypto, checkpointRejectionField = (cose) => checkpointRejectionFieldWith(checkpointCrypto, cose), keyList = (trustedKeys) => trustedKeys === undefined || Array.isArray(trustedKeys) ? trustedKeys : [], verifyCheckpoint = (cose, trustedKeys) => verifyCheckpointWith(checkpointCrypto, cose, keyList(trustedKeys)), checkpointMetadata = (cose, trustedKeys) => checkpointMetadataWith(checkpointCrypto, cose, keyList(trustedKeys)), checkpointOutcome = (cose, trustedKeys) => checkpointOutcomeWith(checkpointCrypto, cose, keyList(trustedKeys)), checkpointOutcomeDetail = (cose, trustedKeys) => checkpointOutcomeDetailWith(checkpointCrypto, cose, keyList(trustedKeys));
   var init_browser = __esm(() => {
-    init_chunk_WWSS266U();
-    init_chunk_UQYXRETV();
+    init_chunk_JING4FIL();
+    init_chunk_UMVKHJVL();
     init_chunk_P32GBQ2L();
     MmrTree2 = class extends MmrTree {
-      constructor(nodes = []) {
-        super(hash, nodes);
+      constructor(nodes = [], options = {}) {
+        super(hash, nodes, options);
       }
     };
     checkpointCrypto = {
@@ -6947,7 +6988,7 @@
   }
 
   // node_modules/@action-state-group/agent-action-capsule/dist/json.js
-  var utf8 = new TextDecoder("utf-8", { fatal: true });
+  var utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
   var encoder2 = new TextEncoder;
   var numberToken = /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?/;
 
@@ -6989,12 +7030,25 @@
       configurable: true
     });
   }
-  function decodeStrictJson(input, options = {}) {
+  function utf8JsonText(bytes) {
     let text;
     try {
-      text = typeof input === "string" ? input : utf8.decode(input);
+      text = utf8.decode(bytes);
     } catch (error) {
       throw new SyntaxError(`invalid UTF-8: ${String(error)}`);
+    }
+    if (text.charCodeAt(0) === 65279)
+      throw new SyntaxError("JSON text starts with a byte order mark");
+    return text;
+  }
+  function decodeStrictJson(input, options = {}) {
+    let text;
+    if (typeof input === "string") {
+      if (input.charCodeAt(0) === 65279)
+        throw new SyntaxError("JSON text starts with a byte order mark");
+      text = input;
+    } else {
+      text = utf8JsonText(input);
     }
     let offset = 0;
     const ws = () => {
@@ -7434,7 +7488,8 @@
       "corroborates_source_time",
       "counterparty_half",
       "counterparty_inclusion",
-      "checkpoint_equivocation"
+      "checkpoint_equivocation",
+      "judged_from"
     ])
   });
   var disclosureEligibleFields = Object.freeze({
@@ -7997,6 +8052,14 @@
       this.name = "CllUnavailableError";
     }
   }
+
+  class CllLeafFormatError extends CllUnavailableError {
+    constructor(what, leafFormat) {
+      super(what);
+      this.message = `${what} under the ${leafFormat} leaf needs ${CLL_PEER} 0.12.0 or later; the installed one does not compute that leaf`;
+      this.name = "CllLeafFormatError";
+    }
+  }
   var loaded;
   async function loadCll() {
     if (loaded !== undefined)
@@ -8012,6 +8075,12 @@
     const cll = await loadCll();
     if (cll === undefined)
       throw new CllUnavailableError(what);
+    return cll;
+  }
+  async function requireCllForLeaf(what, leafFormat) {
+    const cll = await requireCll(what);
+    if (leafFormat !== "cll-02" && !("requireLeafFormat" in cll))
+      throw new CllLeafFormatError(what, leafFormat);
     return cll;
   }
   // node_modules/@action-state-group/agent-action-capsule/dist/cll-checkpoint.js
@@ -8136,14 +8205,20 @@
       throw error;
     }
   }
-  async function verifyProof(root, identity, proof, leafIndex = proof.leaf_index) {
-    const { rootFromPeaks: rootFromPeaks3, verifyHexInclusion: verifyHexInclusion3 } = await requireCll("verifying an inclusion proof");
+  function leafFormatOf(owner) {
+    if (!Object.hasOwn(owner, "leaf"))
+      return "cll-02";
+    const value = owner.leaf;
+    return value === "mmr-profile-01" || value === "cll-02" ? value : undefined;
+  }
+  async function verifyProof(leafFormat, root, identity, proof, leafIndex = proof.leaf_index) {
+    const { rootFromPeaks: rootFromPeaks3, verifyHexInclusion: verifyHexInclusion3 } = await requireCllForLeaf("verifying an inclusion proof", leafFormat);
     const flattened = proof.witness.map(hex2);
     return peerCall("inclusion proof hash", async () => {
       if (proof.peaks_right.length)
         flattened.push(await rootFromPeaks3(proof.peaks_right.map(hex2)));
       flattened.push(...proof.peaks_left.map(hex2).toReversed());
-      return verifyHexInclusion3(root, BigInt(proof.size), BigInt(leafIndex), identity, flattened);
+      return verifyHexInclusion3(root, BigInt(proof.size), BigInt(leafIndex), identity, flattened, leafFormat);
     });
   }
   var uint2 = (value) => integer(value) && value >= 0;
@@ -8294,7 +8369,7 @@
   function spec(name, kty, signatureSize, publicKeySize, kidSizes, webCrypto2) {
     return { name, kty, signatureSize, publicKeySize, kidSizes, webCrypto: webCrypto2 };
   }
-  var utf83 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+  var utf84 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
   function head3(major, n) {
     const m = major << 5;
     if (n < 24)
@@ -8493,7 +8568,7 @@
       if (major === 2)
         return this.take(length);
       if (major === 3)
-        return utf84.decode(this.take(length));
+        return utf85.decode(this.take(length));
       if (major === 6)
         throw new SyntaxError("only the outer COSE_Sign1 may carry a CBOR tag");
       if (length > MAX_CONTAINER)
@@ -8537,7 +8612,7 @@
       return `b${value.join()}`;
     return "int" in value ? `i${value.int}` : value.opaque;
   }
-  var utf84 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+  var utf85 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
   function protectedHeaderMap(data) {
     const reader = new Reader(data);
     const pairs = reader.length(5);
@@ -9609,7 +9684,7 @@
       this.value = value;
     }
   }
-  var utf85 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+  var utf86 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
   function decodeReceiptItem2(data, topTag, shortest = true) {
     const value = decodeCbor(data, shortest);
     const walk = (item, depth) => {
@@ -9638,7 +9713,7 @@
   function decodeWellFormedItem(data, topTag) {
     return decodeReceiptItem2(data, topTag, false);
   }
-  function decodeCbor(data, shortest = true) {
+  function decodeCbor(data, shortest = true, maxDepth = MAX_RECEIPT_DEPTH) {
     let offset = 0;
     const byte = () => {
       const value2 = data[offset++];
@@ -9667,7 +9742,7 @@
       return value2;
     };
     const item = (depth) => {
-      if (depth > MAX_RECEIPT_DEPTH)
+      if (depth > maxDepth)
         throw new SyntaxError("CBOR nesting too deep");
       const first = byte(), major = first >>> 5, add4 = first & 31;
       if (major === 7) {
@@ -9706,7 +9781,7 @@
       if (major === 2)
         return take(length);
       if (major === 3)
-        return utf85.decode(take(length));
+        return utf86.decode(take(length));
       if (major === 6)
         return new CborTag2(length, item(depth + 1));
       if (length > BigInt(data.length - offset))
@@ -9984,11 +10059,7 @@
     "same_key"
   ]);
   var HISTORY_BASES = new Set(["controller_binding", "same_key"]);
-  var HISTORY_PROFILES = new Set([
-    "evidence-interop/0",
-    "evidence-interop/1",
-    "evidence-interop/2"
-  ]);
+  var HISTORY_PROFILES = new Set(["evidence-interop/3"]);
   var ENVELOPE_SIGNED = [
     "profile",
     "request_digest",
@@ -10256,10 +10327,10 @@
     const parsed = parseComposed(raw);
     return parsed.ok ? undefined : parsed.reason;
   }
-  var utf86 = new TextEncoder;
+  var utf87 = new TextEncoder;
   function octetCompare(a, b) {
-    const x = utf86.encode(a);
-    const y = utf86.encode(b);
+    const x = utf87.encode(a);
+    const y = utf87.encode(b);
     for (let i = 0;i < Math.min(x.length, y.length); i++)
       if (x[i] !== y[i])
         return x[i] - y[i];
@@ -10326,7 +10397,7 @@
     const value = resolvePointer(record, pointer);
     if (!value.ok || !isString(value.value))
       return false;
-    return await sha256Hex(utf86.encode(value.value)) === digest;
+    return await sha256Hex(utf87.encode(value.value)) === digest;
   }
   var isEmptyHistory = (body) => Array.isArray(body.records) && body.records.length === 0 && !Object.hasOwn(body, "root");
   function ed25519Keys(record) {
@@ -11419,6 +11490,36 @@
     const text = `{${Object.keys(body).sort().map((key) => `${JSON.stringify(key)}:${JSON.stringify(body[key])}`).join(",")}}`.replace(/[\u007f-￿]/g, (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`);
     return sha256Hex(new TextEncoder().encode(text));
   }
+  var HDR_CONTINUITY = -65538n;
+  function continuityOf(headers, cose, prevSize) {
+    const claim = headers.get(HDR_CONTINUITY);
+    if (cose === undefined || !Array.isArray(claim) || claim.length !== 2)
+      return "not_asserted";
+    const [status, named] = claim;
+    if (!(named instanceof Uint8Array) || named.length !== 32)
+      return "not_asserted";
+    let digest;
+    try {
+      const item = decodeWellFormedItem(cose, true);
+      const parts = item instanceof CborTag2 ? item.value : undefined;
+      if (!Array.isArray(parts) || parts.length !== 4)
+        return "not_asserted";
+      const [protectedBytes, , payload] = parts;
+      if (!(protectedBytes instanceof Uint8Array) || !(payload instanceof Uint8Array))
+        return "not_asserted";
+      digest = sha256(producerEnvelopeSigningBytes(protectedBytes, payload));
+    } catch (error) {
+      rethrowComputationFailure(error);
+      return "not_asserted";
+    }
+    if (hex5(named) !== hex5(digest))
+      return "not_asserted";
+    if (status === 1n)
+      return "checked";
+    if (status === 0n && prevSize === 0)
+      return "first_checkpoint";
+    return "not_asserted";
+  }
   var failed = (reason) => ({ ok: false, reason });
   var notChecked = (reason) => ({
     ok: false,
@@ -11464,10 +11565,17 @@
       ok: true,
       reason: "ok",
       grade: gradeOf(label),
-      ...registrationTimeOf(result.protectedHeaders)
+      ...registrationTimeOf(result.protectedHeaders),
+      headers: result.protectedHeaders
     };
   }
-  async function verifyScrapiReceipt(receipt, options) {
+  function withoutHeaders(checked) {
+    if (!checked.ok)
+      return checked;
+    const { headers: _, ...outcome } = checked;
+    return outcome;
+  }
+  async function checkScrapiReceipt(receipt, options) {
     if (options.servicePublicKeySpki === undefined)
       return notChecked("no key pinned for this service");
     try {
@@ -11480,7 +11588,8 @@
         ok: true,
         reason: "ok",
         grade: gradeOf(label) ?? GRADE_OBSERVED_ONLY,
-        ...registrationTimeOf(result.protectedHeaders)
+        ...registrationTimeOf(result.protectedHeaders),
+        headers: result.protectedHeaders
       };
     } catch (error) {
       rethrowComputationFailure(error);
@@ -11567,7 +11676,7 @@ ${body}
       const stamp = p1363(base64Canonical(timestamp));
       if (!await platformCall("ECDSA verify", () => subtle.verify({ name: "ECDSA", hash: "SHA-256" }, rekorKey, stamp, signed)))
         return fail2("signedEntryTimestamp does not verify under the Rekor key");
-      const entry = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(base64Canonical(receipt.body)));
+      const entry = JSON.parse(utf8JsonText(base64Canonical(receipt.body)));
       if (nestedTooDeep(entry))
         return fail2("unreadable receipt: body nested too deeply");
       if (!object8(entry) || entry.kind !== "dsse")
@@ -11604,6 +11713,15 @@ ${body}
     }
   }
   async function verifyReceipt(signed, record, key, checkpointCose) {
+    const checked = await checkReceipt(signed, record, key, checkpointCose);
+    if (!checked.ok)
+      return checked;
+    return {
+      ...withoutHeaders(checked),
+      continuity: checked.headers === undefined ? "not_asserted" : continuityOf(checked.headers, checkpointCose, signed.prev_size)
+    };
+  }
+  async function checkReceipt(signed, record, key, checkpointCose) {
     if (typeof record.ts_url !== "string")
       return failed("ts_url is not a string");
     const binding = bindingOf(record.ts_url);
@@ -11618,7 +11736,7 @@ ${body}
       return failed(`unreadable receipt: ${String(error)}`);
     }
     if (binding === BINDING_SCRAPI)
-      return verifyScrapiReceipt(receipt, {
+      return checkScrapiReceipt(receipt, {
         checkpointCose,
         servicePublicKeySpki: key
       });
@@ -11706,7 +11824,8 @@ ${body}
             grade: outcome.grade,
             keyId: keyId2,
             registrationTime: outcome.registrationTime,
-            registrationTimeReason: outcome.registrationTimeReason
+            registrationTimeReason: outcome.registrationTimeReason,
+            continuity: outcome.continuity ?? "not_asserted"
           });
         } else if (outcome === undefined) {
           findings.push(`witness_unverified:${tsUrl}`);
@@ -11718,7 +11837,8 @@ ${body}
             grade: null,
             keyId: null,
             registrationTime: null,
-            registrationTimeReason: "receipt_not_passed"
+            registrationTimeReason: "receipt_not_passed",
+            continuity: "not_asserted"
           });
         } else {
           findings.push(`witness_receipt_invalid:${tsUrl}`);
@@ -11730,7 +11850,8 @@ ${body}
             grade: null,
             keyId: null,
             registrationTime: null,
-            registrationTimeReason: "receipt_not_passed"
+            registrationTimeReason: "receipt_not_passed",
+            continuity: "not_asserted"
           });
         }
       } catch (error) {
@@ -11864,7 +11985,8 @@ ${body}
       return failed2("parent_witness_parent_log_id_mismatch");
     const entryIndex = stated.entry_index;
     const inclusion = parseProof(stated.inclusion_proof);
-    if (!uint2(entryIndex) || inclusion === undefined || inclusion.leaf_index !== entryIndex || parentSigned !== undefined && (inclusion.size !== parentSigned.mmr_size || !await verifyProof(hex2(parentSigned.root), Array.from(root, (byte) => byte.toString(16).padStart(2, "0")).join(""), inclusion, entryIndex)))
+    const leafFormat = leafFormatOf(stated);
+    if (leafFormat === undefined || !uint2(entryIndex) || inclusion === undefined || inclusion.leaf_index !== entryIndex || parentSigned !== undefined && (inclusion.size !== parentSigned.mmr_size || !await verifyProof(leafFormat, hex2(parentSigned.root), Array.from(root, (byte) => byte.toString(16).padStart(2, "0")).join(""), inclusion, entryIndex)))
       return failed2("parent_witness_entry_not_included");
     if (parentSigned === undefined)
       return unverified2();
@@ -12086,6 +12208,7 @@ ${body}
   var SELECTION_PRODUCER_SELECTED = "producer-selected";
   var SELECTION_NOT_CHECKABLE = "selection_not_checkable";
   var CERTIFICATE_MODE_UNSUPPORTED = "certificate_mode_unsupported";
+  var LEAF_FORMAT_INVALID = "leaf_format_invalid";
   var COMPLETENESS_VERIFIER_UNAVAILABLE = "completeness_verifier_unavailable";
   async function strict(plain, bundle, options, computations) {
     if (bundle === undefined || bundle.bundle_kind !== "evidence-bundle/v2" || bundle.bundle_version !== "2")
@@ -12343,6 +12466,9 @@ ${body}
     const members = object2(certificate) ? certificate.memberships : undefined;
     if (!object2(certificate) || !object2(members) || Object.hasOwn(certificate, "non_record_leaves") || certificate.range_root !== rootHex || certificate.log_id !== logId || typeof logId !== "string" || !isHex64(rootHex) || !integer(size))
       return fail2("completeness_certificate_invalid");
+    const leafFormat = leafFormatOf(certificate);
+    if (leafFormat === undefined)
+      return fail2(LEAF_FORMAT_INVALID);
     if (await loadCll() === undefined)
       return {
         status: "withheld",
@@ -12365,7 +12491,7 @@ ${body}
       }
       seen.add(seq);
       const proof = object2(member) ? parseProof(member.inclusion_proof) : undefined;
-      if (!proof || !isHex64(id2) || proof.size !== size || proof.leaf_index !== index || !await computations.attempt(() => verifyProof(root, id2, proof, index), true))
+      if (!proof || !isHex64(id2) || proof.size !== size || proof.leaf_index !== index || !await computations.attempt(() => verifyProof(leafFormat, root, id2, proof, index), true))
         findings.push(`membership_proof_invalid:${id2}`);
     }
     for (const id2 of Object.keys(members).sort(byCodePoint2))
@@ -12402,14 +12528,19 @@ ${body}
     const { mmr_size: size, root } = signed;
     if (coordinates.log_id !== signed.log_id || !integer(seq) || !integer(index) || seq < 1 || index !== seq - 1 || !integer(size) || !isHex64(root))
       return;
+    const leafFormat = leafFormatOf(certificate);
+    if (leafFormat === undefined)
+      return;
     const proof = parseProof(member.inclusion_proof);
     if (proof === undefined || proof.size !== size || proof.leaf_index !== index)
       return;
     try {
-      if (!await verifyProof(hex2(root), capsuleId, proof, index))
+      if (!await verifyProof(leafFormat, hex2(root), capsuleId, proof, index))
         return;
     } catch (error) {
       rethrowComputationFailure(error);
+      if (error instanceof CllLeafFormatError)
+        throw error;
       return;
     }
     return signed;
@@ -12536,12 +12667,15 @@ ${body}
         fail2("completeness_certificate_invalid"),
         fail2("completeness_certificate_invalid")
       ];
+    const leafFormat = leafFormatOf(certificate);
+    if (leafFormat === undefined)
+      return [fail2(LEAF_FORMAT_INVALID), fail2(LEAF_FORMAT_INVALID)];
     if (await loadCll() === undefined)
       return [
         fail2(COMPLETENESS_VERIFIER_UNAVAILABLE),
         fail2(COMPLETENESS_VERIFIER_UNAVAILABLE)
       ];
-    if (!await computations.attempt(() => rangeValid(parsed.root, parsed.firstSeq, parsed.lastSeq, certificate, parsed.rangeProof), true))
+    if (!await computations.attempt(() => rangeValid(leafFormat, parsed.root, parsed.firstSeq, parsed.lastSeq, certificate, parsed.rangeProof), true))
       return [fail2("range_proof_invalid"), fail2("range_proof_invalid")];
     const checkpoint = bundle.checkpoint;
     const checkpointStatus = await computations.attempt(() => authenticateCheckpoint(checkpoint, parsed.logId, parsed.root, parsed.rangeProof.size, checkpointKeys), "unchecked");
@@ -12550,7 +12684,7 @@ ${body}
         fail2("checkpoint_authentication_invalid"),
         fail2("checkpoint_authentication_invalid")
       ];
-    const { findings, failed: failed3 } = await memberships(parsed.root, parsed.logId, parsed.firstSeq, parsed.lastSeq, certificate, records, bundle.completeness, parsed.rangeProof.size, computations);
+    const { findings, failed: failed3 } = await memberships(leafFormat, parsed.root, parsed.logId, parsed.firstSeq, parsed.lastSeq, certificate, records, bundle.completeness, parsed.rangeProof.size, computations);
     const interval = checkpointClaim(checkpointStatus);
     if (failed3)
       return [interval, fail2(...findings)];
@@ -12645,15 +12779,15 @@ ${body}
       return;
     return { fromSeq, toSeq, size, fromIndex, toIndex, witness };
   }
-  async function rangeValid(root, first, last, certificate, proof) {
-    const { leafCount: leafCount2, verifyRange: verifyRange3 } = await requireCll("verifying a completeness range proof");
+  async function rangeValid(leafFormat, root, first, last, certificate, proof) {
+    const { leafCount: leafCount2, verifyRange: verifyRange3 } = await requireCllForLeaf("verifying a completeness range proof", leafFormat);
     const leaves = leafCount2(BigInt(proof.size));
     const raw = certificate.body_digests;
     if (leaves === undefined || leaves !== BigInt(last) || proof.fromSeq !== first || proof.toSeq !== last || proof.fromIndex !== first - 1 || proof.toIndex !== last - 1 || !Array.isArray(raw) || raw.length !== last - first + 1 || !raw.every(isHex64))
       return false;
-    return peerCall("range proof hash", () => verifyRange3(root, BigInt(proof.size), BigInt(proof.fromIndex), BigInt(proof.toIndex), raw.map(hex2), proof.proof));
+    return peerCall("range proof hash", () => verifyRange3(root, BigInt(proof.size), BigInt(proof.fromIndex), BigInt(proof.toIndex), raw.map(hex2), proof.proof, leafFormat));
   }
-  async function memberships(root, logId, first, last, certificate, records, completeness2, checkpointSize, computations) {
+  async function memberships(leafFormat, root, logId, first, last, certificate, records, completeness2, checkpointSize, computations) {
     const raw = certificate.memberships;
     if (!object2(raw))
       return { findings: ["memberships_absent"], failed: true };
@@ -12685,7 +12819,7 @@ ${body}
       bySequence.add(seq);
       boundRecords.add(id2);
       const proof = parseProof(member.inclusion_proof);
-      if (!proof || proof.leaf_index !== leaf || proof.size !== checkpointSize || !await computations.attempt(() => verifyProof(root, id2, proof, leaf), true))
+      if (!proof || proof.leaf_index !== leaf || proof.size !== checkpointSize || !await computations.attempt(() => verifyProof(leafFormat, root, id2, proof, leaf), true))
         findings.push(`membership_proof_invalid:${id2}`);
     }
     let leafSeqs = new Set, unsupported = 0;
