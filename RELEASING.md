@@ -43,10 +43,27 @@ Publishing is set up per crate, and only once the crate exists.
 2. **Review.** Open the pull request from the link in the run summary. Open it
    yourself: a pull request opened by the workflow would not start CI. Add the
    CHANGELOG entry on the same branch if it is not in yet.
-3. **Merge.** [Release · Tag](https://github.com/action-state-group/scitt-cose/actions/workflows/tag-release.yml)
+3. **Run the consumers against the candidate.** Before merging, in a fresh
+   virtual environment for each repository below, install its Python package
+   with its `dev` extra from its `main`, install the release branch's checkout
+   over `scitt-cose`, and run its Python tests. Run them again with the
+   previous release: a test that fails only with the candidate holds the
+   release. Run each suite with its environment activated (some tests start the
+   package's console script).
+
+   | Repository | Python package |
+   |---|---|
+   | `agent-action-capsule` | `python/` |
+   | `capsule-evidence` | `python/` |
+   | `checkpointed-local-log` | `python/` |
+
+   These depend on `scitt-cose` with no upper bound, so their users and CI
+   get a new release as soon as PyPI has it. Check the organization for other
+   dependents and add them here.
+4. **Merge.** [Release · Tag](https://github.com/action-state-group/scitt-cose/actions/workflows/tag-release.yml)
    runs on the merge. When the version changed it creates `v<version>` and its
    GitHub Release on the merge commit and dispatches `release.yml` on that tag.
-4. **Publish.** `release.yml` checks that the tag is `v` plus the
+5. **Publish.** `release.yml` checks that the tag is `v` plus the
    `pyproject.toml` version and that the commit is on `main`, then uploads
    through OIDC trusted publishing from the `pypi` environment. Confirm the run
    and the new version at <https://pypi.org/project/scitt-cose/>.
