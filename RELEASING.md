@@ -43,19 +43,27 @@ Publishing is set up per crate, and only once the crate exists.
 2. **Review.** Open the pull request from the link in the run summary. Open it
    yourself: a pull request opened by the workflow would not start CI. Add the
    CHANGELOG entry on the same branch if it is not in yet.
-3. **Run the consumers against the candidate.** Before merging, in a fresh
-   virtual environment for each repository below, install its Python package
-   with its `dev` extra from its `main`, install the release branch's checkout
-   over `scitt-cose`, and run its Python tests. Run them again with the
-   previous release: a test that fails only with the candidate holds the
-   release. Run each suite with its environment activated (some tests start the
-   package's console script).
+3. **Run the consumers against the candidate.** Before merging, check out the
+   release branch, then for each repository below clone its `main` and run, in
+   a new virtual environment:
 
-   | Repository | Python package |
+   ```bash
+   python3 -m venv /tmp/rc && . /tmp/rc/bin/activate
+   pip install -e "<package>[dev]" /path/to/scitt-cose-release-checkout
+   (cd <package> && python -m pytest -q)
+   ```
+
+   | Repository | `<package>` |
    |---|---|
-   | `agent-action-capsule` | `python/` |
-   | `capsule-evidence` | `python/` |
-   | `checkpointed-local-log` | `python/` |
+   | `agent-action-capsule` | `./python` |
+   | `capsule-anchor` | `.` |
+   | `capsule-evidence` | `./python` |
+   | `checkpointed-local-log` | `./python` |
+
+   Run each again with the previous release in place of the checkout
+   (`pip install scitt-cose==<previous>`): a test that fails only with the
+   candidate holds the release. Keep the environment activated, since some
+   tests start the package's console script.
 
    These depend on `scitt-cose` with no upper bound, so their users and CI
    get a new release as soon as PyPI has it. Check the organization for other
