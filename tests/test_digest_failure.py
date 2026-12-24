@@ -128,7 +128,7 @@ def test_a_really_invalid_record_still_reads_invalid_in_a_runtime_with_no_sha256
 
 def test_a_frozen_subtlecrypto_with_no_sha256_reads_a_true_record_as_not_checked(js_paths):
     # The page's guard cannot wrap a frozen SubtleCrypto, and its digest rejects
-    # with NotSupportedError. The library (agent-action-capsule 0.21.0) reports
+    # with NotSupportedError. The library (agent-action-capsule 0.23.1) reports
     # that as a computation failure itself: "not checked", never invalid.
     got = run(js_paths, {"fn": "verifyCapsuleId", "capsule": capsule("capsule-1")}, UNSUPPORTED, freezeSubtle=True)
     assert got["ok"] is None and got["unchecked"] is True and "invalid" not in got, got

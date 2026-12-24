@@ -6,6 +6,10 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- **Hosted viewer: Range membership reads a checkpoint in the CLL -04 form and
+  the older signed form again.** The page pinned agent-action-capsule 0.21.0 and
+  checkpointed-local-log 0.9.0, which failed such Bundles with
+  `checkpoint_authentication_invalid`. It now pins 0.23.1 and 0.11.0.
 - **Hosted viewer: a checkpoint in the CLL -04 form no longer fails as
   malformed.** `viewer/src/witness.js` read only the older CBOR-array
   commitment, so the "Signed checkpoint" row failed every checkpoint written by
