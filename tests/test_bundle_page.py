@@ -1093,3 +1093,15 @@ def test_the_statement_check_refuses_nesting_past_the_limit_in_either_header(ed2
     got = ed25519_run(statements=[{"cose_hex": h, "pubkey_pem": pem} for h in ("81" * 32 + "00", "81" * 33 + "00", deep)])["statements"]
     assert got[1] == _DEPTH_LIMIT_ERROR and got[2] == _DEPTH_LIMIT_ERROR
     assert got[0] != _DEPTH_LIMIT_ERROR
+
+
+LEAF_FORMATS = json.loads((HERE / "fixtures" / "leaf-format-vectors.json").read_text())["cases"]
+
+
+@pytest.mark.parametrize("case", LEAF_FORMATS, ids=[c["name"] for c in LEAF_FORMATS])
+def test_a_bundle_over_either_leaf_format(js_paths, case):
+    """Evidence Bundle -05 "The leaf of an entry": the format named, never a retry."""
+    result = _run_js(js_paths, {"fn": "checkCompleteness", "bundle": case["bundle"]})
+    assert result["status"] == case["expect"], result
+    if case["expect"] == "fail":
+        assert "range_proof_invalid" in result["detail"], result
