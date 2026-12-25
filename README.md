@@ -77,102 +77,6 @@ use `python-cwt` or any other COSE library.
 > **Name note.** `scitt-cose` is the finalized package name, claimed on PyPI
 > and GitHub (`action-state-group/scitt-cose`) in the same pass.
 
-## What this does / does not do
-
-**Does:**
-
-- Verify a SCITT **Signed Statement** (`COSE_Sign1`) signature against a supplied
-  key — EdDSA and ES256 — and report its issuer / subject / content-type / alg.
-- Verify a **COSE Receipt** carrying either of two verifiable data structures:
-  **`RFC9162_SHA256`** (vds = 1, the tree algorithm registered by
-  RFC 9942) or **CCF `ccf.v1`** (vds = 2, Microsoft
-  CCF's Merkle format, used by scitt-ccf-ledger v7+) — the RFC 9162 SHA-256
-  inclusion proof *and* the log's signature over the reconstructed root — i.e.
-  *"this statement is provably in the log"* — **without trusting the log
-  operator**. The vds value is read from the protected header only and
-  anything other than these two registered structures is rejected, not
-  silently accepted.
-- Provide the RFC 9162 **Merkle primitives** (root, inclusion, consistency) and a
-  `build_receipt` primitive.
-- Verify a **Checkpointed Local Log** offline (`scitt_cose.cll`): that a leaf
-  is under a checkpoint's MMR root, that one checkpoint extends an earlier
-  one, and that a range of leaves is complete, with the checkpoint's own
-  receipt checked by `verify_receipt`.
-
-**Does NOT:**
-
-- **Operate a Transparency Service.** It never registers statements, issues
-  receipts, witnesses, or stores anything. Running a log is a separate concern with
-  its own operational trust obligations.
-- **Validate any application profile's payload semantics.** The statement payload
-  is treated as **opaque bytes**. There is no application-profile awareness —
-  SBOMs, agent actions, or anything else; that neutrality is deliberate, and is
-  what makes this reusable by *anyone* in the SCITT ecosystem. The one
-  exception is honest to name: `scitt_cose.cll` knows one log format, the
-  CLL checkpoint record (below). Its leaves are still opaque digests.
-- **Depend on a COSE library for wire values.** `COSE_Sign1` is implemented from
-  scratch over `cbor2` + `cryptography`; code points are pinned to the IANA
-  registries, not to a library's enum.
-
-## Why this exists
-
-This is a **standalone, profile-opaque, cross-validated** generic SCITT/COSE
-verifier: it verifies *anyone's* SCITT Signed Statements and COSE Receipts, treats
-the payload as opaque bytes, and its conformance is checked against independent,
-external references (the published RFC 6962/9162 Merkle vectors, a third-party
-COSE library, and a separate Go implementation — see
-[Correctness & cross-implementation evidence](#correctness--cross-implementation-evidence)).
-
-It is intended to be useful as **neutral substrate**: the parts that exist today
-don't fit that gap cleanly — `python-cwt` is COSE-only (no SCITT/Receipts), and a
-transparency-service emulator is a server, not a verification library you depend
-on. So this is the small building block — a second, independent implementation
-you can verify against, with no profile baked in. (No primacy is claimed; the
-value is neutrality + verifiable conformance, not being "first".)
-
-An agent-action profile is **one** example consumer that builds its
-statement/claim semantics *on top of* this substrate — but nothing
-profile-specific lives here.
-
-## Provenance, neutrality & governance
-
-Three things an adopter should know up front:
-
-1. **Built by [Action State Group](https://actionstate.ai).** We built this for
-   our own SCITT use and publish it as community substrate under Apache-2.0.
-2. **Neutral by design.** No application profile, no vendor coupling,
-   payload-opaque. The package imports only `cbor2`, `cryptography`, and the
-   standard library — it does not import any Action State code, and a test
-   gate (`tests/test_iana_codepoints.py`) enforces that this stays true.
-3. **Foundation intent.** We intend to contribute this project to a neutral
-   open-source foundation so its governance does not rest with any single
-   vendor. It is [proposed to AAIF](https://github.com/aaif/project-proposals/issues/80)
-   as part of Agent Action Capsule; until a decision it is
-   governed in the open under DCO + Apache-2.0 (see
-   [CONTRIBUTING.md](CONTRIBUTING.md)).
-4. **Development.** This project is built and maintained by Action State
-   Group, with AI-assisted engineering (Claude Code) used as a development
-   tool. Every contribution is human-reviewed and DCO-signed. Correctness
-   does not rest on trusting any author — human or otherwise: conformance is
-   enforced in CI by the published RFC 6962/9162 test vectors, an independent
-   clean-room Go implementation, and cross-checks against a third-party COSE
-   library, none of which can be skipped.
-
-## Scope
-
-In scope (library plumbing):
-
-- Build / parse / verify **Signed Statements** and **Transparent Statements**.
-- Verify **Receipts** + RFC 9162 **inclusion** and **consistency** proofs.
-- RFC 9162 SHA-256 **Merkle primitives** and the **receipt-signing** primitive
-  (`build_receipt`) — so you *can* mint receipts as a building block.
-
-Out of scope (documented, deliberately not built):
-
-- **Operating a transparency log / service.** A hosted registration endpoint,
-  log storage, monitoring, witnessing, gossip — none of that is here. The
-  primitives needed to build one (Merkle tree, receipt signing) **are** included.
-
 ## Install
 
 ```bash
@@ -289,6 +193,102 @@ print("all checks passed")
 ```
 
 **3. Run it:** `python quickstart.py` prints `all checks passed`.
+
+## What this does / does not do
+
+**Does:**
+
+- Verify a SCITT **Signed Statement** (`COSE_Sign1`) signature against a supplied
+  key — EdDSA and ES256 — and report its issuer / subject / content-type / alg.
+- Verify a **COSE Receipt** carrying either of two verifiable data structures:
+  **`RFC9162_SHA256`** (vds = 1, the tree algorithm registered by
+  RFC 9942) or **CCF `ccf.v1`** (vds = 2, Microsoft
+  CCF's Merkle format, used by scitt-ccf-ledger v7+) — the RFC 9162 SHA-256
+  inclusion proof *and* the log's signature over the reconstructed root — i.e.
+  *"this statement is provably in the log"* — **without trusting the log
+  operator**. The vds value is read from the protected header only and
+  anything other than these two registered structures is rejected, not
+  silently accepted.
+- Provide the RFC 9162 **Merkle primitives** (root, inclusion, consistency) and a
+  `build_receipt` primitive.
+- Verify a **Checkpointed Local Log** offline (`scitt_cose.cll`): that a leaf
+  is under a checkpoint's MMR root, that one checkpoint extends an earlier
+  one, and that a range of leaves is complete, with the checkpoint's own
+  receipt checked by `verify_receipt`.
+
+**Does NOT:**
+
+- **Operate a Transparency Service.** It never registers statements, issues
+  receipts, witnesses, or stores anything. Running a log is a separate concern with
+  its own operational trust obligations.
+- **Validate any application profile's payload semantics.** The statement payload
+  is treated as **opaque bytes**. There is no application-profile awareness —
+  SBOMs, agent actions, or anything else; that neutrality is deliberate, and is
+  what makes this reusable by *anyone* in the SCITT ecosystem. The one
+  exception is honest to name: `scitt_cose.cll` knows one log format, the
+  CLL checkpoint record (below). Its leaves are still opaque digests.
+- **Depend on a COSE library for wire values.** `COSE_Sign1` is implemented from
+  scratch over `cbor2` + `cryptography`; code points are pinned to the IANA
+  registries, not to a library's enum.
+
+## Why this exists
+
+This is a **standalone, profile-opaque, cross-validated** generic SCITT/COSE
+verifier: it verifies *anyone's* SCITT Signed Statements and COSE Receipts, treats
+the payload as opaque bytes, and its conformance is checked against independent,
+external references (the published RFC 6962/9162 Merkle vectors, a third-party
+COSE library, and a separate Go implementation — see
+[Correctness & cross-implementation evidence](#correctness--cross-implementation-evidence)).
+
+It is intended to be useful as **neutral substrate**: the parts that exist today
+don't fit that gap cleanly — `python-cwt` is COSE-only (no SCITT/Receipts), and a
+transparency-service emulator is a server, not a verification library you depend
+on. So this is the small building block — a second, independent implementation
+you can verify against, with no profile baked in. (No primacy is claimed; the
+value is neutrality + verifiable conformance, not being "first".)
+
+An agent-action profile is **one** example consumer that builds its
+statement/claim semantics *on top of* this substrate — but nothing
+profile-specific lives here.
+
+## Provenance, neutrality & governance
+
+Three things an adopter should know up front:
+
+1. **Built by [Action State Group](https://actionstate.ai).** We built this for
+   our own SCITT use and publish it as community substrate under Apache-2.0.
+2. **Neutral by design.** No application profile, no vendor coupling,
+   payload-opaque. The package imports only `cbor2`, `cryptography`, and the
+   standard library — it does not import any Action State code, and a test
+   gate (`tests/test_iana_codepoints.py`) enforces that this stays true.
+3. **Foundation intent.** We intend to contribute this project to a neutral
+   open-source foundation so its governance does not rest with any single
+   vendor. It is [proposed to AAIF](https://github.com/aaif/project-proposals/issues/80)
+   as part of Agent Action Capsule; until a decision it is
+   governed in the open under DCO + Apache-2.0 (see
+   [CONTRIBUTING.md](CONTRIBUTING.md)).
+4. **Development.** This project is built and maintained by Action State
+   Group, with AI-assisted engineering (Claude Code) used as a development
+   tool. Every contribution is human-reviewed and DCO-signed. Correctness
+   does not rest on trusting any author — human or otherwise: conformance is
+   enforced in CI by the published RFC 6962/9162 test vectors, an independent
+   clean-room Go implementation, and cross-checks against a third-party COSE
+   library, none of which can be skipped.
+
+## Scope
+
+In scope (library plumbing):
+
+- Build / parse / verify **Signed Statements** and **Transparent Statements**.
+- Verify **Receipts** + RFC 9162 **inclusion** and **consistency** proofs.
+- RFC 9162 SHA-256 **Merkle primitives** and the **receipt-signing** primitive
+  (`build_receipt`) — so you *can* mint receipts as a building block.
+
+Out of scope (documented, deliberately not built):
+
+- **Operating a transparency log / service.** A hosted registration endpoint,
+  log storage, monitoring, witnessing, gossip — none of that is here. The
+  primitives needed to build one (Merkle tree, receipt signing) **are** included.
 
 ## CLI
 
