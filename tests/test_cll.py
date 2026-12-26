@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import hashlib
 import json
+import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -33,6 +35,158 @@ def proof_vectors():
 @pytest.fixture(scope="module")
 def range_vectors():
     return json.loads((VECTORS / "range-vectors.json").read_text())
+
+
+# -- leaf formats -------------------------------------------------------------
+# Three entries, sha256(bytes([i])), in a log of each format, built with
+# checkpointed-local-log 0.21.0 (add_leaf, root_from_peaks, inclusion_proof,
+# range_proof over seq 1 to 3, mmr_size 4).
+
+LEAF_ENTRIES = [hashlib.sha256(bytes([i])).digest() for i in range(3)]
+LEAF_VECTORS = {
+    "cll-02": {
+        "root": "3fc44aa768c9338723c6a97b2bd0274fba553d9a2ccd123727154889708eddc4",
+        "inclusion": {
+            "v": 1,
+            "kind": "inclusion",
+            "size": 4,
+            "leaf_index": 1,
+            "witness": [
+                "d9de27625445003d8a9739a851e3ff8d41c0683630b4d63a88327a6aaa37c409"
+            ],
+            "peaks_left": [],
+            "peaks_right": [
+                "27d02c8f713c90ea0c37901129db86ac03186ee22a1f6f13da67e6b5bcee2044"
+            ]
+        },
+        "range": {
+            "v": 1,
+            "kind": "range",
+            "from_seq": 1,
+            "to_seq": 3,
+            "size": 4,
+            "from_index": 0,
+            "to_index": 2,
+            "witness": []
+        }
+    },
+    "mmr-profile-01": {
+        "root": "c86a8330b2df340dc91c11cdb7b039bc8118c53d1cb268e8d4f02ab2a540256f",
+        "inclusion": {
+            "v": 1,
+            "kind": "inclusion",
+            "size": 4,
+            "leaf_index": 1,
+            "witness": [
+                "108269e73a1018070b526c1f2aea284e8aba3b3506dacea7ed228ae1fff0ab56"
+            ],
+            "peaks_left": [],
+            "peaks_right": [
+                "6bcc5fd4a2b2625497f26777502fa2c14e51e58731a804200e5dc819a4871ad8"
+            ]
+        },
+        "range": {
+            "v": 1,
+            "kind": "range",
+            "from_seq": 1,
+            "to_seq": 3,
+            "size": 4,
+            "from_index": 0,
+            "to_index": 2,
+            "witness": []
+        }
+    }
+}
+
+
+def _leaf_case(leaf_format):
+    v = LEAF_VECTORS[leaf_format]
+    return (
+        bytes.fromhex(v["root"]),
+        cll.InclusionProof.from_dict(v["inclusion"]),
+        cll.RangeProof.from_dict(v["range"]),
+    )
+
+
+def _checkpoint_over(root):
+    return cll.Checkpoint(
+        v=1, kind="cll", log_id="log", mmr_size=4, root=root.hex(), prev_size=0, prev_root="",
+        key_id="00", timestamp="2026-12-26T00:00:00Z",
+    )
+
+
+@pytest.mark.parametrize("written", sorted(LEAF_VECTORS))
+@pytest.mark.parametrize("named", [None, "cll-02", "mmr-profile-01", "other"])
+def test_only_the_named_leaf_format_verifies(written, named):
+    root, inclusion, range_proof = _leaf_case(written)
+    want = (named or "cll-02") == written
+    assert cll.verify_inclusion(root, 4, 1, LEAF_ENTRIES[1], inclusion, leaf_format=named) is want
+    assert cll.verify_range(root, 1, 3, LEAF_ENTRIES, range_proof, leaf_format=named) is want
+
+
+@pytest.mark.parametrize(
+    "named, says",
+    [
+        (None, "no leaf_format named"),
+        ("cll-02", "checked the cll-02 leaf"),
+        ("other", "unknown leaf format"),
+    ],
+)
+def test_a_failed_proof_says_which_leaf_was_checked(named, says):
+    root, inclusion, range_proof = _leaf_case("mmr-profile-01")
+    cp = _checkpoint_over(root)
+    one = cll.verify_leaf_against_checkpoint(
+        body_digest=LEAF_ENTRIES[1], leaf_index=1, checkpoint=cp, proof=inclusion, leaf_format=named
+    )
+    many = cll.verify_range_against_checkpoint(
+        from_seq=1, to_seq=3, body_digests=LEAF_ENTRIES, checkpoint=cp, proof=range_proof,
+        leaf_format=named,
+    )
+    for result in (one, many):
+        assert result.ok is False
+        assert result.leaf_format == (named or "cll-02")
+        assert says in result.errors[0]
+    assert many.scope_note == ""
+
+
+def test_the_results_record_the_leaf_that_verified():
+    root, inclusion, range_proof = _leaf_case("mmr-profile-01")
+    cp = _checkpoint_over(root)
+    one = cll.verify_leaf_against_checkpoint(
+        body_digest=LEAF_ENTRIES[1], leaf_index=1, checkpoint=cp, proof=inclusion,
+        leaf_format="mmr-profile-01",
+    )
+    many = cll.verify_range_against_checkpoint(
+        from_seq=1, to_seq=3, body_digests=LEAF_ENTRIES, checkpoint=cp, proof=range_proof,
+        leaf_format="mmr-profile-01",
+    )
+    assert (one.ok, one.leaf_format, many.ok, many.leaf_format) == (True, "mmr-profile-01") * 2
+    assert many.scope_note.startswith("records 1–3 are present")
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node not found on PATH")
+@pytest.mark.parametrize("written", sorted(LEAF_VECTORS))
+@pytest.mark.parametrize("named", [None, "cll-02", "mmr-profile-01", "other"])
+def test_the_page_port_verifies_only_the_named_leaf_format(tmp_path, written, named):
+    from hosted_profiles.hosted import MMR_JS
+
+    module = tmp_path / "mmr.js"
+    module.write_text(MMR_JS)
+    v = LEAF_VECTORS[written]
+    leaf = {} if named is None else {"leaf_format": named}
+    hexes = [e.hex() for e in LEAF_ENTRIES]
+    ops = [
+        {"fn": "verifyInclusion", "size": 4, "leaf_index": 1, "body_digest": hexes[1], "proof": v["inclusion"]},
+        {"fn": "verifyRange", "from_seq": 1, "to_seq": 3, "body_digests": hexes, "proof": v["range"]},
+    ]
+    for op in ops:
+        done = subprocess.run(
+            ["node", str(Path(__file__).parent / "js_harness_mmr.mjs"), str(module)],
+            input=json.dumps({**op, **leaf, "root": v["root"]}),
+            capture_output=True, text=True, timeout=30,
+        )
+        assert done.returncode == 0, done.stderr
+        assert json.loads(done.stdout) is ((named or "cll-02") == written), op["fn"]
 
 
 # -- KAT39: byte-identical hash/position primitives --------------------------

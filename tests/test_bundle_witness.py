@@ -259,6 +259,106 @@ def test_a_tampered_chain_fails_and_says_where(js_paths, name, tamper, reason):
     assert described["verdict"]["label"] == "Witness check FAILED"
 
 
+def _b64u_decode(text):
+    return base64.urlsafe_b64decode(text + "=" * (-len(text) % 4))
+
+
+def _resign(cose_b64u, key, claims=None):
+    """The COSE checkpoint signed again by ``key``, with ``claims`` replaced."""
+    protected, unprotected, payload, _ = cbor2.loads(_b64u_decode(cose_b64u)).value
+    header = cbor2.loads(protected)
+    header[4] = key.public_key().public_bytes(
+        serialization.Encoding.Raw, serialization.PublicFormat.Raw
+    )
+    protected = cbor2.dumps(header, canonical=True)
+    if claims:
+        payload = cbor2.dumps({**cbor2.loads(payload), **claims}, canonical=True)
+    signature = key.sign(cbor2.dumps(["Signature1", protected, b"", payload]))
+    raw = cbor2.dumps(cbor2.CBORTag(18, [protected, unprotected, payload, signature]))
+    return base64.urlsafe_b64encode(raw).decode().rstrip("=")
+
+
+def _cadence_over_a_positional_leaf():
+    """``cadence-all.json`` signed by a test key, its cadence log a one-entry
+    ``mmr-profile-01`` log over the same chain."""
+    bundle = load("cadence-all.json")
+    key = Ed25519PrivateKey.from_private_bytes(b"\x07" * 32)
+    kid = key.public_key().public_bytes(
+        serialization.Encoding.Raw, serialization.PublicFormat.Raw
+    ).hex()
+    checkpoint, chain = bundle["checkpoint"], _cadence(bundle)
+    checkpoint["cose"] = _resign(checkpoint["cose"], key)
+    if "key_id" in checkpoint:
+        checkpoint["key_id"] = kid
+    body = json.dumps(
+        {
+            "checkpoint_sha256": hashlib.sha256(_b64u_decode(checkpoint["cose"])).hexdigest(),
+            "log_id": chain["log_id"],
+            "salt": chain["salt"],
+            "size": chain["size"],
+        },
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+    node = hashlib.sha256(b"\x00" + body.encode()).digest()
+    for level, sibling in enumerate(chain["path"]):
+        sibling = bytes.fromhex(sibling)
+        pair = sibling + node if (chain["index"] >> level) & 1 else node + sibling
+        node = hashlib.sha256(b"\x01" + pair).digest()
+    # leaf 0 of an mmr-profile-01 log: node index 0, so position 1
+    root = hashlib.sha256(
+        b"\x00" + (1).to_bytes(8, "big") + hashlib.sha256(b"").digest() + node
+    ).digest()
+    inner = chain["cadence"]
+    inner["checkpoint"] = {
+        "cose": _resign(
+            inner["checkpoint"]["cose"],
+            key,
+            {"log_size": 1, "commitment": root, "prev_size": 0, "prev_commitment": b""},
+        )
+    }
+    inner.pop("witnesses", None)
+    inner["entry_index"] = 0
+    inner["inclusion_proof"] = {
+        "v": 1, "kind": "inclusion", "size": 1, "leaf_index": 0,
+        "witness": [], "peaks_left": [], "peaks_right": [],
+    }
+    inner["leaf"] = "mmr-profile-01"
+    return bundle
+
+
+def test_a_cadence_log_with_the_positional_leaf_is_included(js_paths):
+    checked, _ = check(js_paths, _cadence_over_a_positional_leaf(), load("cadence-witnesses.json"))
+    assert checked["chain"]["status"] == "pass", checked
+
+
+@pytest.mark.parametrize(
+    "leaf,reason",
+    [
+        (None, "checked the cll-02 leaf, as the chain names none"),
+        ("cll-02", "checked the cll-02 leaf)"),
+        ("other", "leaf_format_invalid"),
+    ],
+)
+def test_only_the_leaf_the_chain_names_is_checked(js_paths, leaf, reason):
+    b = _cadence_over_a_positional_leaf()
+    inner = _cadence(b)["cadence"]
+    if leaf is None:
+        del inner["leaf"]
+    else:
+        inner["leaf"] = leaf
+    checked, _ = check(js_paths, b, load("cadence-witnesses.json"))
+    assert checked["chain"]["status"] == "fail", checked
+    assert reason in checked["chain"]["reason"], checked
+
+
+def test_an_older_cadence_log_is_not_retried_as_the_positional_leaf(js_paths):
+    b = load("cadence-all.json")
+    _cadence(b)["cadence"]["leaf"] = "mmr-profile-01"
+    checked, _ = check(js_paths, b, load("cadence-witnesses.json"))
+    assert "checked the mmr-profile-01 leaf)" in checked["chain"]["reason"], checked
+
+
 def test_a_cadence_checkpoint_signed_by_another_key_fails(js_paths):
     b = load("cadence-all.json")
     inner = _cadence(b)["cadence"]["checkpoint"]

@@ -534,7 +534,13 @@ async function checkCadence(out, chain, cp, cose, mmr, list) {
   if (cadence.kid !== cp.kid) return failChain("the cadence checkpoint is signed by a different key");
   if (inner.log_id !== cadence.logId) return failChain("the cadence log id does not match its checkpoint");
   const proof = inner.inclusion_proof || {};
-  if (!(await mmr.verifyInclusion(cadence.root, cadence.size, asInt(inner.entry_index), bytesToHex(node), { ...proof, size: asInt(proof.size), leaf_index: asInt(proof.leaf_index) }))) return failChain("the cadence entry is not included in the cadence checkpoint");
+  // The cadence log's own leaf format, named by the chain and not by the
+  // bundle's record certificate (another log): the older leaf when none is
+  // named, and only the format named is computed.
+  const named = Object.prototype.hasOwnProperty.call(inner, "leaf");
+  const leaf = named ? inner.leaf : "cll-02";
+  if (leaf !== "cll-02" && leaf !== "mmr-profile-01") return failChain("leaf_format_invalid: the chain names a leaf format this page does not know");
+  if (!(await mmr.verifyInclusion(cadence.root, cadence.size, asInt(inner.entry_index), bytesToHex(node), { ...proof, size: asInt(proof.size), leaf_index: asInt(proof.leaf_index) }, leaf))) return failChain("the cadence entry is not included in the cadence checkpoint (checked the " + leaf + " leaf" + (named ? "" : ", as the chain names none") + ")");
   out.chain = { status: "pass", reason: "the checkpoint is a leaf of a cadence entry included in the cadence checkpoint" };
   out.receipts = await checkReceipts(cadence, inner.witnesses, list);
   out.status = out.receipts.length ? overall(out.receipts) : "withheld";

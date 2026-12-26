@@ -33,6 +33,7 @@ import cbor2
 import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+from test_cll import LEAF_ENTRIES, LEAF_VECTORS
 from test_unsigned_records import _capsule_id
 
 from hosted_profiles import hosted
@@ -421,6 +422,34 @@ def test_completeness_pass_with_genuine_certificate(js_paths):
     assert "are in the log by capsule_id, bound to checkpoint" in got["detail"]
     assert "unaltered" not in got["detail"]
     assert "this row alone does not show that no other records exist" in got["detail"]
+
+
+def _leaf_bundle(written: str, **certificate) -> dict:
+    """A certificate-mode Bundle over the three-entry log written with ``written``."""
+    v = LEAF_VECTORS[written]
+    bundle = _range_case_bundle({
+        "body_digests": [e.hex() for e in LEAF_ENTRIES], "size": 4, "from_seq": 1, "to_seq": 3,
+        "proof": v["range"], "root": v["root"],
+    })
+    bundle["completeness_certificate"].update(certificate)
+    return bundle
+
+
+@pytestmark_node
+@pytest.mark.parametrize("written, certificate, status, says", [
+    ("cll-02", {}, "pass", "are in the log"),
+    ("cll-02", {"leaf": "cll-02"}, "pass", "are in the log"),
+    ("mmr-profile-01", {"leaf": "mmr-profile-01"}, "pass", "are in the log"),
+    ("mmr-profile-01", {}, "fail", "checked the cll-02 leaf, as the certificate names none"),
+    ("mmr-profile-01", {"leaf": "cll-02"}, "fail", "checked the cll-02 leaf)"),
+    ("cll-02", {"leaf": "mmr-profile-01"}, "fail", "checked the mmr-profile-01 leaf)"),
+    ("cll-02", {"leaf": "other"}, "fail", "leaf_format_invalid"),
+    ("cll-02", {"leaf": None}, "fail", "leaf_format_invalid"),
+])
+def test_completeness_checks_the_leaf_the_certificate_names(js_paths, written, certificate, status, says):
+    got = _run_js(js_paths, {"fn": "checkCompleteness", "bundle": _leaf_bundle(written, **certificate)})
+    assert got["status"] == status, got
+    assert says in got["detail"], got
 
 
 @pytestmark_node

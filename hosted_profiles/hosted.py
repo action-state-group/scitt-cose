@@ -2570,10 +2570,25 @@ function beU64(n){
   return bytes;
 }
 
-/* leaf_hash = sha256(0x00 || body_digest) */
+/* the cll-02 leaf: sha256(0x00 || body_digest) */
 async function leafHash(bodyDigest){
   assertDigest(bodyDigest, "body_digest");
   return sha256(concatBytes(new Uint8Array([0x00]), bodyDigest));
+}
+
+/* The leaf of bodyDigest as leaf number leafIndex under leafFormat, which is
+ * "cll-02" when none is named. "mmr-profile-01" is
+ * sha256(0x00 || be64(node index + 1) || sha256("") || body_digest). Any other
+ * value throws: one format is computed, never retried as the other. */
+function leafChecked(leafFormat){ return leafFormat === undefined ? "cll-02" : leafFormat; }
+async function leafValue(leafFormat, leafIndex, bodyDigest){
+  var format = leafChecked(leafFormat);
+  if(format === "cll-02") return leafHash(bodyDigest);
+  if(format !== "mmr-profile-01") throw new MmrError("unknown leaf format");
+  assertDigest(bodyDigest, "body_digest");
+  var position = new Uint8Array(8);
+  new DataView(position.buffer).setBigUint64(0, BigInt(leafIndexToPos(leafIndex) + 1));
+  return sha256(concatBytes(new Uint8Array([0x00]), position, await sha256(new Uint8Array(0)), bodyDigest));
 }
 
 /* interior_hash = sha256(be64(position+1) || left || right) */
@@ -2692,7 +2707,7 @@ function locatePath(rootPos, height, targetPos){
 
 /* Pure, total-order-stable inclusion verification. Never throws -- any
  * malformed input resolves to false. */
-async function verifyInclusion(rootHex, size, leafIndex, bodyDigestHex, proof){
+async function verifyInclusion(rootHex, size, leafIndex, bodyDigestHex, proof, leafFormat){
   try{
     var root = hexToBytes(rootHex);
     var bodyDigest = hexToBytes(bodyDigestHex);
@@ -2726,7 +2741,7 @@ async function verifyInclusion(rootHex, size, leafIndex, bodyDigestHex, proof){
     var peaksLeftBytes = proof.peaks_left.map(parseDigestHex);
     var peaksRightBytes = proof.peaks_right.map(parseDigestHex);
 
-    var acc = await leafHash(bodyDigest);
+    var acc = await leafValue(leafFormat, leafIndex, bodyDigest);
     for(var i = 0; i < path.length; i++){
       var step = path[i], sib = witnessBytes[i];
       acc = step.targetIsRight
@@ -2809,7 +2824,7 @@ async function verifyConsistency(rootAHex, sizeA, rootBHex, sizeB, proof){
  * wholly outside [lo, hi] -- recursing into any subtree the range only
  * partially covers. `cursor` is a one-element array used as a mutable
  * int (JS has no pass-by-reference for numbers). */
-async function reconstructRangeSubtree(pos, height, leafStart, lo, hi, bodyDigestsByIndex, witnessBytes, cursor){
+async function reconstructRangeSubtree(pos, height, leafStart, lo, hi, bodyDigestsByIndex, witnessBytes, cursor, leafFormat){
   var leafEnd = leafStart + Math.pow(2, height) - 1;
   if(leafEnd < lo || leafStart > hi){
     if(cursor[0] >= witnessBytes.length) throw new MmrError("range proof witness exhausted");
@@ -2818,11 +2833,11 @@ async function reconstructRangeSubtree(pos, height, leafStart, lo, hi, bodyDiges
     return w;
   }
   if(height === 0){
-    return await leafHash(bodyDigestsByIndex[leafStart]);
+    return await leafValue(leafFormat, leafStart, bodyDigestsByIndex[leafStart]);
   }
   var half = Math.pow(2, height - 1);
-  var left = await reconstructRangeSubtree(pos - Math.pow(2, height), height - 1, leafStart, lo, hi, bodyDigestsByIndex, witnessBytes, cursor);
-  var right = await reconstructRangeSubtree(pos - 1, height - 1, leafStart + half, lo, hi, bodyDigestsByIndex, witnessBytes, cursor);
+  var left = await reconstructRangeSubtree(pos - Math.pow(2, height), height - 1, leafStart, lo, hi, bodyDigestsByIndex, witnessBytes, cursor, leafFormat);
+  var right = await reconstructRangeSubtree(pos - 1, height - 1, leafStart + half, lo, hi, bodyDigestsByIndex, witnessBytes, cursor, leafFormat);
   return interiorHash(left, right, pos);
 }
 
@@ -2834,7 +2849,7 @@ async function reconstructRangeSubtree(pos, height, leafStart, lo, hi, bodyDiges
  * deleted, or replaced interior leaf changes the peak it falls under and
  * is caught here, unlike a two-boundary inclusion check that never looks
  * at any leaf strictly between the two endpoints. */
-async function verifyRange(rootHex, fromSeq, toSeq, bodyDigestHexes, proof){
+async function verifyRange(rootHex, fromSeq, toSeq, bodyDigestHexes, proof, leafFormat){
   try{
     var root = hexToBytes(rootHex);
     assertDigest(root, "root");
@@ -2865,7 +2880,7 @@ async function verifyRange(rootHex, fromSeq, toSeq, bodyDigestHexes, proof){
     for(var pi = 0; pi < pks.length; pi++){
       var p = pks[pi];
       var h = heightAt(p);
-      reconstructedPeaks.push(await reconstructRangeSubtree(p, h, leafStart, fromIndex, toIndex, bodyDigestsByIndex, witnessBytes, cursor));
+      reconstructedPeaks.push(await reconstructRangeSubtree(p, h, leafStart, fromIndex, toIndex, bodyDigestsByIndex, witnessBytes, cursor, leafFormat));
       leafStart += Math.pow(2, h);
     }
 
@@ -3343,10 +3358,16 @@ async function checkCompletenessUnguarded(bundle){
         (rp.to_seq-rp.from_seq+1)+" (seq "+rp.from_seq+"–"+rp.to_seq+")"};
     }
     var bodyDigests=records.map(function(r){return r.capsule_id;});
-    var okRange=await MMR.verifyRange(cc.range_root,rp.from_seq,rp.to_seq,bodyDigests,rp);
+    /* Evidence Bundle -05 "The leaf of an entry": the older leaf when the
+     * certificate names none, and no other value than the two formats. */
+    var named=Object.prototype.hasOwnProperty.call(cc,"leaf");
+    var leaf=named?cc.leaf:"cll-02";
+    if(leaf!=="cll-02"&&leaf!=="mmr-profile-01")return{status:"fail",detail:"leaf_format_invalid: the certificate names a leaf format this page does not know"};
+    var okRange=await MMR.verifyRange(cc.range_root,rp.from_seq,rp.to_seq,bodyDigests,rp,leaf);
     if(!okRange){
       return{status:"fail",detail:"range proof did not verify — this bundle's claimed records "+
-        rp.from_seq+"–"+rp.to_seq+" are not provably present under its cited root"};
+        rp.from_seq+"–"+rp.to_seq+" are not provably present under its cited root (checked the "+leaf+" leaf"+
+        (named?"":", as the certificate names none")+")"};
     }
     if(cc.consistency_proof){
       var okC=await MMR.verifyConsistency(cc.range_root,rp.size,cc.checkpoint_root,cc.checkpoint_size,cc.consistency_proof);
