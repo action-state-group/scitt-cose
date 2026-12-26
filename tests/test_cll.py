@@ -11,8 +11,6 @@ from __future__ import annotations
 import dataclasses
 import hashlib
 import json
-import shutil
-import subprocess
 from pathlib import Path
 
 import pytest
@@ -175,31 +173,6 @@ def test_the_results_record_the_leaf_that_verified():
     )
     assert (one.ok, one.leaf_format, many.ok, many.leaf_format) == (True, "mmr-profile-01") * 2
     assert many.scope_note.startswith("records 1–3 are present")
-
-
-@pytest.mark.skipif(shutil.which("node") is None, reason="node not found on PATH")
-@pytest.mark.parametrize("written", sorted(LEAF_VECTORS))
-@pytest.mark.parametrize("named", [None, "cll-02", "mmr-profile-01", "other"])
-def test_the_page_port_verifies_only_the_named_leaf_format(tmp_path, written, named):
-    from hosted_profiles.hosted import MMR_JS
-
-    module = tmp_path / "mmr.js"
-    module.write_text(MMR_JS)
-    v = LEAF_VECTORS[written]
-    leaf = {} if named is None else {"leaf_format": named}
-    hexes = [e.hex() for e in LEAF_ENTRIES]
-    ops = [
-        {"fn": "verifyInclusion", "size": 4, "leaf_index": 1, "body_digest": hexes[1], "proof": v["inclusion"]},
-        {"fn": "verifyRange", "from_seq": 1, "to_seq": 3, "body_digests": hexes, "proof": v["range"]},
-    ]
-    for op in ops:
-        done = subprocess.run(
-            ["node", str(Path(__file__).parent / "js_harness_mmr.mjs"), str(module)],
-            input=json.dumps({**op, **leaf, "root": v["root"]}),
-            capture_output=True, text=True, timeout=30,
-        )
-        assert done.returncode == 0, done.stderr
-        assert json.loads(done.stdout) is ((named or "cll-02") == written), op["fn"]
 
 
 # -- KAT39: byte-identical hash/position primitives --------------------------

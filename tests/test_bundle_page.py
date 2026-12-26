@@ -424,6 +424,29 @@ def test_completeness_pass_with_genuine_certificate(js_paths):
     assert "this row alone does not show that no other records exist" in got["detail"]
 
 
+@pytestmark_node
+@pytest.mark.parametrize("written", sorted(LEAF_VECTORS))
+@pytest.mark.parametrize("named", [None, "cll-02", "mmr-profile-01", "other"])
+def test_the_page_port_verifies_only_the_named_leaf_format(tmp_path, written, named):
+    module = tmp_path / "mmr.js"
+    module.write_text(MMR_JS)
+    v = LEAF_VECTORS[written]
+    leaf = {} if named is None else {"leaf_format": named}
+    hexes = [e.hex() for e in LEAF_ENTRIES]
+    ops = [
+        {"fn": "verifyInclusion", "size": 4, "leaf_index": 1, "body_digest": hexes[1], "proof": v["inclusion"]},
+        {"fn": "verifyRange", "from_seq": 1, "to_seq": 3, "body_digests": hexes, "proof": v["range"]},
+    ]
+    for op in ops:
+        done = subprocess.run(
+            ["node", str(HERE / "js_harness_mmr.mjs"), str(module)],
+            input=json.dumps({**op, **leaf, "root": v["root"]}),
+            capture_output=True, text=True, timeout=30,
+        )
+        assert done.returncode == 0, done.stderr
+        assert json.loads(done.stdout) is ((named or "cll-02") == written), op["fn"]
+
+
 def _leaf_bundle(written: str, **certificate) -> dict:
     """A certificate-mode Bundle over the three-entry log written with ``written``."""
     v = LEAF_VECTORS[written]
