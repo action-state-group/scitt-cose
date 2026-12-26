@@ -33,6 +33,7 @@ import cbor2
 import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+from test_cll import LEAF_ENTRIES, LEAF_VECTORS
 from test_unsigned_records import _capsule_id
 
 from hosted_profiles import hosted
@@ -421,6 +422,57 @@ def test_completeness_pass_with_genuine_certificate(js_paths):
     assert "are in the log by capsule_id, bound to checkpoint" in got["detail"]
     assert "unaltered" not in got["detail"]
     assert "this row alone does not show that no other records exist" in got["detail"]
+
+
+@pytestmark_node
+@pytest.mark.parametrize("written", sorted(LEAF_VECTORS))
+@pytest.mark.parametrize("named", [None, "cll-02", "mmr-profile-01", "other"])
+def test_the_page_port_verifies_only_the_named_leaf_format(tmp_path, written, named):
+    module = tmp_path / "mmr.js"
+    module.write_text(MMR_JS)
+    v = LEAF_VECTORS[written]
+    leaf = {} if named is None else {"leaf_format": named}
+    hexes = [e.hex() for e in LEAF_ENTRIES]
+    ops = [
+        {"fn": "verifyInclusion", "size": 4, "leaf_index": 1, "body_digest": hexes[1], "proof": v["inclusion"]},
+        {"fn": "verifyRange", "from_seq": 1, "to_seq": 3, "body_digests": hexes, "proof": v["range"]},
+    ]
+    for op in ops:
+        done = subprocess.run(
+            ["node", str(HERE / "js_harness_mmr.mjs"), str(module)],
+            input=json.dumps({**op, **leaf, "root": v["root"]}),
+            capture_output=True, text=True, timeout=30,
+        )
+        assert done.returncode == 0, done.stderr
+        assert json.loads(done.stdout) is ((named or "cll-02") == written), op["fn"]
+
+
+def _leaf_bundle(written: str, **certificate) -> dict:
+    """A certificate-mode Bundle over the three-entry log written with ``written``."""
+    v = LEAF_VECTORS[written]
+    bundle = _range_case_bundle({
+        "body_digests": [e.hex() for e in LEAF_ENTRIES], "size": 4, "from_seq": 1, "to_seq": 3,
+        "proof": v["range"], "root": v["root"],
+    })
+    bundle["completeness_certificate"].update(certificate)
+    return bundle
+
+
+@pytestmark_node
+@pytest.mark.parametrize("written, certificate, status, says", [
+    ("cll-02", {}, "pass", "are in the log"),
+    ("cll-02", {"leaf": "cll-02"}, "pass", "are in the log"),
+    ("mmr-profile-01", {"leaf": "mmr-profile-01"}, "pass", "are in the log"),
+    ("mmr-profile-01", {}, "fail", "checked the cll-02 leaf, as the certificate names none"),
+    ("mmr-profile-01", {"leaf": "cll-02"}, "fail", "checked the cll-02 leaf)"),
+    ("cll-02", {"leaf": "mmr-profile-01"}, "fail", "checked the mmr-profile-01 leaf)"),
+    ("cll-02", {"leaf": "other"}, "fail", "leaf_format_invalid"),
+    ("cll-02", {"leaf": None}, "fail", "leaf_format_invalid"),
+])
+def test_completeness_checks_the_leaf_the_certificate_names(js_paths, written, certificate, status, says):
+    got = _run_js(js_paths, {"fn": "checkCompleteness", "bundle": _leaf_bundle(written, **certificate)})
+    assert got["status"] == status, got
+    assert says in got["detail"], got
 
 
 @pytestmark_node

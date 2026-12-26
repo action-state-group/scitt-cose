@@ -64,9 +64,18 @@ from .receipt import ReceiptResult, verify_receipt
 DIGEST_LEN = 32
 MAX_MMR_SIZE = 2**50
 
+#: The two leaf formats of an MMR log. ``cll-02`` is
+#: ``SHA-256(0x00 || body_digest)`` and is what every verifier here computes
+#: when none is named; ``mmr-profile-01`` is the positional leaf new
+#: checkpointed-local-log logs are written with.
+LEAF_FORMAT_CLL02 = "cll-02"
+LEAF_FORMAT_MMR01 = "mmr-profile-01"
+
 __all__ = [
     "DIGEST_LEN",
     "MAX_MMR_SIZE",
+    "LEAF_FORMAT_CLL02",
+    "LEAF_FORMAT_MMR01",
     "InvalidArgumentError",
     "leaf_hash",
     "interior_hash",
@@ -111,9 +120,40 @@ def _require_nonneg_int(n: int, what: str) -> None:
 
 
 def leaf_hash(body_digest: bytes) -> bytes:
-    """leaf_hash = sha256(0x00 || body_digest)."""
+    """The ``cll-02`` leaf: sha256(0x00 || body_digest)."""
     _assert_digest(body_digest, "body_digest")
     return hashlib.sha256(b"\x00" + body_digest).digest()
+
+
+def _leaf_value(leaf_format: str, leaf_index: int, body_digest: bytes) -> bytes:
+    """The leaf of ``body_digest`` as leaf number ``leaf_index`` under
+    ``leaf_format``. ``mmr-profile-01`` is
+    sha256(0x00 || be64(node index + 1) || sha256("") || body_digest)."""
+    if leaf_format == LEAF_FORMAT_CLL02:
+        return leaf_hash(body_digest)
+    if leaf_format != LEAF_FORMAT_MMR01:
+        raise InvalidArgumentError(f"unknown leaf format: {leaf_format!r}")
+    _assert_digest(body_digest, "body_digest")
+    position = leaf_index_to_pos(leaf_index) + 1
+    return hashlib.sha256(
+        b"\x00" + position.to_bytes(8, "big") + hashlib.sha256(b"").digest() + body_digest
+    ).digest()
+
+
+def _leaf_checked(leaf_format: str | None) -> str:
+    return LEAF_FORMAT_CLL02 if leaf_format is None else leaf_format
+
+
+def _leaf_failure_note(leaf_format: str | None) -> str:
+    """What a failed proof's message says about the leaf that was checked."""
+    if leaf_format is None:
+        return (
+            f"checked the {LEAF_FORMAT_CLL02} leaf (no leaf_format named; a log written "
+            f"with {LEAF_FORMAT_MMR01} needs leaf_format={LEAF_FORMAT_MMR01!r})"
+        )
+    if leaf_format not in (LEAF_FORMAT_CLL02, LEAF_FORMAT_MMR01):
+        return f"unknown leaf format: {leaf_format!r}"
+    return f"checked the {leaf_format} leaf"
 
 
 def interior_hash(left: bytes, right: bytes, position: int) -> bytes:
@@ -390,11 +430,18 @@ class RangeProof:
 
 
 def verify_inclusion(
-    root: bytes, size: int, leaf_index: int, body_digest: bytes, proof: InclusionProof
+    root: bytes,
+    size: int,
+    leaf_index: int,
+    body_digest: bytes,
+    proof: InclusionProof,
+    *,
+    leaf_format: str | None = None,
 ) -> bool:
     """Pure inclusion verification. No reader, never raises. A verifier is a
     total function from (possibly adversarial) bytes to a boolean, never a
-    partial one."""
+    partial one. ``leaf_format`` names the format the log was written with;
+    ``None`` checks the ``cll-02`` leaf. One format is computed."""
     try:
         _assert_digest(root, "root")
         _assert_digest(body_digest, "body_digest")
@@ -438,7 +485,7 @@ def verify_inclusion(
         peaks_left_bytes = [_parse_digest_hex(w) for w in proof.peaks_left]
         peaks_right_bytes = [_parse_digest_hex(w) for w in proof.peaks_right]
 
-        acc = leaf_hash(body_digest)
+        acc = _leaf_value(_leaf_checked(leaf_format), leaf_index, body_digest)
         for step, sib in zip(path, witness_bytes):
             acc = (
                 interior_hash(sib, acc, step.parent_pos)
@@ -536,6 +583,7 @@ def _reconstruct_range_subtree(
     body_digests: dict[int, bytes],
     witness_bytes: list[bytes],
     cursor: list[int],
+    leaf_format: str,
 ) -> bytes:
     """Byte-identical port of ``cll.checkpoint.core._reconstruct_range_subtree``
     (checkpointed-local-log). Rebuilds the hash of the subtree rooted at
@@ -552,13 +600,15 @@ def _reconstruct_range_subtree(
         cursor[0] += 1
         return w
     if height == 0:
-        return leaf_hash(body_digests[leaf_start])
+        return _leaf_value(leaf_format, leaf_start, body_digests[leaf_start])
     half = 1 << (height - 1)
     left = _reconstruct_range_subtree(
-        pos - (1 << height), height - 1, leaf_start, lo, hi, body_digests, witness_bytes, cursor
+        pos - (1 << height), height - 1, leaf_start, lo, hi, body_digests, witness_bytes, cursor,
+        leaf_format,
     )
     right = _reconstruct_range_subtree(
-        pos - 1, height - 1, leaf_start + half, lo, hi, body_digests, witness_bytes, cursor
+        pos - 1, height - 1, leaf_start + half, lo, hi, body_digests, witness_bytes, cursor,
+        leaf_format,
     )
     return interior_hash(left, right, pos)
 
@@ -569,6 +619,8 @@ def verify_range(
     to_seq: int,
     body_digests: list[bytes],
     proof: RangeProof,
+    *,
+    leaf_format: str | None = None,
 ) -> bool:
     """Pure range verification. No reader, never raises. Byte-identical port
     of ``cll.checkpoint.index.verify_range`` / ``cll.checkpoint.core.
@@ -581,7 +633,8 @@ def verify_range(
 
     Callers wanting the honest "what this does NOT prove" caveat should use
     :func:`verify_range_against_checkpoint`, which wraps this with that
-    rendering."""
+    rendering. ``leaf_format`` names the format the log was written with;
+    ``None`` checks the ``cll-02`` leaf."""
     try:
         _assert_digest(root, "root")
         if proof is None or proof.from_seq != from_seq or proof.to_seq != to_seq:
@@ -616,7 +669,8 @@ def verify_range(
             h = height_at(p)
             reconstructed_peaks.append(
                 _reconstruct_range_subtree(
-                    p, h, leaf_start, from_index, to_index, digest_by_index, witness_bytes, cursor
+                    p, h, leaf_start, from_index, to_index, digest_by_index, witness_bytes, cursor,
+                    _leaf_checked(leaf_format),
                 )
             )
             leaf_start += 1 << h
@@ -747,6 +801,8 @@ class InclusionVerification:
     status: str = ""
     receipt_result: ReceiptResult | None = None
     errors: list = field(default_factory=list)
+    #: the leaf format the inclusion proof was checked with
+    leaf_format: str = ""
 
 
 def verify_leaf_against_checkpoint(
@@ -758,6 +814,7 @@ def verify_leaf_against_checkpoint(
     receipt: bytes | None = None,
     ts_public_key_pem: bytes | str | None = None,
     current_size: int | None = None,
+    leaf_format: str | None = None,
 ) -> InclusionVerification:
     """Verify one capsule's inclusion under a checkpoint, offline, end to
     end: (1) the MMR inclusion proof against the checkpoint's committed
@@ -771,17 +828,20 @@ def verify_leaf_against_checkpoint(
     `receipt` closes the loop to "and a Transparency Service saw this
     checkpoint too."
     """
-    result = InclusionVerification()
+    result = InclusionVerification(leaf_format=_leaf_checked(leaf_format))
     try:
         root = checkpoint.root_bytes()
     except Exception as exc:  # noqa: BLE001
         result.errors.append(f"checkpoint root is not valid hex: {exc}")
         return result
 
-    inclusion_ok = verify_inclusion(root, checkpoint.mmr_size, leaf_index, body_digest, proof)
+    inclusion_ok = verify_inclusion(
+        root, checkpoint.mmr_size, leaf_index, body_digest, proof, leaf_format=leaf_format
+    )
     if not inclusion_ok:
         result.errors.append(
-            f"inclusion proof does not reconstruct checkpoint root at size {checkpoint.mmr_size}"
+            f"inclusion proof does not reconstruct checkpoint root at size {checkpoint.mmr_size}; "
+            f"{_leaf_failure_note(leaf_format)}"
         )
 
     receipt_ok = True
@@ -870,6 +930,8 @@ class RangeVerification:
     status: str = ""
     scope_note: str = ""
     errors: list = field(default_factory=list)
+    #: the leaf format the range proof was checked with
+    leaf_format: str = ""
 
 
 def verify_range_against_checkpoint(
@@ -880,6 +942,7 @@ def verify_range_against_checkpoint(
     checkpoint: Checkpoint,
     proof: RangeProof,
     current_size: int | None = None,
+    leaf_format: str | None = None,
 ) -> RangeVerification:
     """Verify that log records ``[from_seq, to_seq]`` (inclusive) are
     genuinely present and unaltered under `checkpoint`. Never raises.
@@ -896,25 +959,35 @@ def verify_range_against_checkpoint(
     answers "is this slice real and unaltered", never "is this the whole
     log".
     """
-    result = RangeVerification()
+    result = RangeVerification(leaf_format=_leaf_checked(leaf_format))
     try:
         root = checkpoint.root_bytes()
     except Exception as exc:  # noqa: BLE001
         result.errors.append(f"checkpoint root is not valid hex: {exc}")
         return result
 
-    ok = verify_range(root, from_seq, to_seq, body_digests, proof)
-    if not ok:
+    # verify_range binds the proof to a root, not to a size: a checkpoint
+    # naming another size than the proof's must not pass on the root alone.
+    size_matches = getattr(proof, "size", None) == checkpoint.mmr_size
+    ok = size_matches and verify_range(
+        root, from_seq, to_seq, body_digests, proof, leaf_format=leaf_format
+    )
+    if not size_matches:
+        result.errors.append(
+            f"range proof is for size {getattr(proof, 'size', None)}, "
+            f"the checkpoint is at size {checkpoint.mmr_size}"
+        )
+    elif not ok:
         result.errors.append(
             f"range proof for [{from_seq}, {to_seq}] does not verify against checkpoint "
-            f"root at size {checkpoint.mmr_size}"
+            f"root at size {checkpoint.mmr_size}; {_leaf_failure_note(leaf_format)}"
         )
-
-    result.scope_note = (
-        f"records {from_seq}–{to_seq} are present, unaltered, and bound to this "
-        "checkpoint -- this does not show that no other records exist (range-intact != "
-        "all-traffic)"
-    )
+    else:
+        result.scope_note = (
+            f"records {from_seq}–{to_seq} are present, unaltered, and bound to this "
+            "checkpoint -- this does not show that no other records exist (range-intact != "
+            "all-traffic)"
+        )
     result.status = witness_status_line(
         checkpoint.mmr_size, checkpoint.timestamp, current_size=current_size
     )
