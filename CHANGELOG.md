@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.8.2] — 2026-12-26
+
 ### Fixed
 
 - **`scitt_cose.cll` and the page's MMR checks can verify an `mmr-profile-01`
