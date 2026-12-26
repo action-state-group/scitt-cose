@@ -315,7 +315,7 @@ scitt-cose --statement stmt.cose \
 - **Statements**: `build_signed_statement`, `parse_signed_statement`, `attach_receipts`, `extract_receipts`
 - **Merkle**: `leaf_hash`, `merkle_root`, `inclusion_proof`, `verify_inclusion`, `consistency_proof`, `verify_consistency`
 - **Receipts**: `build_receipt`, `verify_receipt`, `ReceiptResult`, `TreeHead`
-- **CLL (`scitt_cose.cll`, its own namespace)**: `verify_leaf_against_checkpoint`, `verify_checkpoint_chain`, `verify_range_against_checkpoint`, `witness_status_line`; the proof types `InclusionProof`, `ConsistencyProof`, `RangeProof`, `Checkpoint`; the MMR primitives (`leaf_hash`, `interior_hash`, `root_from_peaks`, `peaks`, `verify_inclusion`, `verify_consistency`, `verify_range`). The verify calls take `leaf_format=` (`"cll-02"`, the default, or `"mmr-profile-01"`, what new checkpointed-local-log logs are written with)
+- **CLL (`scitt_cose.cll`, its own namespace)**: `verify_leaf_against_checkpoint`, `verify_checkpoint_chain`, `verify_range_against_checkpoint`, `witness_status_line`; the proof types `InclusionProof`, `ConsistencyProof`, `RangeProof`, `Checkpoint`; the MMR primitives (`leaf_hash`, `interior_hash`, `root_from_peaks`, `peaks`, `verify_inclusion`, `verify_consistency`, `verify_range`). The inclusion and range verify calls, and their checkpoint forms, take `leaf_format=` (`"cll-02"`, the default, or `"mmr-profile-01"`, what new checkpointed-local-log logs are written with)
 - **Status**: `DRAFT_TRACKING_NOTICE`, `RFC_SCITT_ARCHITECTURE`, `RFC_COSE_RECEIPTS`, `SUBSTRATE_RFCS` (`DRAFT_*` names kept as aliases)
 
 ### Failure contract

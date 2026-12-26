@@ -17,6 +17,9 @@ All notable changes to this project will be documented in this file.
   witness check reads the cadence chain's `cadence.leaf`.
 - `verify_range_against_checkpoint` no longer sets `scope_note` ("present,
   unaltered, and bound to this checkpoint") when the proof fails.
+- `verify_range_against_checkpoint` refuses a range proof whose size is not the
+  checkpoint's: it verified against the root alone, so a checkpoint naming a
+  smaller size passed.
 
 ## [0.8.1] — 2026-12-24
 

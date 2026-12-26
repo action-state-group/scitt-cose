@@ -966,8 +966,18 @@ def verify_range_against_checkpoint(
         result.errors.append(f"checkpoint root is not valid hex: {exc}")
         return result
 
-    ok = verify_range(root, from_seq, to_seq, body_digests, proof, leaf_format=leaf_format)
-    if not ok:
+    # verify_range binds the proof to a root, not to a size: a checkpoint
+    # naming another size than the proof's must not pass on the root alone.
+    size_matches = getattr(proof, "size", None) == checkpoint.mmr_size
+    ok = size_matches and verify_range(
+        root, from_seq, to_seq, body_digests, proof, leaf_format=leaf_format
+    )
+    if not size_matches:
+        result.errors.append(
+            f"range proof is for size {getattr(proof, 'size', None)}, "
+            f"the checkpoint is at size {checkpoint.mmr_size}"
+        )
+    elif not ok:
         result.errors.append(
             f"range proof for [{from_seq}, {to_seq}] does not verify against checkpoint "
             f"root at size {checkpoint.mmr_size}; {_leaf_failure_note(leaf_format)}"

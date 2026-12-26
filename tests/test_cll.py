@@ -8,6 +8,7 @@ proof + witnessed checkpoint receipt, no network, no live log.
 """
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import json
 import shutil
@@ -147,6 +148,18 @@ def test_a_failed_proof_says_which_leaf_was_checked(named, says):
         assert result.leaf_format == (named or "cll-02")
         assert says in result.errors[0]
     assert many.scope_note == ""
+
+
+@pytest.mark.parametrize("written", sorted(LEAF_VECTORS))
+def test_a_range_proof_of_another_size_than_the_checkpoint_fails(written):
+    root, _, range_proof = _leaf_case(written)
+    result = cll.verify_range_against_checkpoint(
+        from_seq=1, to_seq=3, body_digests=LEAF_ENTRIES,
+        checkpoint=dataclasses.replace(_checkpoint_over(root), mmr_size=3),
+        proof=range_proof, leaf_format=written,
+    )
+    assert result.ok is False and result.scope_note == ""
+    assert result.errors == ["range proof is for size 4, the checkpoint is at size 3"]
 
 
 def test_the_results_record_the_leaf_that_verified():
