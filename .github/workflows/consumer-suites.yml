@@ -31,11 +31,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        # The extras are the ones each repository's own CI tests with.
         include:
-          - {repository: agent-action-capsule, package: python}
-          - {repository: capsule-anchor, package: "."}
-          - {repository: capsule-evidence, package: python}
-          - {repository: checkpointed-local-log, package: python}
+          - {repository: agent-action-capsule, package: python, extras: "dev,bundle,transparent,anchor", also: jsonschema}
+          - {repository: capsule-anchor, package: ".", extras: dev}
+          - {repository: capsule-evidence, package: python, extras: "dev,agentgateway,langchain,agno,otel"}
+          - {repository: checkpointed-local-log, package: python, extras: "dev,mysql,postgres"}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -55,6 +56,8 @@ jobs:
       - name: Run with the previous release, then with the candidate
         env:
           PACKAGE: ${{ matrix.package }}
+          EXTRAS: ${{ matrix.extras }}
+          ALSO: ${{ matrix.also }}
         run: |
           # The newest release on PyPI: on a release pull request the
           # candidate is not published yet.
@@ -65,7 +68,7 @@ jobs:
             python -m venv "$RUNNER_TEMP/$label"
             # Activated: some tests start the package's console script.
             . "$RUNNER_TEMP/$label/bin/activate"
-            (cd consumer && pip install -q -e "$PACKAGE[dev]" "$scitt")
+            (cd consumer && pip install -q -e "$PACKAGE[$EXTRAS]" "$scitt" $ALSO)
             pip show scitt-cose | grep -E '^(Version|Location|Editable)'
             status=0
             (cd "consumer/$PACKAGE" && python -m pytest -q -p no:cacheprovider --junitxml="$RUNNER_TEMP/$label.xml") || status=$?
