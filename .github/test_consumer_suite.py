@@ -12,9 +12,9 @@ TAGS = {"passed": "", "failed": "<failure/>", "error": "<error/>", "skipped": "<
 
 def _xml(tmp_path, name, cases):
     body = "".join(
-        '<testcase classname="t" name="{}">{}</testcase>'.format(n, TAGS[s]) for n, s in cases)
+        f'<testcase classname="t" name="{n}">{TAGS[s]}</testcase>' for n, s in cases)
     path = tmp_path / name
-    path.write_text("<testsuites><testsuite>{}</testsuite></testsuites>".format(body))
+    path.write_text(f"<testsuites><testsuite>{body}</testsuite></testsuites>")
     return str(path)
 
 

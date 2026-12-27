@@ -54,7 +54,7 @@ def main(argv):
     for label, run in (("previous", previous), ("candidate", candidate)):
         states = list(run.values())
         print(label, ", ".join(
-            "{} {}".format(states.count(s), s) for s in ("passed", "failed", "skipped")))
+            f"{states.count(s)} {s}" for s in ("passed", "failed", "skipped")))
     for name in bad:
         print("only with the candidate:", name)
     return 1 if bad else 0
