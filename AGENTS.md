@@ -31,8 +31,13 @@ Before every push, run:
 scripts/check.sh
 ```
 
-It runs what CI runs on pull requests and main (about 225 s on an
-Apple-silicon Mac), except the neutrality content scan, which needs a
+It runs the lints and the tests of what your branch changes against
+`origin/main`, or only since the commit `ASG_CHECK_BASE` names, when it is set
+to one your branch descends from; `--plan` prints the choice and runs nothing.
+Pull request CI runs the rest; `.asg-local-check` names the jobs.
+
+`scripts/check.sh --full` runs what CI runs on pull requests and main (about
+225 s on an Apple-silicon Mac), except the neutrality content scan, which needs a
 repository secret, the DCO check (below), and the Go 1.21 floor test of CI's
 `go-verifier` job. Its dependency allowlist check permits what the branch
 permits, while CI on a pull request needs the base branch to permit it too.

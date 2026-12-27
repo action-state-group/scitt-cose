@@ -93,13 +93,139 @@ def _head(repo):
 
 
 @pytest.fixture
-def repo(tmp_path):
-    _git(tmp_path, "init", "-q")
-    _git(tmp_path, "commit", "-q", "--allow-empty", "-m", "base")
-    return tmp_path
+def repo(tmp_path, monkeypatch):
+    # In a git hook GIT_DIR and the like name the real repository.
+    local = _run(["git", "rev-parse", "--local-env-vars"]).stdout.split()
+    assert "GIT_DIR" in local
+    for name in local:
+        monkeypatch.delenv(name, raising=False)
+    root = tmp_path / "repo"
+    root.mkdir()
+    _git(root, "init", "-q")
+    _git(root, "commit", "-q", "--allow-empty", "-m", "base")
+    return root
+
+
+@pytest.fixture
+def callers_git_dir(tmp_path, monkeypatch):
+    monkeypatch.setenv("GIT_DIR", str(tmp_path / "caller.git"))
+    return tmp_path / "caller.git"
+
+
+@needs_git
+def test_the_fixture_leaves_the_callers_repository_alone(callers_git_dir, repo):
+    _git(repo, "commit", "-q", "--allow-empty", "-m", "second")
+    assert (repo / ".git").is_dir()
+    assert not callers_git_dir.exists()
 
 
 TRAILER = "Signed-off" + "-by: T <t@example.com>"
+
+
+@pytest.fixture
+def branch(repo):
+    """A repository with this check.sh and a branch of two commits: a package
+    change, then a test file. Yields plan(base, *args) and the two commits."""
+    (repo / "scripts").mkdir()
+    shutil.copy(ROOT / "scripts/check.sh", repo / "scripts/check.sh")
+
+    def commit(path):
+        (repo / path).parent.mkdir(exist_ok=True)
+        (repo / path).write_text("x = 1\n")
+        _git(repo, "add", ".")
+        _git(repo, "commit", "-q", "-m", path)
+        return _head(repo)
+
+    commit("LICENSE")
+    _git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+    first, second = commit("scitt_cose/a.py"), commit("tests/test_a.py")
+
+    def plan(base, *args, **more):
+        env = {k: v for k, v in os.environ.items() if k != "ASG_CHECK_BASE"} | more
+        if base is not None:
+            env["ASG_CHECK_BASE"] = base
+        return _run(["bash", "scripts/check.sh", *(args or ["--plan"])], cwd=repo, env=env)
+
+    return plan, commit, first, second
+
+
+@needs_bash
+@needs_git
+@pytest.mark.parametrize("base", [None, ""])
+def test_check_selects_from_the_whole_branch_without_a_base(branch, base):
+    r = branch[0](base)
+    assert r.returncode == 0, r.stderr
+    assert r.stdout == "check.sh: python 3.12; steps: pytest oracle fuzz vectors lints \n"
+
+
+@needs_bash
+@needs_git
+def test_check_selects_only_what_changed_since_the_base(branch, repo):
+    plan, commit, first, second = branch
+    only_test = ("check.sh: python 3.12; steps: lints \n"
+                 "check.sh: test file tests/test_packaging.py\ncheck.sh: test file tests/test_a.py\n")
+    assert plan(first).stdout == only_test
+    assert plan(second).stdout == "check.sh: python 3.12; steps: lints \n"
+    # Uncommitted and untracked files count.
+    (repo / "tests/test_a.py").write_text("x = 2\n")
+    assert plan(second).stdout == only_test
+    (repo / "rust").mkdir()
+    (repo / "rust/new.rs").write_text("")
+    assert " rust " in plan(second).stdout
+
+
+@needs_bash
+@needs_git
+def test_check_passes_each_test_file_to_pytest_as_one_argument(branch, tmp_path):
+    plan, commit, _, second = branch
+    commit("tests/test_[ab] c.py")
+    # A uv that makes a python which only records its arguments.
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "uv").write_text(
+        '#!/bin/sh\nfor last; do :; done\n[ "$1" = venv ] || exit 0\nmkdir -p "$last/bin"\n'
+        f"printf '#!/bin/sh\\nprintf \"%%s\\\\n\" \"$@\" >> \"{tmp_path}/args\"\\n' > \"$last/bin/python\"\n"
+        'chmod +x "$last/bin/python"\n'
+    )
+    (bin_dir / "uv").chmod(0o755)
+    path = f"{bin_dir}{os.pathsep}{os.environ['PATH']}"
+    plan(second, "", PATH=path)
+    args = (tmp_path / "args").read_text().splitlines()
+    assert args[args.index("--durations=15") + 1:][:2] == ["tests/test_packaging.py", "tests/test_[ab] c.py"]
+
+
+@needs_bash
+@needs_git
+def test_check_runs_the_whole_python_suite_for_a_path_no_rule_names(branch):
+    plan, commit, _, second = branch
+    commit("somewhere/new.txt")
+    assert "steps: pytest lints" in plan(second).stdout
+
+
+@needs_bash
+@needs_git
+def test_check_refuses_a_base_head_does_not_descend_from(branch, repo):
+    plan, commit, first, _ = branch
+    _git(repo, "checkout", "-q", "-b", "side", first)
+    side = commit("side.txt")
+    _git(repo, "checkout", "-q", "-")
+    for base in (side, "0" * 40, "no-such-ref"):
+        for mode in ("", "--plan"):
+            r = plan(base, mode)
+            assert r.returncode != 0
+            assert r.stdout == ""
+            assert "is not a commit HEAD descends from" in r.stderr
+
+
+def test_only_the_step_selection_reads_the_check_base():
+    # The dependency check keeps the merge base with origin/main, and a --full
+    # run never calls changed_files.
+    text = (ROOT / "scripts/check.sh").read_text(encoding="utf-8")
+    selection = re.search(r"^changed_files\(\) \{\n.*?^\}\n", text, re.M | re.S).group(0)
+    code = [x for x in text.replace(selection, "").splitlines() if not x.startswith("#")]
+    assert not [x for x in code if "ASG_CHECK_BASE" in x]
+    assert [x for x in code if "changed_files" in x] == ['  changed="$(changed_files)"']
+    assert 'if [ "$mode" = --full ]; then\n  pythons="3.9 3.12"\n  add pytest release_tests oracle go rust fuzz vectors\nelse\n  changed=' in text
 
 
 @needs_bash
