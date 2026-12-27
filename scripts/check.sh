@@ -46,7 +46,7 @@ for py in 3.9 3.12; do
   step ""
   SCITT_REQUIRE_GO=1 SCITT_REQUIRE_RUST=1 timed "pytest $py" "$tmp/test-$py/bin/python" -m pytest -q -n auto --durations=15
   timed "ruff $py" "$tmp/test-$py/bin/python" -m ruff check .
-  timed "pytest .github $py" "$tmp/test-$py/bin/python" -m pytest -q .github/test_release.py .github/test_leak_lint.py .github/test_hostname_lint.py
+  timed "pytest .github $py" "$tmp/test-$py/bin/python" -m pytest -q .github/test_release.py .github/test_leak_lint.py .github/test_hostname_lint.py .github/test_consumer_suite.py
 done
 
 step "oracle"

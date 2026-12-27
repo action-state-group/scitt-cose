@@ -1,0 +1,112 @@
+# SPDX-License-Identifier: Apache-2.0
+# Runs the suites of the repositories that depend on scitt-cose against a
+# release candidate (RELEASING.md, "Run the consumers against the candidate").
+# Each runs twice, with the previous release and with the candidate: a test
+# that fails only with the candidate fails the job.
+name: Consumer suites
+
+on:
+  pull_request:
+    paths:
+      - pyproject.toml
+      - .github/workflows/consumer-suites.yml
+      - .github/consumer_suite.py
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  consumer:
+    name: ${{ matrix.repository }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        # The extras are the ones each repository's own CI tests with.
+        include:
+          - {repository: agent-action-capsule, package: python, extras: "dev,bundle,transparent,anchor", also: jsonschema}
+          - {repository: capsule-anchor, package: ".", extras: dev}
+          - {repository: capsule-evidence, package: python, extras: "dev,agentgateway,langchain,agno,otel"}
+          - {repository: checkpointed-local-log, package: python, extras: "dev,mysql,postgres"}
+    # checkpointed-local-log's storage tests need real servers, as in its own
+    # CI. An empty image starts nothing for the other repositories.
+    services:
+      mysql:
+        image: ${{ matrix.repository == 'checkpointed-local-log' && 'mysql:8.4' || '' }}
+        env:
+          MYSQL_ROOT_PASSWORD: python
+          MYSQL_DATABASE: cll
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -ppython --silent"
+          --health-interval=2s
+          --health-timeout=5s
+          --health-retries=30
+      postgres:
+        image: ${{ matrix.repository == 'checkpointed-local-log' && 'postgres:17' || '' }}
+        env:
+          POSTGRES_PASSWORD: python
+          POSTGRES_DB: cll
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -h 127.0.0.1 -U postgres -d cll"
+          --health-interval=2s
+          --health-timeout=5s
+          --health-retries=30
+    env:
+      CLL_MYSQL_URL: mysql://root:python@127.0.0.1:3306/cll
+      CLL_POSTGRES_URL: postgresql://postgres:python@127.0.0.1:5432/cll
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: candidate
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: action-state-group/${{ matrix.repository }}
+          path: consumer
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: stable
+      - name: Run with the previous release, then with the candidate
+        env:
+          PACKAGE: ${{ matrix.package }}
+          EXTRAS: ${{ matrix.extras }}
+          ALSO: ${{ matrix.also }}
+        run: |
+          # The newest release on PyPI: on a release pull request the
+          # candidate is not published yet.
+          previous=$(curl -fsS https://pypi.org/pypi/scitt-cose/json | python -c 'import json,sys; print(json.load(sys.stdin)["info"]["version"])')
+          echo "previous release: $previous"
+          run() {
+            label=$1 scitt=$2
+            python -m venv "$RUNNER_TEMP/$label"
+            # Activated: some tests start the package's console script.
+            . "$RUNNER_TEMP/$label/bin/activate"
+            (cd consumer && pip install -q -e "$PACKAGE[$EXTRAS]" "$scitt" $ALSO)
+            pip show scitt-cose | grep -E '^(Version|Location|Editable)'
+            status=0
+            (cd "consumer/$PACKAGE" && python -m pytest -q -p no:cacheprovider --junitxml="$RUNNER_TEMP/$label.xml") || status=$?
+            deactivate
+            # 1: tests failed. 2 and above (interrupted, collection or
+            # internal error) is a partial run, never compared.
+            [ "$status" -le 1 ] || { echo "pytest exit $status with $label"; exit 1; }
+          }
+          run previous "scitt-cose==$previous"
+          run candidate "$GITHUB_WORKSPACE/candidate"
+          python candidate/.github/consumer_suite.py "$RUNNER_TEMP/previous.xml" "$RUNNER_TEMP/candidate.xml"
