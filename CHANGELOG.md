@@ -17,6 +17,12 @@ have the detail. Depend on `scitt-cose-receipt = "0.3"`.
   (#106), so messages 0.2.0 read can now be refused, among them a payload that
   is CBOR `undefined` (#104). A receipt over 10,485,760 octets
   (`MAX_RECEIPT_OCTETS`) is refused.
+- A receipt whose protected `crit` names a label other than `alg` (1), `crit` (2),
+  CWT claims (15) or `vds` (395), `kid` included, fails at `structure`; 0.2.0 verified it.
+- An `iat` that does not fit `i64` is reported as absent (`iat: None`,
+  `witness_time_established: false`); 0.2.0 reported `i64::MIN` as established.
+- The CLI takes exactly one of `--log-pubkey` and `--log-akp-key`, and exits
+  with its usage when given both; 0.2.0 verified with the PEM key.
 - `ReceiptResult` gains the public field `position_authenticated` (#110) and is
   not `#[non_exhaustive]`, so a struct literal or an exhaustive pattern must
   add it.
