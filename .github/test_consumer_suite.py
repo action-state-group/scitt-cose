@@ -37,6 +37,11 @@ def test_new_failure_error_and_missing_test_hold(tmp_path, capsys):
         assert "only with the candidate: t::" + name in out
 
 
+def test_passed_then_skipped_holds(tmp_path):
+    assert _run(tmp_path, [("a", "passed"), ("b", "passed")],
+                [("a", "passed"), ("b", "skipped")]) == 1
+
+
 def test_teardown_error_counts(tmp_path):
     assert _run(tmp_path, [("a", "passed")], [("a", "passed"), ("a", "error")]) == 1
 

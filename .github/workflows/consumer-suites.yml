@@ -40,10 +40,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: candidate
+          persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: action-state-group/${{ matrix.repository }}
           path: consumer
+          persist-credentials: false
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
           python-version: "3.12"
@@ -68,8 +70,9 @@ jobs:
             status=0
             (cd "consumer/$PACKAGE" && python -m pytest -q -p no:cacheprovider --junitxml="$RUNNER_TEMP/$label.xml") || status=$?
             deactivate
-            # 1: tests failed; 2: collection errors, recorded in the XML.
-            [ "$status" -le 2 ] || { echo "pytest exit $status with $label"; exit 1; }
+            # 1: tests failed. 2 and above (interrupted, collection or
+            # internal error) is a partial run, never compared.
+            [ "$status" -le 1 ] || { echo "pytest exit $status with $label"; exit 1; }
           }
           run previous "scitt-cose==$previous"
           run candidate "$GITHUB_WORKSPACE/candidate"

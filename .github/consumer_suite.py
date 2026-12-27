@@ -4,7 +4,8 @@
 Usage: consumer_suite.py previous.xml candidate.xml
 
 Exit 1 when a test fails only with the candidate: it errors or fails there and
-did not with the previous release, or it passed before and is gone.
+did not with the previous release, or it passed before and does not now
+(skipped or gone).
 """
 
 from __future__ import annotations
@@ -37,11 +38,11 @@ def regressions(previous, candidate):
         name for name, state in candidate.items()
         if state == "failed" and previous.get(name) != "failed"
     }
-    gone = {
+    lost = {
         name for name, state in previous.items()
-        if state == "passed" and name not in candidate
+        if state == "passed" and candidate.get(name) != "passed"
     }
-    return sorted(new_failures | gone)
+    return sorted(new_failures | lost)
 
 
 def main(argv):
