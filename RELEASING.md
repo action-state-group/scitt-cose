@@ -2,7 +2,7 @@
 # Releasing
 
 `scitt-cose` publishes the Python distribution on PyPI through the flow below,
-and the Rust crate `scitt-cose-receipt` on crates.io by hand (see
+and the Rust crate `scitt-cose-receipt` on crates.io from its own tag (see
 [The Rust crate](#the-rust-crate)). A Python release
 is a merged version bump: you choose the bump, review it as a pull request,
 and merging it tags and publishes. The package is listed in
@@ -18,21 +18,30 @@ other artifacts and never publish to PyPI.
 
 ## The Rust crate
 
-`scitt-cose-receipt` (`rust/scitt-cose`) is published to crates.io by hand and
-is not in `.github/releases.json`. Raise `version` in
-`rust/scitt-cose/Cargo.toml` and `rust/Cargo.lock` in a pull request with a
-CHANGELOG entry. After it merges, from that commit on `main`:
+`scitt-cose-receipt` (`rust/scitt-cose`) is published to crates.io by
+[Release · Publish Rust](.github/workflows/publish-rust.yml) and is not in
+`.github/releases.json`. Raise `version` in `rust/scitt-cose/Cargo.toml` and
+`rust/Cargo.lock` in a pull request with a CHANGELOG entry. After it merges,
+check that the package builds from that commit, then tag it on `main` (the
+workflow packages only after the tag exists, and a release tag never moves):
 
 ```bash
-cd rust
-cargo publish --dry-run -p scitt-cose-receipt
-cargo publish -p scitt-cose-receipt
-git tag -a rust-scitt-cose-v<version> -m "scitt-cose-receipt <version>"
+(cd rust && cargo publish --locked --dry-run -p scitt-cose-receipt)
+git tag -a rust-scitt-cose-v<version> -m "scitt-cose-receipt <version>" <commit>
 git push origin rust-scitt-cose-v<version>
 ```
 
-A crate's first publish needs a crates.io API token. crates.io Trusted
-Publishing is set up per crate, and only once the crate exists.
+The workflow refuses a tag that is not on `main` or does not name the version
+in `Cargo.toml`, and a version already on crates.io. It runs the crate's tests
+and a publish dry run, then waits for a required reviewer of the `crates-io`
+environment before it publishes. Authentication is crates.io Trusted Publishing
+(repository `action-state-group/scitt-cose`, workflow `publish-rust.yml`,
+environment `crates-io`): no token is stored.
+
+Never delete or move a release tag. If a run fails, make sure it has ended and
+read crates.io for the version. A transient failure with nothing published is
+re-run; a defect in the tagged commit is fixed on `main` and released as a new
+version.
 
 ## Cutting a release
 

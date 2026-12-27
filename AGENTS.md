@@ -174,8 +174,9 @@ says what a verified receipt does and does not establish.
 - One top-level directory per language other than the root Python package: Go
   in `scitt-cose-go-verify/`, Rust in `rust/`. Add a Rust crate as another
   workspace member under `rust/<crate>/`, never at `rust/` itself or outside
-  it. Rust crates are published by hand, not through `.github/releases.json`:
-  see [RELEASING.md](RELEASING.md), The Rust crate.
+  it. A maintainer pushes a Rust crate's tag and a workflow publishes it, not
+  through `.github/releases.json`: see [RELEASING.md](RELEASING.md), The Rust
+  crate.
 - `hosted_profiles/`, `viewer/`, `demo/` and `interop/` are not part of the
   package.
 - The package releases under `v<version>` tags, created by the Release · Tag

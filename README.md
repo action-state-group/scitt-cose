@@ -377,7 +377,7 @@ DER; the conversion happens at the `cryptography` boundary. `sign_sign1` and
 (RFC 9964: pure ML-DSA with the empty context, AKP keys); ML-DSA-44 (−48) is not
 supported. Where ML-DSA is verified and where it is not:
 
-- **Verified:** the Python package; the Rust crate (RustCrypto `ml-dsa` 0.1.2; its
+- **Verified:** the Python package; the Rust crate (RustCrypto `ml-dsa` 0.1.2 or a later 0.1; its
   [README](https://docs.rs/ml-dsa/0.1.2/ml_dsa/) says the crate "has never been
   independently audited"); the Go verifier when built with Go 1.27 or later, the
   first release with the standard library's `crypto/mldsa` ([Go 1.27 release

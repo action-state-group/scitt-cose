@@ -35,8 +35,8 @@ have the detail. Depend on `scitt-cose-receipt = "0.3"`.
   witness at `witness.agentactioncapsule.org` has signed with -19 since
   2026-12-17, and 0.2.0 refuses those receipts.
 - ML-DSA-65 and ML-DSA-87 receipts, with `verify_receipt_with_key` and
-  `LogKey` (CLI `--log-akp-key`). They use a new exact dependency,
-  `ml-dsa = "=0.1.2"`; upstream states it has had no independent audit.
+  `LogKey` (CLI `--log-akp-key`). They use a new dependency,
+  `ml-dsa = "0.1.2"` or a later 0.1; upstream states it has had no independent audit.
 - An optional trusted tree head: `verify_receipt_with_tree_head` and
   `TreeHead`, with the failed step `FailedAt::TreeHead` (#110).
 
