@@ -22,9 +22,11 @@ other artifacts and never publish to PyPI.
 [Release · Publish Rust](.github/workflows/publish-rust.yml) and is not in
 `.github/releases.json`. Raise `version` in `rust/scitt-cose/Cargo.toml` and
 `rust/Cargo.lock` in a pull request with a CHANGELOG entry. After it merges,
-tag that commit on `main`:
+check that the package builds from that commit, then tag it on `main` (the
+workflow packages only after the tag exists, and a release tag never moves):
 
 ```bash
+(cd rust && cargo publish --locked --dry-run -p scitt-cose-receipt)
 git tag -a rust-scitt-cose-v<version> -m "scitt-cose-receipt <version>" <commit>
 git push origin rust-scitt-cose-v<version>
 ```
