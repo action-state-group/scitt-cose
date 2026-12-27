@@ -4,6 +4,47 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [rust scitt-cose-receipt 0.3.0] — 2026-12-27
+
+The crate's changes since 0.2.0; the entries under the Python releases below
+have the detail. Depend on `scitt-cose-receipt = "0.3"`.
+
+### Changed, breaking
+
+- Ed25519 is verified strictly (#103): a non-canonical or small-order public
+  key or `R`, and `S >= L`, are refused.
+- The receipt is decoded under agent-action-capsule's receipt encoding rule
+  (#106), so messages 0.2.0 read can now be refused, among them a payload that
+  is CBOR `undefined` (#104). A receipt over 10,485,760 octets
+  (`MAX_RECEIPT_OCTETS`) is refused.
+- A receipt whose protected `crit` names a label other than `alg` (1), `crit` (2),
+  CWT claims (15) or `vds` (395), `kid` included, fails at `structure`; 0.2.0 verified it.
+- An `iat` that does not fit `i64` is reported as absent (`iat: None`,
+  `witness_time_established: false`); 0.2.0 reported `i64::MIN` as established.
+- The CLI takes exactly one of `--log-pubkey` and `--log-akp-key`, and exits
+  with its usage when given both; 0.2.0 verified with the PEM key.
+- `ReceiptResult` gains the public field `position_authenticated` (#110) and is
+  not `#[non_exhaustive]`, so a struct literal or an exhaustive pattern must
+  add it.
+- The crate's `scitt-cose-rust-verify` binary adds `position_authenticated` to
+  its JSON output.
+
+### Added
+
+- COSE alg -19 (Ed25519, RFC 9864) is accepted beside -8 (#190). The public
+  witness at `witness.agentactioncapsule.org` has signed with -19 since
+  2026-12-17, and 0.2.0 refuses those receipts.
+- ML-DSA-65 and ML-DSA-87 receipts, with `verify_receipt_with_key` and
+  `LogKey` (CLI `--log-akp-key`). They use a new exact dependency,
+  `ml-dsa = "=0.1.2"`; upstream states it has had no independent audit.
+- An optional trusted tree head: `verify_receipt_with_tree_head` and
+  `TreeHead`, with the failed step `FailedAt::TreeHead` (#110).
+
+### Changed
+
+- CBOR is read with `ciborium` in place of `coset`, which refused header labels
+  the crate does not read.
+
 ## [0.8.2] — 2026-12-26
 
 ### Fixed
@@ -160,8 +201,7 @@ All notable changes to this project will be documented in this file.
   `false`.
 
 - **Breaking: Ed25519 is verified strictly** (#103), in the Python package, the
-  Go verifier and the Rust crate (`scitt-cose-receipt` 0.3.0, not yet
-  published). A public key or `R` that is not a canonical encoding or is of
+  Go verifier and the Rust crate (`scitt-cose-receipt` 0.3.0). A public key or `R` that is not a canonical encoding or is of
   small order, and `S >= L`, are refused. Before, a signature anyone can make
   without a private key verified under a small-order key. Honest signatures are
   unaffected.
