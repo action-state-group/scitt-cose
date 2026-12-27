@@ -37,6 +37,36 @@ jobs:
           - {repository: capsule-anchor, package: ".", extras: dev}
           - {repository: capsule-evidence, package: python, extras: "dev,agentgateway,langchain,agno,otel"}
           - {repository: checkpointed-local-log, package: python, extras: "dev,mysql,postgres"}
+    # checkpointed-local-log's storage tests need real servers, as in its own
+    # CI. An empty image starts nothing for the other repositories.
+    services:
+      mysql:
+        image: ${{ matrix.repository == 'checkpointed-local-log' && 'mysql:8.4' || '' }}
+        env:
+          MYSQL_ROOT_PASSWORD: python
+          MYSQL_DATABASE: cll
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -ppython --silent"
+          --health-interval=2s
+          --health-timeout=5s
+          --health-retries=30
+      postgres:
+        image: ${{ matrix.repository == 'checkpointed-local-log' && 'postgres:17' || '' }}
+        env:
+          POSTGRES_PASSWORD: python
+          POSTGRES_DB: cll
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -h 127.0.0.1 -U postgres -d cll"
+          --health-interval=2s
+          --health-timeout=5s
+          --health-retries=30
+    env:
+      CLL_MYSQL_URL: mysql://root:python@127.0.0.1:3306/cll
+      CLL_POSTGRES_URL: postgresql://postgres:python@127.0.0.1:5432/cll
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
