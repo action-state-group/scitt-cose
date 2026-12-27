@@ -1,1 +1,14 @@
+# scripts/check.sh runs the lints and the tests of what changed since
+# ASG_CHECK_BASE (asg-local-check sets it to the branch's last pass), or against
+# origin/main without one. What it leaves out runs in ci.yml's pull_request
+# jobs, which have no path filter:
+#   Python 3.9, other test files   test
+#   pycose oracle                  third-party-oracle
+#   Go verifier (Go 1.21 floor)    go-verifier
+#   Rust verifier                  rust-verifier
+#   differential fuzz              fuzz
+#   vectors and their checksums    vectors
+# Never local: neutrality.yml's scan, whose terms are a repository secret, and
+# dco.yml (scripts/dco_check.sh origin/main HEAD).
 scripts/check.sh
+scripts/check.sh --full
