@@ -1,0 +1,76 @@
+# SPDX-License-Identifier: Apache-2.0
+# Runs the suites of the repositories that depend on scitt-cose against a
+# release candidate (RELEASING.md, "Run the consumers against the candidate").
+# Each runs twice, with the previous release and with the candidate: a test
+# that fails only with the candidate fails the job.
+name: Consumer suites
+
+on:
+  pull_request:
+    paths:
+      - pyproject.toml
+      - .github/workflows/consumer-suites.yml
+      - .github/consumer_suite.py
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  consumer:
+    name: ${{ matrix.repository }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {repository: agent-action-capsule, package: python}
+          - {repository: capsule-anchor, package: "."}
+          - {repository: capsule-evidence, package: python}
+          - {repository: checkpointed-local-log, package: python}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: candidate
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: action-state-group/${{ matrix.repository }}
+          path: consumer
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: stable
+      - name: Run with the previous release, then with the candidate
+        env:
+          PACKAGE: ${{ matrix.package }}
+        run: |
+          # The newest release on PyPI: on a release pull request the
+          # candidate is not published yet.
+          previous=$(curl -fsS https://pypi.org/pypi/scitt-cose/json | python -c 'import json,sys; print(json.load(sys.stdin)["info"]["version"])')
+          echo "previous release: $previous"
+          run() {
+            label=$1 scitt=$2
+            python -m venv "$RUNNER_TEMP/$label"
+            # Activated: some tests start the package's console script.
+            . "$RUNNER_TEMP/$label/bin/activate"
+            (cd consumer && pip install -q -e "$PACKAGE[dev]" "$scitt")
+            pip show scitt-cose | grep -E '^(Version|Location|Editable)'
+            status=0
+            (cd "consumer/$PACKAGE" && python -m pytest -q -p no:cacheprovider --junitxml="$RUNNER_TEMP/$label.xml") || status=$?
+            deactivate
+            # 1: tests failed; 2: collection errors, recorded in the XML.
+            [ "$status" -le 2 ] || { echo "pytest exit $status with $label"; exit 1; }
+          }
+          run previous "scitt-cose==$previous"
+          run candidate "$GITHUB_WORKSPACE/candidate"
+          python candidate/.github/consumer_suite.py "$RUNNER_TEMP/previous.xml" "$RUNNER_TEMP/candidate.xml"

@@ -43,31 +43,23 @@ Publishing is set up per crate, and only once the crate exists.
 2. **Review.** Open the pull request from the link in the run summary. Open it
    yourself: a pull request opened by the workflow would not start CI. Add the
    CHANGELOG entry on the same branch if it is not in yet.
-3. **Run the consumers against the candidate.** Before merging, check out the
-   release branch, then for each repository below clone its `main` and run, in
-   a virtual environment of its own inside the clone:
+3. **Run the consumers against the candidate.** CI does this: the
+   [Consumer suites](.github/workflows/consumer-suites.yml) workflow runs on a
+   pull request that changes `pyproject.toml`. For each repository below it
+   takes `main` and runs the suite twice, with the newest release on PyPI and
+   with the pull request's code. Merge only when every job passed: a test that
+   fails only with the candidate holds the release.
 
-   ```bash
-   python3 -m venv .venv && . .venv/bin/activate
-   pip install -e "<package>[dev]" /path/to/scitt-cose-release-checkout
-   (cd <package> && python -m pytest -q)
-   ```
-
-   | Repository | `<package>` |
+   | Repository | Package |
    |---|---|
    | `agent-action-capsule` | `./python` |
    | `capsule-anchor` | `.` |
    | `capsule-evidence` | `./python` |
    | `checkpointed-local-log` | `./python` |
 
-   Run each again with the previous release in place of the checkout
-   (`pip install scitt-cose==<previous>`): a test that fails only with the
-   candidate holds the release. Keep the environment activated, since some
-   tests start the package's console script.
-
    These depend on `scitt-cose` with no upper bound, so their users and CI
    get a new release as soon as PyPI has it. Check the organization for other
-   dependents and add them here.
+   dependents and add them here and to the workflow's matrix.
 4. **Merge.** [Release · Tag](https://github.com/action-state-group/scitt-cose/actions/workflows/tag-release.yml)
    runs on the merge. When the version changed it creates `v<version>` and its
    GitHub Release on the merge commit and dispatches `release.yml` on that tag.
