@@ -8,7 +8,7 @@
   .d{font-size:23px}
   .r{font-family:'IBM Plex Mono',ui-monospace,Menlo,monospace;font-size:19px;fill:#C9D5DE}
   .mt{fill:#2BD4A4;font-weight:600}
-  .n{font-size:19px;fill:#8A919C}
+  .n{font-size:19px;fill:#B8C0CA}
   .t{fill:#0B0E14;stroke:#4A5A68;stroke-width:1.5}
   .kb{fill:#1C232E}
   .me{fill:#0B0E14;stroke:#2BD4A4;stroke-width:1.5}
