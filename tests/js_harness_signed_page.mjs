@@ -51,6 +51,17 @@ if (op.failDigest) {
   };
 }
 
+// The page's asynchronous work still under way: its WebCrypto calls, and the
+// file and blob reads this stub hands it. settle() waits for it to reach zero.
+let pending = 0;
+const tracked = (work) => { pending++; return work.finally(() => { pending--; }); };
+for (const name of ["digest", "importKey", "exportKey", "sign", "verify"]) {
+  const subtle = globalThis.crypto.subtle;
+  if (!subtle) break;
+  const real = subtle[name].bind(subtle);
+  subtle[name] = (...args) => tracked(real(...args));
+}
+
 if (op.freezeSubtle) Object.freeze(globalThis.crypto.subtle);
 
 // A page served without a secure context has no SubtleCrypto at all.
@@ -84,13 +95,13 @@ let holdNextRead = false, heldRead = null;
 globalThis.FileReader = class {
   readAsText(file) {
     const done = () => { this.result = file.text; this.onload(); };
-    if (!holdNextRead) { setTimeout(done, 0); return; }
+    if (!holdNextRead) { pending++; setTimeout(() => { pending--; done(); }, 0); return; }
     holdNextRead = false;
     heldRead = { done, fail: () => this.onerror() };
   }
 };
 let downloaded = "";
-URL.createObjectURL = (blob) => { blob.text().then((text) => { downloaded = text; }); return "blob:x"; };
+URL.createObjectURL = (blob) => { tracked(blob.text().then((text) => { downloaded = text; })); return "blob:x"; };
 URL.revokeObjectURL = () => {};
 globalThis.window = globalThis;
 globalThis.document = {
@@ -132,17 +143,12 @@ if (!op.embedded && (op.bundle || fragment !== undefined)) location.hash = op.bu
 if (op.hash !== undefined) location.hash = "#" + op.hash;
 scripts.slice(next).forEach(load);
 
-// The page renders asynchronously: done when what it wrote stops changing.
+// The page renders asynchronously: it has drawn when none of its work is under
+// way. A few turns of the event loop in a row, so that a promise chain between
+// two calls is never taken for the end.
 async function settle() {
-  let last = "", quiet = 0;
-  for (let i = 0; i < 400 && quiet < 10; i++) {
-    await new Promise((r) => setTimeout(r, 20));
-    const now = JSON.stringify(op.ids.map((id) => [elements[id]?.innerHTML, elements[id]?.textContent]));
-    const drawn = (elements.ritualMount?.innerHTML || "") !== "";
-    // a page driven by steps may rightly draw no panel at all
-    quiet = now === last && (drawn || op.steps) ? quiet + 1 : 0;
-    last = now;
-  }
+  for (let idle = 0; idle < 5; idle = pending ? 0 : idle + 1)
+    await new Promise((r) => setImmediate(r));
 }
 await settle();
 const shown = (id) => (elements[id]?.innerHTML || "") || (elements[id]?.textContent || "");
