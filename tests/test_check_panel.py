@@ -981,6 +981,22 @@ def test_the_context_claims_a_comparison_only_where_one_was_made(tmp_path):
     assert "not compared" in page["privlogContent"] and "recomputed against" not in page["privlogContent"]
 
 
+@pytest.mark.parametrize("committed", [
+    {"agent_input_digest": PAYLOAD_DIGEST},
+    {"agent_input_digest": PAYLOAD_DIGEST, "agent_input_commitment": "salted-pair/1"},
+], ids=["plain", "salted"])
+def test_a_value_with_no_digest_is_a_mismatch_that_claims_no_digest(tmp_path, committed):
+    # pasted: the harness's own fragment encoder takes no float
+    envelope = {"capsule": _committing(**committed), "disclosures": {"agent_input": 1.5}}
+    for scripts, op in ((CAPSULE, {"steps": [_paste(envelope)]}), (HOSTED, {"steps": [_paste(_bundle(envelope))]})):
+        page = _open(tmp_path, scripts, ids=DETAIL_IDS, **op)
+        assert "✗ MISMATCH" in page["privlogContent"]
+        status, detail = _row(page, "Integrity")
+        assert status == "fail" and "digest_mismatch" in detail and "no canonical form" in detail, detail
+        for place in (page["privlogContent"], page["ritualMount"]):
+            assert "no canonical form" in place and "recomputed against" not in place, place
+
+
 def test_a_salted_pair_that_differs_is_a_digest_mismatch(tmp_path):
     for page in _both(tmp_path, _salted(SALTED), {"agent_input": {**SALTED, "value": "another payload"}}):
         status, detail = _row(page, "Integrity")

@@ -840,8 +840,10 @@ async function compareDisclosed(g,cap,disclosures){
         e.matchOk=false;
         try{e._recomputedDigest=await AacCrypto.jsonDigest(e._revPayload);}catch(ex){}
         var names=((cap.model_attestation||{}).compute_attestation||{})[member+"_commitment"]!==undefined;
-        e.fault=e._recomputedDigest===e.digest?"form":
-          names&&e._recomputedDigest===undefined&&hasCanonicalForm(e._revPayload)?"unknown":"digest";
+        /* no digest here: the value has none, or this record's mismatch may be
+         * about the form alone; with no form named, the library compared digests */
+        e.fault=e._recomputedDigest===e.digest?"form":e._recomputedDigest!==undefined?"digest":
+          !hasCanonicalForm(e._revPayload)?"noDigest":names?"unknown":"digest";
         continue;
       }
     }
@@ -852,14 +854,14 @@ async function compareDisclosed(g,cap,disclosures){
     }catch(ex){
       /* a disclosed member with no canonical form (a float, which no sealed
        * field can hold) is not the sealed value; any other failure is ours */
-      if(member&&!hasCanonicalForm(e._revPayload)){e.matchOk=false;continue;}
+      if(member&&!hasCanonicalForm(e._revPayload)){e.matchOk=false;e.fault="noDigest";continue;}
       e.uncomputed=true;console.error("digest not computed",ex);
     }
   }
   /* the context says what was done with a carried payload, from what came of it */
   g.privlog.forEach(function(e){
     if(e.withheld||e.matchOk===null||(e.type!=="agent_input"&&e.type!=="agent_output"))return;
-    e.ctx="payload carried in fragment; "+(e.fault==="unknown"?"its digest could not be computed here":"recomputed against committed digest");
+    e.ctx="payload carried in fragment; "+(faultOf(e).context||"recomputed against committed digest");
   });
   return g;
 }
@@ -920,10 +922,13 @@ function unknownFormDetail(n){
 var DISCLOSURE_FAULTS={
   digest:{code:"digest_mismatch",row:"no longer matches its fingerprint",text:"is not the value that was sealed.",status:"MISMATCH",
     banner:"DISCLOSED VALUE MISMATCH</span> — a value disclosed for this record is not the one it committed to"},
+  noDigest:{code:"digest_mismatch",context:"it has no canonical form, so no digest",row:"— it is not the value that was sealed",
+    text:"has no canonical form, so it is not the value that was sealed.",status:"MISMATCH",
+    banner:"DISCLOSED VALUE MISMATCH</span> — a value disclosed for this record is not the one it committed to"},
   form:{code:"disclosure_wrong_form",row:"matches its fingerprint but is not in the form the record names for it",
     text:"hashes to the committed digest, but it is not in the form the record names for this value.",status:"not in the form the record names",
     banner:"DISCLOSED VALUE NOT VALID</span> — a value disclosed for this record is not in the form the record names for it"},
-  unknown:{code:"disclosure_invalid",row:"does not verify against the record's commitment",
+  unknown:{code:"disclosure_invalid",context:"its digest could not be computed here",row:"does not verify against the record's commitment",
     text:"does not verify against the record's commitment. Its digest could not be computed here, so this page cannot say why.",status:"does not verify",
     banner:"DISCLOSED VALUE NOT VALID</span> — a value disclosed for this record does not verify against the record's commitment"}
 };
