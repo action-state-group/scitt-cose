@@ -4,6 +4,11 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.8.3] — 2026-12-29
+
+The Python package is unchanged since 0.8.2; this release is the tag the hosted
+viewer is deployed from.
+
 ### Changed
 
 - **Hosted viewer: a record's signature is checked under the digest algorithm the
