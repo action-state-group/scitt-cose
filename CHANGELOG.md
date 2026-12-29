@@ -4,6 +4,20 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Changed
+
+- **Hosted viewer: a record's signature is checked under the digest algorithm the
+  record declares.** The page now carries agent-action-capsule 0.29.0 and
+  checkpointed-local-log 0.18.0. It reads SHA-256 records; a record that declares
+  a `digest_alg` has no valid signature here and is shown so
+  (capsule-evidence#1452).
+- **Hosted viewer: what the page says with the new library.** A disclosed value
+  committed in a form the page does not know is "not checked"; one that is not in
+  the form its record names fails under that reason; an evaluation report
+  disclosed as a salted pair keeps its label. A checkpoint in the earlier form of
+  draft -01 is named so on the completeness row. The summary says that the effect
+  of an errored record that states none is not known.
+
 ## [rust scitt-cose-receipt 0.3.0] — 2026-12-27
 
 The crate's changes since 0.2.0; the entries under the Python releases below

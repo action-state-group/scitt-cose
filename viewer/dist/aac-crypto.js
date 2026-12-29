@@ -3781,7 +3781,7 @@
     init_token();
   });
 
-  // node_modules/@action-state-group/cll/dist/chunk-UMVKHJVL.js
+  // node_modules/@action-state-group/cll/dist/chunk-OOKGPMCU.js
   function guardHash(hash) {
     if (guarded.has(hash))
       return hash;
@@ -3898,7 +3898,8 @@
           return new CborSimple;
         }
         if (floats && add2 >= 25 && add2 <= 27) {
-          take(BigInt(1 << add2 - 24));
+          if (!shortestFloat(take(BigInt(1 << add2 - 24))))
+            throw new SyntaxError("a float that is not in its shortest form");
           return new CborFloat;
         }
         throw new SyntaxError("a float or a simple value");
@@ -3907,7 +3908,7 @@
       if (major === 0)
         return length;
       if (major === 1) {
-        if (-1n - length < INT64_MIN)
+        if (!opaque && -1n - length < INT64_MIN)
           throw new SyntaxError("an integer below -2^63");
         return -1n - length;
       }
@@ -3916,8 +3917,11 @@
       if (major === 3)
         return utf82.decode(take(length));
       if (major === 6) {
-        if (opaque)
+        if (opaque) {
+          if (!minimalBignum(length, data.subarray(offset)))
+            throw new SyntaxError("a bignum that is not in its shortest form");
           return new CborTag(length, item(depth + 1, true));
+        }
         if (!(depth === 0 && topTag && length === COSE_SIGN1_TAG))
           throw new SyntaxError("a tag other than the outer tag 18");
         return new CborTag(length, item(depth + 1));
@@ -4247,8 +4251,13 @@
       new_peaks: next.peaks.map((x) => toHex(nodes[x]))
     };
   }
-  async function verifyInclusionValue(platformHash, root, size, leafIndex, value, proof, leafFormat = UNNAMED_VERIFY_LEAF_FORMAT) {
-    requireLeafFormat(leafFormat);
+  function requireVerifyLeafFormat(format) {
+    if (format === undefined || format === null || format === "")
+      throw new MissingLeafFormatError;
+    requireLeafFormat(format);
+  }
+  async function verifyInclusionValue(platformHash, root, size, leafIndex, value, proof, leafFormat) {
+    requireVerifyLeafFormat(leafFormat);
     const hash = guardHash(platformHash);
     const leaves = leafCount(size);
     if (!ok(root) || !ok(value) || leaves === undefined || size >= MAX_MMR_SIZE || leafIndex < 0n || leafIndex >= leaves || !allOk(proof))
@@ -4278,7 +4287,8 @@
     }
     return i === proof.length && same(v, root);
   }
-  async function verifyHexInclusion(hash, root, size, leafIndex, identity, proof, leafFormat = UNNAMED_VERIFY_LEAF_FORMAT) {
+  async function verifyHexInclusion(hash, root, size, leafIndex, identity, proof, leafFormat) {
+    requireVerifyLeafFormat(leafFormat);
     const value = hex(identity);
     return value !== undefined && verifyInclusionValue(hash, root, size, leafIndex, value, proof, leafFormat);
   }
@@ -4343,8 +4353,8 @@
       witness
     };
   }
-  async function verifyRange(platformHash, root, size, fromIndex, toIndex, bodyDigests, proof, leafFormat = UNNAMED_VERIFY_LEAF_FORMAT) {
-    requireLeafFormat(leafFormat);
+  async function verifyRange(platformHash, root, size, fromIndex, toIndex, bodyDigests, proof, leafFormat) {
+    requireVerifyLeafFormat(leafFormat);
     const hash = guardHash(platformHash);
     try {
       if (!ok(root))
@@ -4402,7 +4412,41 @@
       return false;
     }
   }
-  var HashFailureError, typedArrayTag, guarded, K2, H02, rotr2 = (x, n) => x >>> n | x << 32 - n, MAX_DEPTH = 16, COSE_SIGN1_TAG = 18n, INT64_MIN, CborFloat = class {
+  var HashFailureError, MissingLeafFormatError, typedArrayTag, guarded, K2, H02, rotr2 = (x, n) => x >>> n | x << 32 - n, shortestFloat = (bytes) => {
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.length);
+    if (bytes.length === 2) {
+      const bits = view.getUint16(0);
+      return (bits & 31744) !== 31744 || (bits & 1023) === 0 || bits === 32256;
+    }
+    const value = bytes.length === 4 ? view.getFloat32(0) : view.getFloat64(0);
+    if (Number.isNaN(value))
+      return false;
+    return bytes.length === 4 ? !fitsHalf(value) : Math.fround(value) !== value;
+  }, fitsHalf = (value) => {
+    if (value === 0 || !Number.isFinite(value))
+      return true;
+    const size = Math.abs(value);
+    if (size < 2 ** -14)
+      return Number.isInteger(size * 2 ** 24);
+    if (size > 65504)
+      return false;
+    const view = new DataView(new ArrayBuffer(8));
+    view.setFloat64(0, value);
+    return view.getUint32(4) === 0 && (view.getUint32(0) & 1023) === 0;
+  }, minimalBignum = (tag, data) => {
+    if (Number(tag) !== 2 && Number(tag) !== 3)
+      return true;
+    if (data.length === 0 || data[0] >>> 5 !== 2)
+      return true;
+    const info = data[0] & 31;
+    if (info > 27)
+      return false;
+    const width = info < 24 ? 0 : 1 << info - 24;
+    let length = info < 24 ? info : 0;
+    for (let i = 1;i <= width; i += 1)
+      length = length * 256 + (data[i] ?? 0);
+    return length > 8 && !!data[1 + width];
+  }, MAX_DEPTH = 16, COSE_SIGN1_TAG = 18n, INT64_MIN, CborFloat = class {
   }, CborSimple = class {
   }, CborMap = class {
     constructor(entries) {
@@ -4434,7 +4478,7 @@
     const x = new Uint8Array(8);
     new DataView(x.buffer).setBigUint64(0, n);
     return x;
-  }, DEFAULT_LEAF_FORMAT = "cll-02", LEAF_FORMATS, ok = (x) => x?.length === 32, allOk = (xs) => Array.from(xs).every(ok), same = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]), be642 = (n) => {
+  }, DEFAULT_LEAF_FORMAT = "mmr-profile-01", LEAF_FORMATS, ok = (x) => x?.length === 32, allOk = (xs) => Array.from(xs).every(ok), same = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]), be642 = (n) => {
     const x = new Uint8Array(8);
     new DataView(x.buffer).setBigUint64(0, n);
     return x;
@@ -4569,13 +4613,19 @@
         newPeaks: this.peakHashes()
       };
     }
-  }, UNNAMED_VERIFY_LEAF_FORMAT = "cll-02";
-  var init_chunk_UMVKHJVL = __esm(() => {
+  };
+  var init_chunk_OOKGPMCU = __esm(() => {
     init_cborg();
     HashFailureError = class extends Error {
       constructor(cause) {
         super("the platform hash failed", { cause });
         this.name = "HashFailureError";
+      }
+    };
+    MissingLeafFormatError = class extends TypeError {
+      constructor() {
+        super('no leaf format named: pass the one the log was written with, "mmr-profile-01" or "cll-02"');
+        this.name = "MissingLeafFormatError";
       }
     };
     typedArrayTag = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(Uint8Array.prototype), Symbol.toStringTag).get;
@@ -4665,12 +4715,7 @@
   });
 
   // node_modules/@action-state-group/cll/dist/chunk-P32GBQ2L.js
-  function validateIdentifier(value) {
-    const length = new TextEncoder().encode(value).length;
-    if (length < 1 || length > limits.identifier || !/^[A-Za-z0-9._:/-]+$/u.test(value))
-      throw new CllError("invalid", "identifier must be 1..191 UTF-8 bytes in the portable subset");
-  }
-  var limits, CllError;
+  var limits;
   var init_chunk_P32GBQ2L = __esm(() => {
     limits = Object.freeze({
       entryBytes: 32,
@@ -4687,14 +4732,6 @@
       scanDefault: 100,
       scanMax: 1000
     });
-    CllError = class extends Error {
-      constructor(code, message, options) {
-        super(message, options);
-        this.code = code;
-        this.name = "CllError";
-      }
-      code;
-    };
   });
 
   // node_modules/@noble/hashes/_md.js
@@ -5901,7 +5938,7 @@
     ed25519 = /* @__PURE__ */ ed({});
   });
 
-  // node_modules/@action-state-group/cll/dist/chunk-JING4FIL.js
+  // node_modules/@action-state-group/cll/dist/chunk-LUDQBSUM.js
   function verifyEd25519(publicKey, message, signature) {
     if (publicKey.length !== 32 || signature.length !== 64)
       return false;
@@ -6019,7 +6056,7 @@
       } else if (major === 3) {
         utf83.decode(take(argument));
       } else if (major === 6) {
-        if (!opaque)
+        if (!opaque || !minimalBignum(argument, data.subarray(offset)))
           bad();
         item(depth + 1, true);
       } else if (major === 4 || major === 5) {
@@ -6059,6 +6096,14 @@
     else if (offset !== data.length)
       bad();
     return top;
+  }
+  function claimsInOrder(payload) {
+    try {
+      readStrictCbor(payload, true, false, true);
+      return true;
+    } catch {
+      return false;
+    }
   }
   function decodeClaims(payload, ordered = true) {
     if ((payload[0] ?? 0) >>> 5 !== 5)
@@ -6135,7 +6180,8 @@
     if (typeof cwt.get(1) !== "string" || typeof cwt.get(2) !== "string")
       return;
     const [logId, subject] = cwtIdentity(items[0]);
-    validateIdentifier(logId);
+    if (logId === "")
+      return;
     const decoded = decodeClaims(items[2], ordered);
     if (decoded?.claims.get("kind") !== "cll-checkpoint")
       return;
@@ -6159,7 +6205,7 @@
       if (statement === undefined)
         return;
       const issuedAt = statement.claims.get("issued_at");
-      if (typeof issuedAt === "string" && isRfc3339(issuedAt))
+      if (typeof issuedAt === "string" && isRfc33392(issuedAt))
         return;
       const { items, kid } = statement;
       return await crypto.verifyEd25519(kid, signatureMessage(items), items[3]) === true ? "issued_at" : undefined;
@@ -6190,7 +6236,7 @@
     const logSize = claims.get("log_size");
     const previousSize = claims.get("prev_size");
     const issuedAt = claims.get("issued_at");
-    if (!Number.isSafeInteger(logSize) || logSize < 0 || logSize >= MAX_LOG_SIZE || !Number.isSafeInteger(previousSize) || previousSize < 0 || previousSize > logSize || typeof issuedAt !== "string" || !isRfc3339(issuedAt) || subject !== logId && !(ED25519_ALGORITHMS.includes(statement.alg) && subject === `${logId}#${logSize}`))
+    if (!Number.isSafeInteger(logSize) || logSize < 0 || logSize >= MAX_LOG_SIZE || !Number.isSafeInteger(previousSize) || previousSize < 0 || previousSize > logSize || typeof issuedAt !== "string" || !isRfc33392(issuedAt) || subject !== logId && !(ED25519_ALGORITHMS.includes(statement.alg) && subject === `${logId}#${logSize}`))
       return false;
     const logSizeBig = BigInt(logSize);
     const previousSizeBig = BigInt(previousSize);
@@ -6265,14 +6311,20 @@
     }
     return true;
   }
-  async function verifyCheckpointWith(platform, cose, trustedKeys) {
+  function verifyCheckpointWith(platform, cose, trustedKeys) {
+    return verifyFormWith(false, platform, cose, trustedKeys);
+  }
+  function verifyEarlierFormCheckpointWith(platform, cose, trustedKeys) {
+    return verifyFormWith(true, platform, cose, trustedKeys);
+  }
+  async function verifyFormWith(earlierForm, platform, cose, trustedKeys) {
     const crypto = guardedCrypto(platform);
     try {
       if (cose.length > limits.checkpointPayload)
         return false;
       const keys = keysAtCall(trustedKeys);
       const statement = decodeCheckpointStatement(Uint8Array.from(cose), keys !== undefined);
-      if (statement === undefined || !await checkpointClaimsHold(crypto, statement))
+      if (statement === undefined || !await checkpointClaimsHold(crypto, statement) || claimPeaks(statement.claims).form01 !== earlierForm)
         return false;
       const { items, kid } = statement;
       if (keys === undefined)
@@ -6306,7 +6358,8 @@
       }
       if (statement === undefined || statement.items[3].length !== signatureLength(statement.alg) || !await checkpointClaimsHold(crypto, statement))
         return "malformed";
-      const named = (outcome) => !orderOnly ? outcome : outcome === "verified" ? "claims-not-deterministic" : "malformed";
+      const { form01 } = claimPeaks(statement.claims);
+      const named = (outcome) => !orderOnly ? outcome === "verified" && form01 ? "earlier-form" : outcome : outcome === "verified" ? "claims-not-deterministic" : "malformed";
       const { items, kid, alg } = statement;
       const message = signatureMessage(items);
       if (keys === undefined) {
@@ -6356,6 +6409,15 @@
       return;
     const cose = Uint8Array.from(statement);
     if (!await verifyCheckpointWith(crypto, cose, trustedKeys))
+      return;
+    return metadataOf(crypto, decodeCheckpointStatement(cose, trustedKeys !== undefined));
+  }
+  async function earlierFormCheckpointMetadataWith(platform, statement, trustedKeys) {
+    const crypto = guardedCrypto(platform);
+    if (statement.length > limits.checkpointPayload)
+      return;
+    const cose = Uint8Array.from(statement);
+    if (!await verifyEarlierFormCheckpointWith(crypto, cose, trustedKeys))
       return;
     return metadataOf(crypto, decodeCheckpointStatement(cose, trustedKeys !== undefined));
   }
@@ -6418,14 +6480,19 @@
     const sub = cwt.get(2n);
     if (typeof iss !== "string" || typeof sub !== "string")
       fail("CWT claims lack a text iss and sub");
+    if (iss === "" || sub === "")
+      fail("CWT claims lack a non-empty iss and sub");
     const claims = asMap(decode2(payload, false, (key) => !READ_CLAIMS.has(key)), "payload");
+    if (claims.entries.some(([name]) => typeof name !== "string"))
+      fail("payload claim name is not text");
     if (claims.get("kind") !== "cll-checkpoint")
       fail("kind");
     const logSize = uint(claims.get("log_size"), "log_size");
     const previousSize = uint(claims.get("prev_size"), "prev_size");
     const commitment = bytes(claims.get("commitment"), "commitment");
     const previousCommitment = bytes(claims.get("prev_commitment"), "prev_commitment");
-    if (typeof claims.get("issued_at") !== "string")
+    const issuedAt = claims.get("issued_at");
+    if (typeof issuedAt !== "string" || !isRfc33392(issuedAt))
       fail("issued_at");
     if (logSize >= 1n << 50n || previousSize >= 1n << 50n)
       fail("size is too large");
@@ -6487,6 +6554,8 @@
       if (!await verifyConsistency(mmrHash, oldRoot, newRoot, proof))
         fail("consistency_proof does not verify");
     }
+    if (!claimsInOrder(payload))
+      fail(CLAIMS_OUT_OF_ORDER);
     return {
       iss,
       sub,
@@ -6509,7 +6578,7 @@
   })), CHECKPOINT_CONTENT_TYPE = "application/cll-checkpoint+cbor", guardedCrypto = (crypto) => ({
     hash: guardHash(crypto.hash),
     verifyEd25519: crypto.verifyEd25519
-  }), encodeCanonical = (value) => encode(value, rfc8949EncodeOptions), toHex2 = (bytes2) => Array.from(bytes2, (byte) => byte.toString(16).padStart(2, "0")).join(""), bytesEqual = (a, b) => a.length === b.length && a.every((byte, i) => byte === b[i]), isRfc3339 = (value) => {
+  }), encodeCanonical = (value) => encode(value, rfc8949EncodeOptions), toHex2 = (bytes2) => Array.from(bytes2, (byte) => byte.toString(16).padStart(2, "0")).join(""), bytesEqual = (a, b) => a.length === b.length && a.every((byte, i) => byte === b[i]), isRfc33392 = (value) => {
     const match = /^(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d):(\d\d)(?:\.\d+)?(Z|[+-](\d\d):(\d\d))$/u.exec(value);
     if (match === null)
       return false;
@@ -6525,27 +6594,6 @@
       if (a[i] !== b[i])
         return a[i] - b[i];
     return a.length - b.length;
-  }, shortestFloat = (bytes2) => {
-    const view = new DataView(bytes2.buffer, bytes2.byteOffset, bytes2.length);
-    if (bytes2.length === 2) {
-      const bits = view.getUint16(0);
-      return (bits & 31744) !== 31744 || (bits & 1023) === 0 || bits === 32256;
-    }
-    const value = bytes2.length === 4 ? view.getFloat32(0) : view.getFloat64(0);
-    if (Number.isNaN(value))
-      return false;
-    return bytes2.length === 4 ? !fitsHalf(value) : Math.fround(value) !== value;
-  }, fitsHalf = (value) => {
-    if (value === 0 || !Number.isFinite(value))
-      return true;
-    const size = Math.abs(value);
-    if (size < 2 ** -14)
-      return Number.isInteger(size * 2 ** 24);
-    if (size > 65504)
-      return false;
-    const view = new DataView(new ArrayBuffer(8));
-    view.setFloat64(0, value);
-    return view.getUint32(4) === 0 && (view.getUint32(0) & 1023) === 0;
   }, KNOWN_CLAIMS, unknownClaim = (key) => key[0] >>> 5 === 3 && ![...KNOWN_CLAIMS, "cadence"].some((name) => bytesEqual(key, encodeCanonical(name))), PROOF_MEMBERS, decodeItem = (data) => decode(data, {
     allowIndefinite: false,
     coerceUndefinedToNull: false,
@@ -6555,7 +6603,7 @@
       return true;
     const labels = headers.get(2);
     return Array.isArray(labels) && labels.length > 0 && labels.every((label) => [1, 2, 3, 4, 15].includes(label) && headers.has(label));
-  }, UNPROTECTED_DEPTH = 2, entryStatement = (cose) => {
+  }, UNPROTECTED_DEPTH = 0, entryStatement = (cose) => {
     if (cose[0] !== 210)
       return;
     const body = withEmptyUnprotected(cose);
@@ -6635,7 +6683,7 @@
     for (let i = 0;i < value.length; i += 32)
       out.push(value.subarray(i, i + 32));
     return out;
-  }, RUST_0_2_0_CLAIM_ORDERS, MAX_CHECKPOINT_BYTES, sha = (...parts) => {
+  }, EARLIER_FORM_SENTENCE = "This checkpoint is in the earlier form of draft -01. Its signature, its claims and any consistency proof it carries are valid, but it is not verified under the current checkpoint format.", RUST_0_2_0_CLAIM_ORDERS, MAX_CHECKPOINT_BYTES, sha = (...parts) => {
     const joined = new Uint8Array(parts.reduce((n, part) => n + part.length, 0));
     let at = 0;
     for (const part of parts) {
@@ -6658,9 +6706,9 @@
       if ((leaves & bit) !== 0n)
         out.push(bit);
     return out;
-  };
-  var init_chunk_JING4FIL = __esm(() => {
-    init_chunk_UMVKHJVL();
+  }, CLAIMS_OUT_OF_ORDER = "claims out of order";
+  var init_chunk_LUDQBSUM = __esm(() => {
+    init_chunk_OOKGPMCU();
     init_chunk_P32GBQ2L();
     init_ed25519();
     init_sha2();
@@ -6727,6 +6775,7 @@
     verifyInclusionValue: () => verifyInclusionValue2,
     verifyHexInclusion: () => verifyHexInclusion2,
     verifyEd25519: () => verifyEd25519,
+    verifyEarlierFormCheckpoint: () => verifyEarlierFormCheckpoint,
     verifyConsistency: () => verifyConsistency2,
     verifyCheckpoint: () => verifyCheckpoint,
     rootFromPeaks: () => rootFromPeaks2,
@@ -6737,6 +6786,7 @@
     inclusionProof: () => inclusionProof,
     includedPeak: () => includedPeak,
     encodeInclusionProof: () => encodeInclusionProof,
+    earlierFormCheckpointMetadata: () => earlierFormCheckpointMetadata,
     detectLeafFormat: () => detectLeafFormat,
     decodeInclusionProof: () => decodeInclusionProof,
     consistencyProof: () => consistencyProof,
@@ -6747,8 +6797,10 @@
     checkpointOutcome: () => checkpointOutcome,
     checkpointMetadata: () => checkpointMetadata,
     MmrTree: () => MmrTree2,
+    MissingLeafFormatError: () => MissingLeafFormatError,
     MAX_PEAK_HEIGHT: () => MAX_PEAK_HEIGHT,
     HashFailureError: () => HashFailureError,
+    EARLIER_FORM_SENTENCE: () => EARLIER_FORM_SENTENCE,
     DEFAULT_LEAF_FORMAT: () => DEFAULT_LEAF_FORMAT,
     CHECKPOINT_CONTENT_TYPE: () => CHECKPOINT_CONTENT_TYPE
   });
@@ -6763,10 +6815,10 @@
   }, hash = async (...parts) => {
     const subtle = globalThis.crypto?.subtle;
     return typeof subtle?.digest === "function" ? new Uint8Array(await subtle.digest("SHA-256", join(...parts))) : sha2562(join(...parts));
-  }, MmrTree2, rootFromPeaks2 = (peaks) => rootFromPeaks(hash, peaks), verifyInclusionValue2 = (root, size, leafIndex, value, proof, leafFormat) => verifyInclusionValue(hash, root, size, leafIndex, value, proof, leafFormat), verifyHexInclusion2 = (root, size, leafIndex, identity, proof, leafFormat) => verifyHexInclusion(hash, root, size, leafIndex, identity, proof, leafFormat), verifyConsistency2 = (oldRoot, newRoot, proof) => verifyConsistency(hash, oldRoot, newRoot, proof), verifyRange2 = (root, size, fromIndex, toIndex, bodyDigests, proof, leafFormat) => verifyRange(hash, root, size, fromIndex, toIndex, bodyDigests, proof, leafFormat), checkpointCrypto, checkpointRejectionField = (cose) => checkpointRejectionFieldWith(checkpointCrypto, cose), keyList = (trustedKeys) => trustedKeys === undefined || Array.isArray(trustedKeys) ? trustedKeys : [], verifyCheckpoint = (cose, trustedKeys) => verifyCheckpointWith(checkpointCrypto, cose, keyList(trustedKeys)), checkpointMetadata = (cose, trustedKeys) => checkpointMetadataWith(checkpointCrypto, cose, keyList(trustedKeys)), checkpointOutcome = (cose, trustedKeys) => checkpointOutcomeWith(checkpointCrypto, cose, keyList(trustedKeys)), checkpointOutcomeDetail = (cose, trustedKeys) => checkpointOutcomeDetailWith(checkpointCrypto, cose, keyList(trustedKeys));
+  }, MmrTree2, rootFromPeaks2 = (peaks) => rootFromPeaks(hash, peaks), verifyInclusionValue2 = (root, size, leafIndex, value, proof, leafFormat) => verifyInclusionValue(hash, root, size, leafIndex, value, proof, leafFormat), verifyHexInclusion2 = (root, size, leafIndex, identity, proof, leafFormat) => verifyHexInclusion(hash, root, size, leafIndex, identity, proof, leafFormat), verifyConsistency2 = (oldRoot, newRoot, proof) => verifyConsistency(hash, oldRoot, newRoot, proof), verifyRange2 = (root, size, fromIndex, toIndex, bodyDigests, proof, leafFormat) => verifyRange(hash, root, size, fromIndex, toIndex, bodyDigests, proof, leafFormat), checkpointCrypto, checkpointRejectionField = (cose) => checkpointRejectionFieldWith(checkpointCrypto, cose), keyList = (trustedKeys) => trustedKeys === undefined || Array.isArray(trustedKeys) ? trustedKeys : [], verifyCheckpoint = (cose, trustedKeys) => verifyCheckpointWith(checkpointCrypto, cose, keyList(trustedKeys)), checkpointMetadata = (cose, trustedKeys) => checkpointMetadataWith(checkpointCrypto, cose, keyList(trustedKeys)), verifyEarlierFormCheckpoint = (cose, trustedKeys) => verifyEarlierFormCheckpointWith(checkpointCrypto, cose, keyList(trustedKeys)), earlierFormCheckpointMetadata = (cose, trustedKeys) => earlierFormCheckpointMetadataWith(checkpointCrypto, cose, keyList(trustedKeys)), checkpointOutcome = (cose, trustedKeys) => checkpointOutcomeWith(checkpointCrypto, cose, keyList(trustedKeys)), checkpointOutcomeDetail = (cose, trustedKeys) => checkpointOutcomeDetailWith(checkpointCrypto, cose, keyList(trustedKeys));
   var init_browser = __esm(() => {
-    init_chunk_JING4FIL();
-    init_chunk_UMVKHJVL();
+    init_chunk_LUDQBSUM();
+    init_chunk_OOKGPMCU();
     init_chunk_P32GBQ2L();
     MmrTree2 = class extends MmrTree {
       constructor(nodes = [], options = {}) {
@@ -7182,7 +7234,17 @@
     assertString(value);
     return JSON.stringify(value);
   }
-  function render(value, path, seen, depth) {
+  var lineBreaking = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/gu;
+  function keyStep(key) {
+    if (key !== "" && !/[.[\]"\\]/u.test(key) && key.search(lineBreaking) < 0)
+      return `.${key}`;
+    const quoted = JSON.stringify(key).replace(lineBreaking, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
+    return `[${quoted}]`;
+  }
+  function pathOf(steps) {
+    return `$${steps.map((s) => typeof s === "number" ? `[${s}]` : keyStep(s)).join("")}`;
+  }
+  function render(value, steps, seen, depth) {
     if (value === null)
       return "null";
     if (typeof value === "boolean")
@@ -7191,45 +7253,57 @@
       return renderString(value);
     if (value instanceof JsonNumber) {
       if (/[.eE]/u.test(value.raw))
-        throw new JcsFloatError(path);
+        throw new JcsFloatError(pathOf(steps));
       const integer = BigInt(value.raw);
       if (integer > BigInt(Number.MAX_SAFE_INTEGER) || integer < BigInt(Number.MIN_SAFE_INTEGER))
-        throw new JcsUnsafeIntegerError(path);
+        throw new JcsUnsafeIntegerError(pathOf(steps));
       return integer === 0n ? "0" : value.raw;
     }
     if (typeof value === "number") {
       if (!Number.isFinite(value) || !Number.isInteger(value))
-        throw new JcsFloatError(path);
+        throw new JcsFloatError(pathOf(steps));
       if (!Number.isSafeInteger(value))
-        throw new JcsUnsafeIntegerError(path);
+        throw new JcsUnsafeIntegerError(pathOf(steps));
       return Object.is(value, -0) ? "0" : String(value);
     }
     if (typeof value !== "object" || value === undefined)
-      throw new TypeError(`unsupported JSON value at ${path}`);
+      throw new TypeError(`unsupported JSON value at ${pathOf(steps)}`);
     if (depth >= MAX_NESTING_DEPTH)
       throw new TypeError(`JSON nesting exceeds ${MAX_NESTING_DEPTH}`);
     if (seen.has(value))
-      throw new TypeError(`cyclic JSON value at ${path}`);
+      throw new TypeError(`cyclic JSON value at ${pathOf(steps)}`);
     seen.add(value);
     try {
       if (Array.isArray(value)) {
         for (let i = 0;i < value.length; i += 1)
           if (!(i in value))
-            throw new TypeError(`sparse array at ${path}[${i}]`);
-        return `[${value.map((item, i) => render(item, `${path}[${i}]`, seen, depth + 1)).join(",")}]`;
+            throw new TypeError(`sparse array at ${pathOf(steps)}[${i}]`);
+        const items = value.map((item, i) => {
+          steps.push(i);
+          const out = render(item, steps, seen, depth + 1);
+          steps.pop();
+          return out;
+        });
+        return `[${items.join(",")}]`;
       }
       const proto = Object.getPrototypeOf(value);
       if (proto !== Object.prototype && proto !== null)
-        throw new TypeError(`non-plain object at ${path}`);
+        throw new TypeError(`non-plain object at ${pathOf(steps)}`);
       const record = value;
       const keys = Object.keys(record).sort();
-      return `{${keys.map((key) => `${renderString(key)}:${render(record[key], `${path}.${key}`, seen, depth + 1)}`).join(",")}}`;
+      const members = keys.map((key) => {
+        steps.push(key);
+        const out = `${renderString(key)}:${render(record[key], steps, seen, depth + 1)}`;
+        steps.pop();
+        return out;
+      });
+      return `{${members.join(",")}}`;
     } finally {
       seen.delete(value);
     }
   }
   function jcs(value) {
-    return encoder2.encode(render(value, "$", new Set, 0));
+    return encoder2.encode(render(value, [], new Set, 0));
   }
 
   class Sha256UnavailableError extends Error {
@@ -7350,6 +7424,21 @@
   }
 
   // node_modules/@action-state-group/agent-action-capsule/dist/references.js
+  var CAPSULE_TYPE = "agent-action-capsule";
+  var REANCHOR_TYPE = "agent-action-capsule-reanchor";
+  var DIGEST_HEX_LENGTHS = new Map([
+    ["SHA-256", 64],
+    ["SHA-384", 96]
+  ]);
+  function isReferenceDigest(digest, digestAlg) {
+    return typeof digest === "string" && digest.length === DIGEST_HEX_LENGTHS.get(digestAlg) && /^[0-9a-f]+$/u.test(digest);
+  }
+  function digestFormError(ref) {
+    const length = DIGEST_HEX_LENGTHS.get(ref.digest_alg);
+    if (ref.type !== CAPSULE_TYPE && ref.type !== REANCHOR_TYPE || length === undefined || typeof ref.digest !== "string" || ref.digest === "" || isReferenceDigest(ref.digest, ref.digest_alg))
+      return;
+    return `digest MUST be ${length} lowercase hex for ${ref.type}/${String(ref.digest_alg)}`;
+  }
   var RETENTION_STRING_MEMBERS = [
     "declarant",
     "retained_until",
@@ -7399,16 +7488,17 @@
           add2("reference_malformed", `${path}.${field} MUST be a non-empty string (§5.5.5)`, 1);
         }
       }
-      if (ref.type === "agent-action-capsule" && ref.digest_alg === "SHA-256") {
-        if (typeof ref.digest === "string" && ref.digest !== "" && !isHex64(ref.digest)) {
-          add2("reference_malformed", `${path}.digest MUST be an AAC Capsule ID for agent-action-capsule/SHA-256 (§5.5.5)`, 1);
-        }
+      const declared = ref.type === CAPSULE_TYPE || ref.type === REANCHOR_TYPE;
+      const formError = digestFormError(ref);
+      if (formError !== undefined)
+        add2("reference_malformed", `${path}.${formError} (§5.5.5)`, 1);
+      if (ref.type === CAPSULE_TYPE && ref.digest_alg === "SHA-256") {
         if (typeof parent === "string" && parent !== "" && ref.digest === parent) {
           add2("reference_duplicates_chain_parent", `${path} duplicates chain.parent_capsule_id (§5.5.5)`, 6);
         }
       }
-      if (wellFormed && ref.type !== "agent-action-capsule") {
-        add2("reference_type_unresolved", `${path}.type is not agent-action-capsule, the one artifact type this verifier accepts; Unresolved (cause: context), informational, not rejected (§5.5.5)`, 8, "info");
+      if (wellFormed && !declared) {
+        add2("reference_type_unresolved", `${path}.type is not agent-action-capsule or agent-action-capsule-reanchor, the artifact types this verifier accepts; Unresolved (cause: context), informational, not rejected (§5.5.5)`, 8, "info");
       }
       if ("citation_purpose" in ref) {
         if (typeof ref.citation_purpose !== "string" || ref.citation_purpose === "") {
@@ -7492,6 +7582,16 @@
       "judged_from"
     ])
   });
+  var domainValues = new Set([
+    "action",
+    "memory",
+    "reasoning"
+  ]);
+  var provenanceValues = new Set([
+    "gate",
+    "runtime",
+    "collector"
+  ]);
   var disclosureEligibleFields = Object.freeze({
     agent_input: "model_attestation.compute_attestation.agent_input_digest",
     agent_output: "model_attestation.compute_attestation.agent_output_digest"
@@ -7510,6 +7610,8 @@
       throw new TypeError("canonicalization_id must be a string");
     if (declared !== undefined && declared !== "jcs")
       throw new TypeError(`unsupported canonicalization_id ${JSON.stringify(declared)}`);
+    if (Object.hasOwn(capsule, "digest_alg"))
+      throw new TypeError(`unsupported digest_alg ${JSON.stringify(capsule.digest_alg)}`);
     for (const [key, value] of Object.entries(capsule)) {
       if (key === "capsule_id" || key === "signature" || key === "key_id")
         continue;
@@ -7797,14 +7899,16 @@
       else if (typeof top[field] !== "string")
         add2("field_not_string", `${field} MUST be a string (§5.1)`, 1);
     }
-    const carriedId = typeof top.capsule_id === "string" && isHex64(top.capsule_id) ? top.capsule_id : undefined;
-    if (typeof top.capsule_id === "string" && carriedId === undefined)
+    const declaresDigestAlg = Object.hasOwn(top, "digest_alg");
+    if (typeof top.capsule_id === "string" && !declaresDigestAlg && !isHex64(top.capsule_id))
       add2("capsule_id_malformed", "capsule_id MUST be 64 lowercase hex (§5.1)", 1);
     if (typeof top.action_type === "string" && top.action_type !== "fyi" && top.action_type !== "decide")
       add2("action_type_invalid", "action_type MUST be 'fyi' or 'decide' (§5.1)", 1);
     if (typeof top.format_version === "string") {
       if (top.format_version === "4" && top.canonicalization_id !== "jcs")
         add2(!("canonicalization_id" in top) ? "canonicalization_id_missing" : typeof top.canonicalization_id === "string" ? "canonicalization_profile_mismatch" : "canonicalization_id_not_string", 'format_version "4" REQUIRES canonicalization_id="jcs" (§5.1)', 1);
+      else if (top.format_version === "4" && declaresDigestAlg)
+        add2("digest_alg_unsupported", "digest_alg is not implemented by this verifier (§5.1, CNSA 2.0 profile)", 1);
       else if (top.format_version !== "4")
         add2("unsupported_format_version", `format_version ${JSON.stringify(top.format_version)} is not supported; expected "4" (§5.1)`, 1);
     }
@@ -7852,14 +7956,21 @@
       if (members !== undefined && Object.hasOwn(members, member) && typeof members[member] !== "string")
         add2("field_not_string", `${block}.${member} MUST be a string when present (§6 check 1)`, 1);
     }
+    const chain = object(top.chain);
+    if (chain !== undefined) {
+      if (!(typeof chain.parent_capsule_id === "string" && isHex64(chain.parent_capsule_id)))
+        add2("chain_parent_malformed", "chain.parent_capsule_id MUST be 64-hex capsule_id (§5.4.4)", 1);
+      if (!("relation" in chain))
+        add2("missing_required_field", "chain.relation is REQUIRED when chain block is present (§5.4.4)", 1);
+    }
     findings.push(...references.filter((finding) => finding.check === 1));
     let recomputed;
-    const identityProfileValid = top.format_version === "4" && top.canonicalization_id === "jcs";
-    if (carriedId !== undefined && identityProfileValid) {
+    const identityProfileValid = top.format_version === "4" && top.canonicalization_id === "jcs" && !declaresDigestAlg;
+    if (identityProfileValid) {
       try {
         recomputed = await computeCapsuleId(top);
-        if (recomputed !== carriedId)
-          add2("capsule_id_mismatch", `recomputed ${recomputed} != carried ${carriedId}`, 2);
+        if (Object.hasOwn(top, "capsule_id") && recomputed !== top.capsule_id)
+          add2("capsule_id_mismatch", `recomputed ${recomputed} != carried ${typeof top.capsule_id === "string" ? top.capsule_id : JSON.stringify(top.capsule_id)}`, 2);
       } catch (error) {
         if (error instanceof ComputationFailedError)
           computations.record(error);
@@ -7885,16 +7996,16 @@
       "resolved"
     ]).has(verdict) && effectMode !== "not_applicable")
       add2("verdict_effect_conflict", `verdict_class ${JSON.stringify(verdict)} requires effect_mode "not_applicable" (§5.4.2)`, 4);
+    const erroredWithoutEffect = verdict === "errored" && !Object.hasOwn(top, "effect");
+    if (erroredWithoutEffect)
+      add2("errored_effect_unknown", "verdict_class 'errored' without an effect: whether the effect happened is not known, and it may have happened in part (§5.4.2)", 4, "info");
+    else if (verdict === "errored" && effectMode !== "dispatched_unconfirmed")
+      add2("verdict_effect_conflict", `verdict_class "errored" requires effect_mode "dispatched_unconfirmed", but derived effect_mode is ${JSON.stringify(effectMode)} (§5.4.2)`, 4);
     if (effectMode === "not_applicable" && effect?.effect_attestation !== undefined && effect.effect_attestation !== null)
       add2("effect_attestation_present", "effect_attestation MUST be absent for effect_mode 'not_applicable' (§5.2)", 5);
     if (effect !== undefined && status !== "planned" && (effect.effect_attestation === undefined || effect.effect_attestation === null))
       add2("effect_attestation_missing", "dispatched effect requires effect_attestation (§5.2)", 5);
-    const chain = object(top.chain);
     if (chain !== undefined) {
-      if (!(typeof chain.parent_capsule_id === "string" && isHex64(chain.parent_capsule_id)))
-        add2("chain_parent_malformed", "chain.parent_capsule_id MUST be 64-hex capsule_id (§5.4.4)", 6);
-      if (!("relation" in chain))
-        add2("missing_required_field", "chain.relation is REQUIRED when chain block is present (§5.4.4)", 6);
       const parentId = chain.parent_capsule_id;
       await computations.attempt(async () => {
         if (index === undefined)
@@ -7920,8 +8031,9 @@
     let crossPartyRung;
     if (crossParty !== undefined)
       crossPartyRung = typeof crossParty.counterparty_ref === "string" && isHex64(crossParty.counterparty_ref) && typeof crossParty.correlator === "string" && crossParty.correlator !== "" ? crossParty.substantive === true ? "full_bilateral" : "acknowledged_receipt" : "unilateral_fallback";
+    const derivedEffectMode = erroredWithoutEffect ? "dispatched_unconfirmed" : effectMode;
     const assurance = {
-      effect_mode: effectMode,
+      effect_mode: derivedEffectMode,
       attestation_mode: "self_attested",
       ledger_mode: chain === undefined ? "standalone" : "chained",
       ...crossPartyRung === undefined ? {} : { cross_party_rung: crossPartyRung }
@@ -7932,8 +8044,8 @@
       dispatched_unconfirmed: 0,
       confirmed: 1
     };
-    if (typeof stated?.effect_mode === "string" && (rank[stated.effect_mode] ?? -1) > rank[effectMode])
-      add2("assurance_overclaim", `claimed effect_mode ${JSON.stringify(stated.effect_mode)} but verifier derived ${JSON.stringify(effectMode)} (§5.3)`, 7);
+    if (typeof stated?.effect_mode === "string" && (rank[stated.effect_mode] ?? -1) > rank[derivedEffectMode])
+      add2("assurance_overclaim", `claimed effect_mode ${JSON.stringify(stated.effect_mode)} but verifier derived ${JSON.stringify(derivedEffectMode)} (§5.3)`, 7);
     const attestationRank = {
       self_attested: 0,
       anchored: 1
@@ -7977,6 +8089,14 @@
     }
     findings.push(...references.filter((finding) => finding.check === 8));
     provenanceModeFindings(top, add2, assurance);
+    for (const [field, seeded, section] of [
+      ["domain", domainValues, 8],
+      ["provenance", provenanceValues, 9]
+    ]) {
+      const value = top[field];
+      if (typeof value === "string" && !seeded.has(value) && !value.startsWith("x-"))
+        add2(`${field}_unknown_value`, `${field}=${JSON.stringify(value)} is not a seeded value; informational, not rejected (§-02 REGISTRY §${section})`, undefined, "info");
+    }
     const failure = computations.failure;
     return {
       result: {
@@ -7994,6 +8114,26 @@
     "import_batch",
     "imported_at"
   ];
+  function isRfc3339(value) {
+    const m = /^(\d{4})-(\d\d)-(\d\d)[Tt](\d\d):(\d\d):(\d\d)(?:\.\d+)?(?:[Zz]|([+-]\d\d):(\d\d))$/u.exec(value);
+    if (m === null)
+      return false;
+    const [year, month, day, hour, minute, second, offsetHour, offsetMinute] = m.slice(1).map((part) => Number(part ?? 0));
+    const last = new Date(0);
+    last.setUTCFullYear(year, month, 0);
+    const lastDay = last.getUTCDate();
+    if (month < 1 || month > 12 || day < 1 || day > lastDay || hour > 23 || minute > 59 || second > 60 || Math.abs(offsetHour) > 23 || offsetMinute > 59)
+      return false;
+    if (second < 60)
+      return true;
+    const offset = 60 * Math.abs(offsetHour) + offsetMinute;
+    const utcMinute = 60 * hour + minute + (m[7]?.startsWith("-") ? offset : -offset);
+    return utcMinute === 1439 && day === lastDay || utcMinute === -1 && day === 1;
+  }
+  function isSourceTime(value) {
+    const second = value.slice(17, 19).replace("60", "59");
+    return isRfc3339(value) || isRfc3339(`${value.slice(0, 17)}${second}${value.slice(19)}Z`);
+  }
   var nonEmptyString = (value) => typeof value === "string" && value !== "";
   var shown = (value) => value instanceof JsonNumber ? value.raw : JSON.stringify(value ?? null);
   function provenanceModeFindings(top, add2, assurance) {
@@ -8015,10 +8155,20 @@
         const sourceRef = object(pm.source_ref);
         if (sourceRef === undefined)
           add2("provenance_mode_source_ref_malformed", "provenance_mode.source_ref MUST be a JSON object when present (§5.3(bis) Provenance mode)", 9);
-        else
+        else {
           for (const field of ["type", "digest_alg", "digest"])
             if (!nonEmptyString(sourceRef[field]))
               add2("provenance_mode_source_ref_malformed", `provenance_mode.source_ref.${field} MUST be a non-empty string (§5.3(bis) Provenance mode)`, 9);
+          const formError = digestFormError(sourceRef);
+          if (formError !== undefined)
+            add2("provenance_mode_source_ref_malformed", `provenance_mode.source_ref.${formError} (§5.3(bis) Provenance mode)`, 9);
+        }
+      }
+      for (const field of ["source_asserted_at", "imported_at"]) {
+        const value = pm[field];
+        const valid = field === "source_asserted_at" ? isSourceTime : isRfc3339;
+        if (typeof value === "string" && value !== "" && !valid(value))
+          add2("provenance_mode_time_malformed", `provenance_mode.${field} MUST be an RFC 3339 date-time (§5.3(bis) Provenance mode)`, 9);
       }
       if (typeof pm.imported_at === "string" && typeof pm.source_asserted_at === "string" && pm.imported_at === pm.source_asserted_at)
         add2("provenance_time_laundering_shape", "provenance_mode.imported_at equals source_asserted_at on a backfilled record; this is the shape a laundering producer would construct to make an import look contemporaneous (§5.3(bis) Provenance mode)", 9);
@@ -8031,7 +8181,7 @@
       const references = Array.isArray(top.references) ? top.references : [];
       const corroborated = references.some((raw) => {
         const reference = object(raw);
-        return reference !== undefined && reference.citation_purpose === "corroborates_source_time" && nonEmptyString(reference.type) && nonEmptyString(reference.digest_alg) && nonEmptyString(reference.digest);
+        return reference !== undefined && reference.citation_purpose === "corroborates_source_time" && nonEmptyString(reference.type) && isReferenceDigest(reference.digest, reference.digest_alg);
       });
       if (timeRung === "witnessed" && !corroborated)
         add2("provenance_time_rung_overclaim", "provenance_mode.time_rung='witnessed' claimed without a well-formed references[] entry citing citation_purpose='corroborates_source_time' (§5.3(bis) Provenance mode)", 9);
@@ -8041,6 +8191,23 @@
       if (orphaned.length)
         add2("provenance_mode_invalid", `provenance_mode fields [${orphaned.join(" ")}] are meaningful only when mode='backfilled' (§5.3(bis) Provenance mode)`, 9);
     }
+  }
+
+  // node_modules/@action-state-group/agent-action-capsule/dist/disclosure-commitment.js
+  function own(value, key) {
+    return value !== null && typeof value === "object" && !Array.isArray(value) && Object.hasOwn(value, key) ? value[key] : undefined;
+  }
+  function commitmentMark(capsule, member) {
+    return own(own(own(capsule, "model_attestation"), "compute_attestation"), `${member}_commitment`);
+  }
+  function isSaltedPair(value) {
+    const salt = own(value, "salt");
+    return typeof salt === "string" && /^(?:[0-9a-f]{2}){16,}$/u.test(salt) && Object.keys(value).length === 2 && Object.hasOwn(value, "value");
+  }
+  var MARK_CHARACTERS = /[^a-z0-9._/-]/gu;
+  var MARK_LENGTH = 64;
+  function shownMark(mark) {
+    return typeof mark === "string" ? mark.slice(0, MARK_LENGTH).replace(MARK_CHARACTERS, "") : "";
   }
 
   // node_modules/@action-state-group/agent-action-capsule/dist/cll.js
@@ -8108,10 +8275,23 @@
   async function loadCheckpointMetadata() {
     try {
       const module = await loadCll();
-      return typeof module?.checkpointMetadata === "function" ? module.checkpointMetadata : undefined;
+      const current = module?.checkpointMetadata;
+      if (typeof current !== "function")
+        return;
+      const named = module?.earlierFormCheckpointMetadata;
+      if (typeof named !== "function")
+        return current;
+      return async (cose, trustedKeys) => await current(cose, trustedKeys) ?? (await isEarlierForm(cose, trustedKeys) ? named(cose, trustedKeys) : undefined);
     } catch {
       return;
     }
+  }
+  var EARLIER_FORM_FINDING = "checkpoint_earlier_form";
+  async function isEarlierForm(cose, trustedKeys) {
+    return cose !== undefined && await checkpointRefusal(cose, trustedKeys) === "earlier-form";
+  }
+  function labelledEarlierForm(claim) {
+    return claim.status === "fail" || claim.findings.join() === "no_records" || claim.findings.includes(EARLIER_FORM_FINDING) ? claim : { ...claim, findings: [...claim.findings, EARLIER_FORM_FINDING] };
   }
   async function loadCheckpointOutcome() {
     const module = await loadCll();
@@ -8251,6 +8431,8 @@
   // node_modules/@action-state-group/agent-action-capsule/dist/disclosure-envelope.js
   var DISCLOSURE_MATCH = "disclosure_match";
   var DISCLOSURE_MISMATCH = "disclosure_mismatch";
+  var DISCLOSURE_UNCHECKED = "disclosure_unchecked";
+  var COMMITMENT_SALTED_PAIR = "salted-pair/1";
   var DISCLOSURE_INELIGIBLE_FIELD = "disclosure_ineligible_field";
   var DISCLOSURE_NO_COMMITTED_DIGEST = "disclosure_no_committed_digest";
   async function verifyDisclosureEnvelope(envelope) {
@@ -8272,6 +8454,15 @@
         const committed = capsuleObject === undefined ? undefined : resolveDisclosurePath(capsuleObject, path2);
         if (typeof committed !== "string" || !/^[0-9a-f]{64}$/u.test(committed)) {
           findings.push({ member, code: DISCLOSURE_NO_COMMITTED_DIGEST });
+          continue;
+        }
+        const mark = commitmentMark(capsuleObject, member);
+        if (mark !== undefined && mark !== COMMITMENT_SALTED_PAIR) {
+          findings.push({ member, code: DISCLOSURE_UNCHECKED });
+          continue;
+        }
+        if (mark !== undefined && !isSaltedPair(value)) {
+          findings.push({ member, code: DISCLOSURE_MISMATCH });
           continue;
         }
         let matches = false;
@@ -8357,6 +8548,7 @@
   // node_modules/@action-state-group/agent-action-capsule/dist/cosekey.js
   var KTY_OKP = 1;
   var KTY_AKP = 7;
+  var CRV_ED25519 = 6;
   var ALG_EDDSA = -8;
   var ALG_ED25519 = -19;
   var ALG_MLDSA65 = -49;
@@ -8369,7 +8561,164 @@
   function spec(name, kty, signatureSize, publicKeySize, kidSizes, webCrypto2) {
     return { name, kty, signatureSize, publicKeySize, kidSizes, webCrypto: webCrypto2 };
   }
+  var MAX_KEY_BYTES = 8192;
+  var MAX_KEY_NESTING = 4;
+  var MAX_CONTAINER = 16;
+
+  class KeyReader {
+    data;
+    offset = 0;
+    constructor(data) {
+      this.data = data;
+    }
+    byte() {
+      const value = this.data[this.offset++];
+      if (value === undefined)
+        throw new SyntaxError("truncated CBOR");
+      return value;
+    }
+    argument(add2) {
+      if (add2 < 24)
+        return BigInt(add2);
+      const width = add2 === 24 ? 1 : add2 === 25 ? 2 : add2 === 26 ? 4 : add2 === 27 ? 8 : 0;
+      if (width === 0)
+        throw new SyntaxError("indefinite or reserved CBOR additional information");
+      let value = 0n;
+      for (let i = 0;i < width; i += 1)
+        value = value << 8n | BigInt(this.byte());
+      return value;
+    }
+    count(add2) {
+      const value = this.argument(add2);
+      if (value > BigInt(Number.MAX_SAFE_INTEGER))
+        throw new SyntaxError("CBOR length is too large");
+      return Number(value);
+    }
+    skip(length) {
+      this.offset += length;
+      if (this.offset > this.data.length)
+        throw new SyntaxError("truncated CBOR");
+    }
+    mapPairs() {
+      const first = this.byte();
+      if (first >>> 5 !== 5)
+        throw new SyntaxError("not a map");
+      const pairs = this.count(first & 31);
+      if (pairs > MAX_CONTAINER)
+        throw new SyntaxError("CBOR map exceeds the pair limit");
+      return pairs;
+    }
+    item(level) {
+      const first = this.byte(), major = first >>> 5;
+      if (major === 7) {
+        const add3 = first & 31;
+        if (add3 >= 28)
+          throw new SyntaxError("reserved CBOR value");
+        this.skip(add3 === 24 ? 1 : add3 === 25 ? 2 : add3 === 26 ? 4 : add3 === 27 ? 8 : 0);
+        return;
+      }
+      const add2 = first & 31;
+      if (major === 0 || major === 1) {
+        const argument = this.argument(add2);
+        const value = major === 0 ? argument : -1n - argument;
+        if (value < -(2n ** 63n) || value >= 2n ** 63n)
+          throw new SyntaxError("integer does not fit 64 bits");
+        return value;
+      }
+      if (major === 6) {
+        this.argument(add2);
+        if (level > MAX_KEY_NESTING + 1)
+          throw new SyntaxError("CBOR nesting exceeds the limit");
+        this.item(level + 1);
+        return;
+      }
+      const count = this.count(add2);
+      if (major === 2 || major === 3) {
+        const end = this.offset + count;
+        if (end > this.data.length)
+          throw new SyntaxError("truncated CBOR");
+        const bytes2 = this.data.slice(this.offset, end);
+        this.offset = end;
+        return major === 2 ? bytes2 : utf84.decode(bytes2);
+      }
+      if (level > MAX_KEY_NESTING)
+        throw new SyntaxError("CBOR nesting exceeds the limit");
+      if (count > MAX_CONTAINER)
+        throw new SyntaxError("CBOR container exceeds the limit");
+      if (major === 4) {
+        for (let i = 0;i < count; i += 1)
+          this.item(level + 1);
+        return;
+      }
+      const seen = new Set;
+      for (let i = 0;i < count; i += 1) {
+        const start = this.offset;
+        const key = this.item(level + 1);
+        const identity = typeof key === "bigint" ? `i${key}` : typeof key === "string" ? `t${key}` : key instanceof Uint8Array ? `b${key.join()}` : `o${this.data.subarray(start, this.offset).join()}`;
+        if (seen.has(identity))
+          throw new SyntaxError("duplicate CBOR map key");
+        seen.add(identity);
+        this.item(level + 1);
+      }
+      return;
+    }
+  }
   var utf84 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+  function parseCoseKey(data) {
+    if (!(data instanceof Uint8Array) || data.length === 0 || data.length > MAX_KEY_BYTES)
+      throw new TypeError("COSE_Key size is invalid");
+    const labels = new Map;
+    try {
+      const reader = new KeyReader(data);
+      const count = reader.mapPairs();
+      for (let i = 0;i < count; i += 1) {
+        const label = reader.item(2);
+        if (typeof label !== "bigint")
+          throw new SyntaxError("label is not an integer");
+        if (labels.has(label))
+          throw new SyntaxError("duplicate map key");
+        labels.set(label, reader.item(2));
+      }
+      if (reader.offset !== data.length)
+        throw new SyntaxError("trailing CBOR data");
+    } catch (error) {
+      throw new TypeError(`COSE_Key is not a map with integer labels: ${String(error)}`);
+    }
+    const kty = labels.get(1n);
+    if (typeof kty !== "bigint")
+      throw new TypeError("COSE_Key kty (1) is missing or not an integer");
+    let alg = 0n;
+    if (labels.has(3n)) {
+      const value = labels.get(3n);
+      if (typeof value !== "bigint")
+        throw new TypeError("COSE_Key alg (3) is not an integer");
+      alg = value;
+    }
+    if (kty === BigInt(KTY_OKP)) {
+      if (labels.has(-4n))
+        throw new TypeError("COSE_Key carries private key material (d)");
+      if (labels.get(-1n) !== BigInt(CRV_ED25519))
+        throw new TypeError("OKP COSE_Key crv (-1) is not Ed25519 (6)");
+      const x = labels.get(-2n);
+      if (!(x instanceof Uint8Array) || x.length !== 32)
+        throw new TypeError("OKP COSE_Key x (-2) is not 32 bytes");
+      if (alg !== 0n && alg !== BigInt(ALG_EDDSA) && alg !== BigInt(ALG_ED25519))
+        throw new TypeError("OKP COSE_Key alg is not EdDSA (-8) or Ed25519 (-19)");
+      return { kty: KTY_OKP, alg: Number(alg), crv: CRV_ED25519, pub: x };
+    }
+    if (kty === BigInt(KTY_AKP)) {
+      if (labels.has(-2n))
+        throw new TypeError("COSE_Key carries private key material (priv)");
+      const algSpec = ALGORITHMS2.get(Number(alg));
+      if (algSpec === undefined || algSpec.kty !== KTY_AKP)
+        throw new TypeError("AKP COSE_Key alg (3) is not ML-DSA-65 (-49) or ML-DSA-87 (-50)");
+      const pub = labels.get(-1n);
+      if (!(pub instanceof Uint8Array) || pub.length !== algSpec.publicKeySize)
+        throw new TypeError(`AKP COSE_Key pub (-1) is not ${algSpec.publicKeySize} bytes`);
+      return { kty: KTY_AKP, alg: Number(alg), crv: 0, pub };
+    }
+    throw new TypeError(`COSE_Key kty ${kty} is not OKP (1) or AKP (7)`);
+  }
   function head3(major, n) {
     const m = major << 5;
     if (n < 24)
@@ -8485,7 +8834,7 @@
 
   // node_modules/@action-state-group/agent-action-capsule/dist/producer-envelope-verification.js
   var MAX_ENVELOPE_BYTES = 8192;
-  var MAX_CONTAINER = 16;
+  var MAX_CONTAINER2 = 16;
   var KID_RULES = new Map([
     [
       ALG_EDDSA,
@@ -8571,7 +8920,7 @@
         return utf85.decode(this.take(length));
       if (major === 6)
         throw new SyntaxError("only the outer COSE_Sign1 may carry a CBOR tag");
-      if (length > MAX_CONTAINER)
+      if (length > MAX_CONTAINER2)
         throw new SyntaxError("CBOR container exceeds the element limit");
       const entries = [];
       const keys = new Set;
@@ -8639,6 +8988,31 @@
     return keyId2.length !== kid.length || equalBytes(keyId2, kid);
   }
   var uncheckedKeys = new WeakMap;
+  function envelopeHeader(data) {
+    try {
+      const reader = new Reader(data);
+      if (reader.byte() !== 210 || reader.length(4) !== 4)
+        return;
+      const protectedBytes = reader.bytes();
+      if (reader.byte() !== 160)
+        return;
+      reader.bytes();
+      reader.bytes();
+      if (reader.offset !== data.length)
+        return;
+      const headers = protectedHeaderMap(protectedBytes);
+      const item = headers.get(1n);
+      const alg = typeof item === "object" && "int" in item ? Number(item.int) : undefined;
+      const kid = headers.get(4n);
+      if (alg === undefined || !ALGORITHMS2.has(alg))
+        return;
+      if (!(kid instanceof Uint8Array))
+        return;
+      return { alg, kid: Uint8Array.from(kid) };
+    } catch {
+      return;
+    }
+  }
   async function verifyProducerEnvelope(capsuleId, data, keys = []) {
     const fail2 = (code, detail) => ({
       ok: false,
@@ -8770,6 +9144,8 @@
   async function recordCapsuleId(record) {
     if (record.canonicalization_id !== "jcs")
       throw new TypeError("cannot recompute this canonicalization_id");
+    if (Object.hasOwn(record, "digest_alg"))
+      throw new TypeError("digest_alg is not supported");
     const canonical = {};
     for (const [key, member] of Object.entries(record))
       if (key !== "capsule_id" && key !== "signature" && key !== "key_id")
@@ -9241,8 +9617,8 @@
   var isKey = (value) => typeof value === "string" && HEX64.test(value);
   var isKeyOf = (value, keyType) => keyType === KEY_P256 ? typeof value === "string" && P256_KEY.test(value) : isKey(value);
   function hasMembers(value, names) {
-    const own = Object.keys(value);
-    return own.length === names.length && names.every((n) => Object.hasOwn(value, n));
+    const own2 = Object.keys(value);
+    return own2.length === names.length && names.every((n) => Object.hasOwn(value, n));
   }
   function without(value, name) {
     const out = {};
@@ -10040,6 +10416,7 @@
     const state = await verifier(value);
     return state === "verified" || state === "invalid" ? state : "signature_unverified";
   }
+  var HISTORY_EARLIER_FORM = "earlier-form";
   var object4 = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
   var isString = (value) => typeof value === "string";
   var LABEL = /^[A-Za-z0-9._:-]{1,128}$/u;
@@ -10909,7 +11286,24 @@
     if (!(outer instanceof CborTag2) || outer.tag !== 18n || !Array.isArray(outer.value) || outer.value.length !== 4 || !(outer.value[1] instanceof CborMap2) || outer.value[1].entries.length !== 0)
       return { state: "invalid" };
     const stated = (await signedCheckpointFields(cose, verify))?.timestamp;
-    return isString(stated) && parseRecordTime(stated) !== undefined ? { timestamp: stated, state: "verified" } : { state: "invalid" };
+    if (!isString(stated) || parseRecordTime(stated) === undefined)
+      return { state: "invalid" };
+    return {
+      timestamp: stated,
+      state: await isEarlierForm(cose) ? HISTORY_EARLIER_FORM : "verified"
+    };
+  }
+  async function restsOnEarlierForm(joined, sources, byId, results, options) {
+    if (results.some((m) => joined.includes(m.id) && m.history?.anchorCheckpoint === HISTORY_EARLIER_FORM))
+      return true;
+    for (const { member, source } of sources ?? []) {
+      if (source !== "log_checkpoint")
+        continue;
+      const stated = byId.get(member)?.body?.checkpoint;
+      if (object4(stated) && await isEarlierForm(decodeCose(stated.cose), options.checkpointKeys))
+        return true;
+    }
+    return false;
   }
   async function verifyHistory(m) {
     const body = m.body;
@@ -11090,7 +11484,8 @@
         differences,
         ...keys === undefined ? {} : { keys },
         ...sources === undefined ? {} : { keySources: sources },
-        ...times === undefined ? {} : { historyTimes: times }
+        ...times === undefined ? {} : { historyTimes: times },
+        ...derived !== undefined && await restsOnEarlierForm(j.members, sources, byId, members, options) ? { findings: [EARLIER_FORM_FINDING] } : {}
       });
       const pair = `${j.members[0]},${j.members[1]}`;
       if (result === "join_state_mismatch")
@@ -11183,6 +11578,97 @@
     return interpreter !== undefined && interpreter.accepts(bundle) ? interpreter.id : undefined;
   }
 
+  // node_modules/@action-state-group/agent-action-capsule/dist/record-keys.js
+  var RECORD_KEYS_V1 = "record-keys/v1";
+  var MAX_RECORD_KEYS = 16;
+  var MAX_KEY_HEX = 2 * (2592 + 16);
+  var MAX_ENVELOPE_HEX = 2 * 8192;
+  var HEX = /^(?:[0-9a-f]{2})+$/;
+  var object7 = (value) => asJsonObject(value);
+  function unhex(value, limit) {
+    if (typeof value !== "string" || value.length > limit || !HEX.test(value))
+      return;
+    return Uint8Array.from(value.match(/../g), (pair) => parseInt(pair, 16));
+  }
+  function headerOf(record) {
+    const given = object7(record);
+    const signature = given && Object.hasOwn(given, "signature") ? given.signature : undefined;
+    if (typeof signature !== "string" || signature.length > MAX_ENVELOPE_HEX)
+      return;
+    const data = unhex(signature.toLowerCase(), MAX_ENVELOPE_HEX);
+    return data && envelopeHeader(data);
+  }
+  async function carriedKey(entry) {
+    const data = unhex(entry, MAX_KEY_HEX);
+    if (!data)
+      return;
+    let key;
+    try {
+      key = parseCoseKey(data);
+    } catch {
+      return;
+    }
+    if (key.kty !== KTY_AKP)
+      return;
+    const print = await coseKeyThumbprint(key, "SHA-256");
+    if (!print || !equalBytes(print, sha256(data)))
+      return;
+    return { key, text: entry };
+  }
+  async function selects(key, record) {
+    const header = headerOf(record);
+    if (!header || header.alg !== key.alg)
+      return false;
+    return (await selectKey2(header.kid, [key])).found;
+  }
+  async function readRecordKeys(bundle) {
+    const value = object7(bundle);
+    const extensions = object7(value?.extensions);
+    if (!extensions || !Object.hasOwn(extensions, RECORD_KEYS_V1))
+      return { keys: [] };
+    const entries = object7(extensions[RECORD_KEYS_V1])?.cose_keys;
+    if (!Array.isArray(entries) || entries.length === 0 || entries.length > MAX_RECORD_KEYS)
+      return { keys: [], report: { malformedBlock: true, ignored: [] } };
+    const records = Array.isArray(value?.records) ? value.records : [];
+    const keys = [];
+    const ignored = [];
+    const seen = new Set;
+    for (const [index, entry] of entries.entries()) {
+      const carried = await carriedKey(entry);
+      if (!carried) {
+        ignored.push({ index, reason: "malformed" });
+        continue;
+      }
+      if (seen.has(carried.text)) {
+        ignored.push({ index, reason: "duplicate" });
+        continue;
+      }
+      seen.add(carried.text);
+      let named = false;
+      for (const record of records)
+        if (await selects(carried.key, record)) {
+          named = true;
+          break;
+        }
+      if (named)
+        keys.push(carried.key);
+      else
+        ignored.push({ index, reason: "unnamed" });
+    }
+    return { keys, report: { malformedBlock: false, ignored } };
+  }
+  async function recordKeysFor(record, caller, carried) {
+    const header = headerOf(record);
+    if (!header || header.alg === ALG_EDDSA || header.kid.length === 0)
+      return { keys: caller };
+    if ((await selectKey2(header.kid, caller)).found)
+      return { keys: caller, source: "caller" };
+    for (const key of carried)
+      if (await selects(key, record))
+        return { keys: [...caller, key], source: "bundle" };
+    return { keys: caller };
+  }
+
   // node_modules/@action-state-group/agent-action-capsule/dist/category-coverage.js
   var CATEGORY_STATUSES = [
     "AVAILABLE",
@@ -11197,7 +11683,7 @@
     "category_coverage_signature",
     "category_coverage_consistency"
   ];
-  var object7 = (value) => value !== null && typeof value === "object" && !Array.isArray(value) && !(value instanceof JsonNumber);
+  var object8 = (value) => value !== null && typeof value === "object" && !Array.isArray(value) && !(value instanceof JsonNumber);
   var HEX1282 = /^[0-9a-f]{128}$/u;
   var ABSOLUTE_URI = /^[A-Za-z][A-Za-z0-9+.-]*:(?:[A-Za-z0-9._~!$&'()*+,;=:@/?-]|%[0-9A-Fa-f]{2})*$/u;
   var PRIVATE_SET = "x-";
@@ -11215,15 +11701,15 @@
     return jcs({ category_coverage: unsigned, root });
   }
   function wellFormed2(member) {
-    if (!object7(member))
+    if (!object8(member))
       return false;
     if (typeof member.set !== "string" || member.set === "")
       return false;
     const categories = member.categories;
-    if (!object7(categories) || Object.keys(categories).length === 0)
+    if (!object8(categories) || Object.keys(categories).length === 0)
       return false;
     for (const [name, entry] of Object.entries(categories)) {
-      if (name === "" || !object7(entry) || !CATEGORY_STATUSES.includes(entry.status))
+      if (name === "" || !object8(entry) || !CATEGORY_STATUSES.includes(entry.status))
         return false;
       const hasUri = Object.hasOwn(entry, "policy_uri");
       if (hasUri && !(typeof entry.policy_uri === "string" && ABSOLUTE_URI.test(entry.policy_uri)))
@@ -11238,7 +11724,7 @@
       return false;
     if (hasSigner) {
       const signer = member.signer;
-      if (!object7(signer) || !isHex64(signer.key_id))
+      if (!object8(signer) || !isHex64(signer.key_id))
         return false;
       if (typeof member.signature !== "string" || !HEX1282.test(member.signature))
         return false;
@@ -11289,13 +11775,13 @@
     } catch {
       return "NOT_CHECKED";
     }
-    if (!object7(parsed))
+    if (!object8(parsed))
       return "NOT_CHECKED";
     if (!Object.hasOwn(parsed, "categories"))
       return "NOT_PRESENT";
     const asked = parsed.categories;
-    const names = object7(asked) ? asked.names : undefined;
-    if (!object7(asked) || typeof asked.set !== "string" || !Array.isArray(names) || names.length === 0 || !names.every((name) => typeof name === "string") || new Set(names).size !== names.length)
+    const names = object8(asked) ? asked.names : undefined;
+    if (!object8(asked) || typeof asked.set !== "string" || !Array.isArray(names) || names.length === 0 || !names.every((name) => typeof name === "string") || new Set(names).size !== names.length)
       return "NOT_CHECKED";
     if (asked.set !== member.set)
       return "FAIL";
@@ -11321,7 +11807,7 @@
         category_coverage_consistency: "NOT_CHECKED"
       };
     const records = Array.isArray(bundle.records) ? bundle.records : [];
-    const recordIds = records.filter(object7).map((record) => record.capsule_id).filter((id2) => typeof id2 === "string");
+    const recordIds = records.filter(object8).map((record) => record.capsule_id).filter((id2) => typeof id2 === "string");
     return {
       category_coverage_form: "PASS",
       category_coverage_signature: await signature(member, Object.hasOwn(bundle, "root") ? bundle.root : null),
@@ -11394,7 +11880,7 @@
     "leaf_index",
     "tree_size"
   ];
-  var object8 = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
+  var object9 = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
   function bindingOf(url) {
     const separator = url.indexOf("://");
     const scheme = separator < 0 ? "" : url.slice(0, separator).toLowerCase();
@@ -11409,11 +11895,11 @@
     return base.replace(/\/+$/u, "");
   }
   function witnessRowFor(directory, tsUrl) {
-    const rows = object8(directory) ? directory.witnesses : directory;
+    const rows = object9(directory) ? directory.witnesses : directory;
     if (!Array.isArray(rows))
       return;
     const binding = bindingOf(tsUrl), endpoint = endpointOf(tsUrl);
-    return rows.find((row) => object8(row) && (Object.hasOwn(row, "binding") ? row.binding : BINDING_CLL) === binding && endpointMatches(Object.hasOwn(row, "endpoint") ? row.endpoint : "", endpoint));
+    return rows.find((row) => object9(row) && (Object.hasOwn(row, "binding") ? row.binding : BINDING_CLL) === binding && endpointMatches(Object.hasOwn(row, "endpoint") ? row.endpoint : "", endpoint));
   }
   var endpointMatches = (value, endpoint) => typeof value === "string" && value.replace(/\/+$/u, "") === endpoint;
   function base64Canonical(value) {
@@ -11437,7 +11923,7 @@
       return value;
     if (typeof value === "string")
       return [...value];
-    if (object8(value))
+    if (object9(value))
       return Object.keys(value);
     if (value === null || value === undefined || value === false || value === 0)
       return [];
@@ -11659,12 +12145,12 @@ ${body}
       return fail2("the Rekor key is not an ECDSA P-256 key");
     }
     try {
-      if (!object8(receipt))
+      if (!object9(receipt))
         return fail2("receipt is not an object");
       if (receipt.logID !== await sha256Hex(key))
         return fail2("logID is not the pinned Rekor key");
       const verification = receipt.verification;
-      const timestamp = object8(verification) ? verification.signedEntryTimestamp : undefined;
+      const timestamp = object9(verification) ? verification.signedEntryTimestamp : undefined;
       if (!timestamp)
         return fail2("no signedEntryTimestamp");
       const integratedTime = jsonInteger(receipt.integratedTime), logIndex = jsonInteger(receipt.logIndex);
@@ -11679,17 +12165,17 @@ ${body}
       const entry = JSON.parse(utf8JsonText(base64Canonical(receipt.body)));
       if (nestedTooDeep(entry))
         return fail2("unreadable receipt: body nested too deeply");
-      if (!object8(entry) || entry.kind !== "dsse")
+      if (!object9(entry) || entry.kind !== "dsse")
         return fail2("entry kind is not dsse");
       const spec2 = entry.spec || {};
-      if (!object8(spec2))
+      if (!object9(spec2))
         return fail2("entry spec is not an object");
       const payloadHash = spec2.payloadHash || {};
-      if (!object8(payloadHash) || payloadHash.algorithm !== "sha256" || payloadHash.value !== await sha256Hex(cose))
+      if (!object9(payloadHash) || payloadHash.algorithm !== "sha256" || payloadHash.value !== await sha256Hex(cose))
         return fail2("entry payloadHash is not this checkpoint's bytes");
       const verifiers = new Set;
       for (const signature2 of pyIterate(spec2.signatures)) {
-        if (!object8(signature2))
+        if (!object9(signature2))
           return fail2("entry signature is not an object");
         const verifier = Object.hasOwn(signature2, "verifier") ? signature2.verifier : "";
         verifiers.add(pyStrip(latin1(base64Canonical(verifier)).replaceAll("\r", "")));
@@ -11753,7 +12239,7 @@ ${body}
     });
   }
   var isRecord = (entry) => {
-    if (!object8(entry) || !RECORD_FIELDS.every((name) => Object.hasOwn(entry, name)))
+    if (!object9(entry) || !RECORD_FIELDS.every((name) => Object.hasOwn(entry, name)))
       return false;
     if (!["ts_url", "entry_hash", "receipt_b64"].every((name) => typeof entry[name] === "string" && entry[name] !== ""))
       return false;
@@ -11926,6 +12412,21 @@ ${body}
   });
   async function verifyParentLogWitness(block, signed, cose, directory, checkpointKeys) {
     const keys = snapshotCheckpointKeys(checkpointKeys);
+    const result = await unlabelledParentLogWitness(block, signed, cose, directory, keys);
+    if (result.status === "fail")
+      return result;
+    const stated = (part) => object2(part) && object2(part.checkpoint) ? decodeCose(part.checkpoint.cose) : undefined;
+    const parts = object2(block) ? [cose, stated(block.parent), stated(block.earlier)] : [cose];
+    for (const part of parts)
+      if (await isEarlierForm(part, keys))
+        return {
+          ...result,
+          findings: [...result.findings, EARLIER_FORM_FINDING]
+        };
+    return result;
+  }
+  async function unlabelledParentLogWitness(block, signed, cose, directory, checkpointKeys) {
+    const keys = snapshotCheckpointKeys(checkpointKeys);
     await requireCheckpointKeySupport(keys);
     if (signed === undefined || cose === undefined)
       return unverified2();
@@ -12010,6 +12511,10 @@ ${body}
     }
   }
   var pass = () => ({ status: "pass", findings: [] });
+  var withheld = (...findings) => ({
+    status: "withheld",
+    findings
+  });
   var fail2 = (...findings) => ({
     status: "fail",
     findings
@@ -12070,10 +12575,8 @@ ${body}
       if (nestedTooDeep(bundle))
         throw new RangeError(`Bundle nests more than ${MAX_NESTING_DEPTH} levels`);
       const plain = await verifyPlain(bundle, options, computations);
-      return options.strict === true ? {
-        plain,
-        strict: await strict(plain, object2(bundle) ? bundle : undefined, options, computations)
-      } : { plain };
+      const strictResult = options.strict === true ? await strict(plain, object2(bundle) ? bundle : undefined, options, computations) : undefined;
+      return await computations.attempt(() => labelEarlierForm(bundle, options, plain, strictResult), strictResult === undefined ? { plain } : { plain, strict: strictResult });
     } catch (error) {
       if (!(error instanceof RangeError))
         throw error;
@@ -12097,6 +12600,35 @@ ${body}
       } : { plain };
     }
   }
+  async function labelEarlierForm(bundle, options, plain, strictResult) {
+    const stated = object2(bundle) && object2(bundle.checkpoint) ? bundle.checkpoint.cose : undefined;
+    const unlabelled = strictResult === undefined ? { plain } : { plain, strict: strictResult };
+    if (!await isEarlierForm(decodeCose(stated), options.checkpointKeys))
+      return unlabelled;
+    const labelled = (result2) => ({
+      ...result2,
+      intervalCoverage: labelledEarlierForm(result2.intervalCoverage),
+      perRecordMembership: labelledEarlierForm(result2.perRecordMembership),
+      ...result2.historyCheckpoint === undefined ? {} : {
+        historyCheckpoint: labelledEarlierForm(result2.historyCheckpoint)
+      }
+    });
+    if (strictResult === undefined)
+      return { plain: labelled(plain) };
+    const result = labelled(strictResult);
+    const { witnesses } = result.strict;
+    return {
+      plain: labelled(plain),
+      strict: {
+        ...result,
+        strict: {
+          ...result.strict,
+          witnesses: witnesses?.status === "pass" ? labelledEarlierForm(witnesses) : witnesses,
+          claims: result.strict.claims.map((claim) => ["checkpoint", "interval_coverage", "per_record_membership"].includes(claim.name) ? labelledEarlierForm(claim) : claim)
+        }
+      }
+    };
+  }
   function malformedBundle() {
     const invalid = fail2("bundle_malformed");
     return {
@@ -12116,7 +12648,7 @@ ${body}
       plain.intervalCoverage,
       plain.perRecordMembership,
       plain.historyCheckpoint
-    ].some((claim) => claim?.status === "fail") || plain.disclosures.some((d) => d.status !== DISCLOSURE_MATCH && d.status !== "withheld") || Object.values(plain.capsuleResults).some((result) => result.findings.some((finding) => finding.severity === "error"));
+    ].some((claim) => claim?.status === "fail") || plain.disclosures.some((d) => d.status !== DISCLOSURE_MATCH && d.status !== "withheld" && d.status !== DISCLOSURE_UNCHECKED) || Object.values(plain.capsuleResults).some((result) => result.findings.some((finding) => finding.severity === "error"));
   }
   function unpassed(claim, computations) {
     const failure = computations.failure;
@@ -12230,11 +12762,17 @@ ${body}
     const records = [];
     const seen = new Set;
     const identityUncomputed = new Set, signatureUncomputed = new Set;
+    const carried = await computations.attempt(() => readRecordKeys(bundle));
     for (const record of Array.isArray(bundle.records) ? bundle.records : []) {
       if (!object2(record))
         continue;
       const id2 = capsuleIdOf(record);
-      const graded = await computations.attempt(() => verifyRecordSignature(record, options.candidateKeys));
+      let source;
+      const graded = await computations.attempt(async () => {
+        const chosen = await recordKeysFor(record, options.candidateKeys ?? [], carried?.keys ?? []);
+        source = chosen.source;
+        return verifyRecordSignature(record, chosen.keys);
+      });
       const { verdict, messages, kid } = graded ?? {
         verdict: "unchecked",
         messages: [`capsule_id=${id2}: signature not checked: computation failed`],
@@ -12249,6 +12787,7 @@ ${body}
         signature: verdict,
         keyId: typeof record.key_id === "string" ? record.key_id : null,
         ...kid === undefined ? {} : { kid },
+        ...verdict === "authored" && source !== undefined ? { keySource: source } : {},
         seq: seqs.get(id2) ?? null,
         messages
       });
@@ -12298,9 +12837,10 @@ ${body}
     ];
     if (Object.hasOwn(bundle, "disclosures")) {
       const failed4 = plain.disclosures.filter((d) => d.status !== DISCLOSURE_MATCH && d.status !== "withheld").map((d) => `${d.status}:${d.capsuleId}:${d.member}`);
+      const onlyUnchecked = plain.disclosures.every((d) => d.status === DISCLOSURE_MATCH || d.status === "withheld" || d.status === DISCLOSURE_UNCHECKED);
       claims.push({
         name: "disclosures",
-        ...failed4.length ? fail2(...failed4) : pass()
+        ...failed4.length === 0 ? pass() : onlyUnchecked ? withheld(...failed4) : fail2(...failed4)
       });
     }
     const witnesses = await computations.attempt(() => verifyWitnessReceipts(stated.witnesses, checkpoint.signed, checkpoint.cose, options.witnessDirectory), { status: "withheld", findings: [], receipts: [] });
@@ -12324,13 +12864,22 @@ ${body}
       ...historyCheckpoint === undefined ? {} : {
         historyCheckpoint: unpassed(historyCheckpoint, computations)
       },
-      ...parentWitness === null ? {} : {
-        extensions: plain.extensions.map((extension) => extension.kind === PARENT_LOG_WITNESS_KIND ? {
-          kind: PARENT_LOG_WITNESS_KIND,
-          status: parentShown.status,
-          integrityCovered: extension.integrityCovered
-        } : extension)
-      },
+      extensions: plain.extensions.map((extension) => {
+        if (parentShown !== null && extension.kind === PARENT_LOG_WITNESS_KIND)
+          return {
+            kind: PARENT_LOG_WITNESS_KIND,
+            status: parentShown.status,
+            integrityCovered: extension.integrityCovered
+          };
+        if (extension.kind === RECORD_KEYS_V1 && carried?.report?.malformedBlock === false)
+          return {
+            kind: RECORD_KEYS_V1,
+            status: "interpreted",
+            interpreter: "record-keys",
+            integrityCovered: extension.integrityCovered
+          };
+        return extension;
+      }),
       intervalCoverage: unpassed(intervalCoverage, computations),
       perRecordMembership: unpassed(perRecordMembership, computations),
       strict: {
@@ -12338,6 +12887,7 @@ ${body}
         kindOk: true,
         claims: shown2,
         witnesses: unpassed(witnesses, computations),
+        ...carried?.report === undefined ? {} : { recordKeys: carried.report },
         records: records.filter((r) => !identityUncomputed.has(r)),
         checkpointAuthenticated: authenticated,
         ...checkpoint.signed === undefined ? {} : {
@@ -12410,12 +12960,12 @@ ${body}
     const cose = decodeCose(encoded);
     if (cose === undefined)
       return { claim: fail2("checkpoint_signature_malformed") };
-    const own = new Computations;
-    const signed = await own.attempt(() => signedCheckpointFields(cose, checkpointMetadata2, checkpointKeys));
-    computations.record(own.failure);
+    const own2 = new Computations;
+    const signed = await own2.attempt(() => signedCheckpointFields(cose, checkpointMetadata2, checkpointKeys));
+    computations.record(own2.failure);
     const missing = ["log_id", "mmr_size", "root"].filter((name) => !Object.hasOwn(stated, name)).map((name) => `checkpoint_field_missing:${name}`);
     if (signed === undefined) {
-      const refusal = own.failure === undefined ? await computations.attempt(() => checkpointRefusal(cose, checkpointKeys), "no-covering-key") : "no-covering-key";
+      const refusal = own2.failure === undefined ? await computations.attempt(() => checkpointRefusal(cose, checkpointKeys), "no-covering-key") : "no-covering-key";
       const differs = Object.hasOwn(stated, "log_id") && Object.keys(certificate).length > 0 && !(Object.hasOwn(certificate, "log_id") && typeof stated.log_id === "string" && certificate.log_id === stated.log_id);
       const wrong = [
         ...differs ? ["checkpoint_field_mismatch:log_id"] : [],
@@ -12933,6 +13483,15 @@ ${body}
             capsuleId: id2,
             member,
             status: DISCLOSURE_NO_COMMITTED_DIGEST
+          });
+          continue;
+        }
+        const mark = commitmentMark(record, member);
+        if (mark !== undefined && (mark !== COMMITMENT_SALTED_PAIR || !isSaltedPair(members[member]))) {
+          findings.push({
+            capsuleId: id2,
+            member,
+            ...mark === COMMITMENT_SALTED_PAIR ? { status: DISCLOSURE_MISMATCH } : { status: DISCLOSURE_UNCHECKED, mark: shownMark(mark) }
           });
           continue;
         }
