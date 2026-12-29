@@ -746,12 +746,13 @@ function invalidDetail(idr){
 /* Whether the body was compared and differs. */
 function bodyDiffers(idr){return!!idr&&idr.ok===false&&!idr.invalid;}
 var MISMATCH_NOTE="✕ digest_mismatch, not verified evidence";
+var WRONG_FORM_NOTE="✕ disclosure_wrong_form, not verified evidence";
 var FORMAT_NOTE="– unsupported format, not checked";
 var UNCHECKED_NOTE="– capsule_id not checked, not verified evidence";
 var INVALID_NOTE="✕ not a valid record, not verified evidence";
 /* The records-table note an integrity result calls for, or null. */
 function integrityNote(idr){
-  if(idr&&idr.differs)return MISMATCH_NOTE;
+  if(idr&&idr.differs)return idr.differs.wrongForm?WRONG_FORM_NOTE:MISMATCH_NOTE;
   if(!idr||idr.ok===true)return null;
   if(idr.unsupported!=null)return FORMAT_NOTE;
   if(idr.unchecked)return UNCHECKED_NOTE;
@@ -802,7 +803,8 @@ async function compareRecord(cap,disclosures){
     var buyer=await verifyCapsuleDigests(cap.buyer_capsule,own.buyer);
     var seller=await verifyCapsuleDigests(cap.seller_capsule,own.seller);
     return{privlog:terms.privlog.concat(buyer.privlog,seller.privlog),failed:!!(terms.failed||buyer.failed||seller.failed),
-      uncommitted:(cap.terms!=null&&!isH64(cap.sealed_terms_hash)?1:0)+(buyer.uncommitted||0)+(seller.uncommitted||0)};
+      uncommitted:(cap.terms!=null&&!isH64(cap.sealed_terms_hash)?1:0)+(buyer.uncommitted||0)+(seller.uncommitted||0),
+      unknownForm:(buyer.unknownForm||0)+(seller.unknownForm||0)};
   }
   return compareDisclosed(parseAac(disclosures?{capsule:cap,disclosures:disclosures}:cap),cap,disclosures);
 }
@@ -814,8 +816,11 @@ async function compareDisclosed(g,cap,disclosures){
     de3=Object.create(null);
     envelope.disclosureFindings.forEach(function(f){de3[f.member]=f.code;});
     /* a disclosed value the record commits no digest for is never compared */
-    g.uncommitted=unsupportedFormat(cap)!==null?0:Object.keys(de3).filter(function(m){
-      return de3[m]!=="disclosure_match"&&de3[m]!=="disclosure_mismatch";}).length;
+    var codes=unsupportedFormat(cap)!==null?[]:Object.keys(de3).map(function(m){return de3[m];});
+    /* committed in a form the library does not know: no digest here speaks for it */
+    g.unknownForm=codes.filter(function(code){return code==="disclosure_unchecked";}).length;
+    g.uncommitted=codes.filter(function(code){
+      return["disclosure_match","disclosure_mismatch","disclosure_unchecked"].indexOf(code)<0;}).length;
   }catch(ex){
     /* a digest that could not be computed is not a finding about the record */
     if(AacCrypto.isComputationFailure(ex))g.failed=true;
@@ -827,13 +832,15 @@ async function compareDisclosed(g,cap,disclosures){
     if(e.withheld||e.unsupported||(!member&&e._revPayload==null))continue;
     if(member){
       if(!de3){e.uncomputed=true;continue;}
+      if(de3[member]==="disclosure_unchecked"){e.unknownForm=true;continue;}
       if(de3[member]==="disclosure_match"){e.matchOk=true;e._recomputedDigest=e.digest;continue;}
-      /* the library returns a mismatch only for a digest it computed and found
-       * different (a member whose hash failed gets no finding), so it stands; the
-       * digest shown beside it is computed here when it can be */
+      /* the library's mismatch stands: the digest differs, or the value is not in
+       * the form the record names for it, which an equal digest shows. The digest
+       * shown beside it is computed here when it can be */
       if(de3[member]==="disclosure_mismatch"){
         e.matchOk=false;
         try{e._recomputedDigest=await AacCrypto.jsonDigest(e._revPayload);}catch(ex){}
+        e.wrongForm=e._recomputedDigest===e.digest;
         continue;
       }
     }
@@ -872,12 +879,14 @@ async function checkRecordDisclosures(item,table){
     privlog:from(checks[0].privlog.filter(function(e){return!e.withheld||!shown[e.id];}),"the bundle's disclosure table")
       .concat(from(checks[1].privlog.filter(function(e){return!e.withheld;}),"the record's own envelope")),
     failed:checks.some(function(g){return g.failed;}),
-    uncommitted:checks.reduce(function(n,g){return n+(g.uncommitted||0);},0)};
+    uncommitted:checks.reduce(function(n,g){return n+(g.uncommitted||0);},0),
+    unknownForm:checks.reduce(function(n,g){return n+(g.unknownForm||0);},0)};
 }
 /* Compares each record's disclosed values once and adds what came of it to its
  * integrity result: "differs" (the first value that is not the one committed),
- * "uncommitted" (how many values have no committed digest, so were never compared) and
- * "matched" (by type, the values that matched). The body's own verdict stands
+ * "uncommitted" (how many values have no committed digest, so were never compared),
+ * "unknownForm" (how many are committed in a form this page does not know) and
+ * "matched" (by type, the values that matched, a salted pair without its salt). The body's own verdict stands
  * beside it. */
 async function compareDisclosures(records,integrity,table){
   for(var i=0;i<records.length;i++){
@@ -885,14 +894,40 @@ async function compareDisclosures(records,integrity,table){
     var idr=integrity[i],body=idr.ok;
     if(notRun(g)&&idr.ok!==false)idr={ok:null,stated:idr.stated,recomputed:null,unchecked:true,binding:idr.binding};
     var matched={};
-    g.privlog.forEach(function(e){if(e.matchOk===true)matched[e.type]={value:e._revPayload};});
+    var committed=((unwrapEnvelope(records[i]).model_attestation||{}).compute_attestation)||{};
+    g.privlog.forEach(function(e){
+      if(e.matchOk===true)matched[e.type]={value:committed[e.type+"_commitment"]==="salted-pair/1"?e._revPayload.value:e._revPayload};
+    });
     integrity[i]=Object.assign({},idr,{body:body,differs:g.privlog.filter(function(e){return e.matchOk===false;})[0]||null,
-      uncommitted:g.uncommitted||0,matched:matched});
+      uncommitted:g.uncommitted||0,unknownForm:g.unknownForm||0,matched:matched});
   }
 }
 function uncommittedDetail(n){
   return "not checked — "+(n===1?"a disclosed value has no committed digest in its record, so it was not compared":
     n+" disclosed values have no committed digest in their records, so they were not compared");
+}
+function unknownFormDetail(n){
+  return "not checked — "+(n===1?"a disclosed value is committed in a form this page does not know, so it was not compared":
+    n+" disclosed values are committed in a form this page does not know, so they were not compared");
+}
+/* What the Integrity row and the finding say of a disclosed value that failed. */
+function disclosureFailure(e){
+  var where=" · field group: "+e.ctx+" · digest "+e.digest.slice(0,8)+"…";
+  if(e.wrongForm)return{code:"disclosure_wrong_form",
+    detail:"record fails at stage disclosure_wrong_form — "+e.ctx+" matches its fingerprint but is not in the form the record names for it",
+    text:e.id+" ("+e.ctx+") hashes to the committed digest, but it is not in the form the record names for this value.",
+    meta:"failed stage: disclosure_wrong_form"+where};
+  return{code:"digest_mismatch",
+    detail:"record fails at stage digest_mismatch — "+e.ctx+" no longer matches its fingerprint",
+    text:e.id+" ("+e.ctx+") is not the value that was sealed.",
+    meta:"failed stage: digest_mismatch"+where};
+}
+/* The privacy log's status for a disclosed value. */
+function revealedStatusHtml(e){
+  return e.matchOk===true?"<span class='pl-match'>REVEALED · ✓ match</span>":
+    e.matchOk===false?"<span class='pl-mismatch'>REVEALED · ✗ "+(e.wrongForm?"not in the form the record names":"MISMATCH")+"</span>":
+    "<span class='pl-revealed'>REVEALED"+(e.unsupported?" · not checked: unsupported record format":
+      e.unknownForm?" · not checked: unknown commitment form":e.uncomputed?" · not checked":"")+"</span>";
 }
 /* The Integrity row when nothing failed: a pass only when everything was compared. */
 function unfailedIntegrityStage(records,integrity){
@@ -904,6 +939,8 @@ function unfailedIntegrityStage(records,integrity){
     " no capsule_id, so there is no fingerprint to compare"};
   var uncommitted=integrity.reduce(function(n,r){return n+(r.uncommitted||0);},0);
   if(uncommitted)return{name:"Integrity",status:"skip",detail:uncommittedDetail(uncommitted)};
+  var unknownForm=integrity.reduce(function(n,r){return n+(r.unknownForm||0);},0);
+  if(unknownForm)return{name:"Integrity",status:"skip",detail:unknownFormDetail(unknownForm)};
   return{name:"Integrity",status:"pass",detail:"every record matches its fingerprint"};
 }
 
@@ -948,6 +985,7 @@ var NOT_COUNTED={
   unchecked:["has a producer signature this page could not check","have a producer signature this page could not check"],
   mismatch:["does not match its capsule_id","do not match their capsule_id"],
   disclosure:null, /* worded in summarizeBundle */
+  wrong_form:["discloses a value that is not in the form the record names","disclose values that are not in the form their records name"],
   format:["uses a format this page does not support","use a format this page does not support"],
   invalid_record:["is not a valid record","are not valid records"],
   uncompared:["could not be compared with its capsule_id","could not be compared with their capsule_id"],
@@ -962,7 +1000,7 @@ function summarizeBundle(records,grades,integrity){
     var idr=integrity&&integrity[i];
     var group=idr&&idr.unsupported!=null?"format":grades[i]!=="signed"?grades[i]:(idr&&idr.ok!==true)?
       (lacksUsableId(unwrapEnvelope(record))?"no_id":idr.unchecked?"uncompared":idr.invalid?"invalid_record":"mismatch"):
-      idr&&idr.differs?"disclosure":null;
+      idr&&idr.differs?(idr.differs.wrongForm?"wrong_form":"disclosure"):null;
     if(!group){counted.push(record);return;}
     var id=unwrapEnvelope(record).capsule_id;
     (left[group]=left[group]||[]).push(isH64(id)?id.slice(0,16):"record "+(i+1));
@@ -1180,10 +1218,10 @@ async function verifyCapsuleId(cap){
   var errors=(class1.findings||[]).filter(function(f){return f.severity==="error";});
   var recomputed=class1.capsuleId||null;
   if(class1.ok)return{ok:true,stated:stated,recomputed:recomputed};
-  /* an uppercase capsule_id is malformed: the library does not recompute it, so
-   * the page shows what it would be, when that can be computed */
-  if(recomputed===null&&stated!==stated.toLowerCase()){
-    try{recomputed=await computeCapsuleId(c);}catch(ex){recomputed=null;}
+  /* a capsule_id in capitals is malformed, whatever the body: the page says
+   * which of the two it is, from the id the body has, when that is known */
+  if(stated!==stated.toLowerCase()){
+    if(recomputed===null)try{recomputed=await computeCapsuleId(c);}catch(ex){recomputed=null;}
     if(recomputed!==null&&recomputed===stated.toLowerCase())
       return{ok:false,stated:stated,recomputed:recomputed,invalid:"capsule_id is not lowercase hex"};
     /* the body is not the one the capitals name: a mismatch, as for lowercase */
@@ -1384,9 +1422,7 @@ function renderPrivlog(g){
   var h="<table class='pltable'><thead><tr><th>artifact</th><th>type</th><th>digest</th><th>status</th><th>payload</th><th>context</th></tr></thead><tbody>";
   g.privlog.forEach(function(e){
     var st=e.withheld?"<span class='pl-withheld'>WITHHELD</span>":
-            e.matchOk===true?"<span class='pl-match'>REVEALED · ✓ match</span>":
-            e.matchOk===false?"<span class='pl-mismatch'>REVEALED · ✗ MISMATCH</span>":
-            "<span class='pl-revealed'>REVEALED"+(e.unsupported&&!e.withheld?" · not checked: unsupported record format":e.uncomputed?" · not checked":"")+"</span>";
+            revealedStatusHtml(e);
     h+="<tr data-dig='"+safe(e.digest)+"'><td>"+safe(e.id)+"</td><td>"+safe(e.type)+(e.isKnown?"":' <em class="opaque-badge">OPAQUE</em>')+"</td>";
     h+="<td><code>"+safe(e.digest.slice(0,16))+"…</code></td><td class='pl-st'>"+st+"</td>";
     h+="<td class='pl-payload'>"+payloadCellHtml(e,e._recomputedDigest)+"</td><td class='pl-ctx'>"+safe(e.ctx)+"</td></tr>";
@@ -1941,7 +1977,12 @@ function checkWitness(w,total){
  * This states, in English, what the records say AND what they don't establish.
  * It never asserts more than the fields carry. */
 function describeBundle(capsules,partial){
-  var caps=capsules.map(drawn).filter(function(c){return c.capsule_id;});
+  var caps=capsules.map(function(record){
+    var c=drawn(record),own=unwrapEnvelope(record);
+    /* an errored record that states no effect: whether it happened is not known */
+    c.effectUnknown=(c.disposition||{}).verdict_class==="errored"&&!Object.prototype.hasOwnProperty.call(own,"effect");
+    return c;
+  }).filter(function(c){return c.capsule_id;});
   if(!caps.length)return null;
   var n=caps.length,parts=[];
 
@@ -1974,12 +2015,15 @@ function describeBundle(capsules,partial){
     : human+" of "+n+" carried a recorded human disposition.");
 
   /* Assurance is the part a reader cannot infer and most needs. */
-  var selfAtt=0,unconfirmed=0;
+  var selfAtt=0,unconfirmed=0,unknown=0;
   caps.forEach(function(c){
     var a=c.assurance||{};
     if(a.attestation_mode==="self_attested")selfAtt++;
-    if(a.effect_mode==="dispatched_unconfirmed")unconfirmed++;
+    if(c.effectUnknown)unknown++;
+    else if(a.effect_mode==="dispatched_unconfirmed")unconfirmed++;
   });
+  if(unknown)parts.push(unknown+" record"+(unknown===1?" reports":"s report")
+    +" an error and no effect — whether the action took effect is not known, and it may have happened in part.");
   if(unconfirmed)parts.push(unconfirmed+" record"+(unconfirmed===1?"":"s")+" report"+(unconfirmed===1?"s":"")
     +" the effect as dispatched but unconfirmed — the runtime says it sent the action; nothing here confirms it landed.");
   if(selfAtt===n&&n>0)parts.push("Every record"+(partial?" counted here":"")+" is self-attested: the same party took the action and wrote the record.");
@@ -2026,11 +2070,9 @@ async function evaluateRitual(capsules,witness,integrity,grades,asGiven){
         text:"This capsule's content does not hash to its stated capsule_id. The body has been altered after the id was assigned — they no longer content-address to each other.",
         meta:"failed stage: capsule_id_mismatch · stated capsule_id "+firstMismatch.stated+" · recomputed "+(firstMismatch.recomputed||"(error)")};
     }else{
-      stages.push({name:"Integrity",status:"fail",
-        detail:"record fails at stage digest_mismatch — "+firstMismatch.ctx+" no longer matches its fingerprint"});
-      finding={code:"digest_mismatch",label:"The finding",
-        text:firstMismatch.id+" ("+firstMismatch.ctx+") is not the value that was sealed.",
-        meta:"failed stage: digest_mismatch · field group: "+firstMismatch.ctx+" · digest "+firstMismatch.digest.slice(0,8)+"…"};
+      var failure=disclosureFailure(firstMismatch);
+      stages.push({name:"Integrity",status:"fail",detail:failure.detail});
+      finding={code:failure.code,label:"The finding",text:failure.text,meta:failure.meta};
     }
   }else{
     stages.push(unusable?{name:"Integrity",status:"fail",detail:unusable}:unfailedIntegrityStage(capsules,integrity));
@@ -2380,6 +2422,10 @@ function drawAnchorBanner(){
         +"<div class='anchor-fail-detail'>stated&nbsp;&nbsp;<code>"+safe(bad.stated)+"</code><br>recomputed <code>"+safe(bad.recomputed||"(could not be computed)")+"</code></div>");
       return;
     }
+    if(results.some(function(r){return r.differs&&r.differs.wrongForm;})&&!results.some(function(r){return r.differs&&!r.differs.wrongForm;})){
+      _showBanner("anchor-fail","<span class='anchor-fail'>✕ DISCLOSED VALUE NOT VALID</span> — a value disclosed for this record is not in the form the record names for it");
+      return;
+    }
     if(results.some(function(r){return r.differs;})){
       _showBanner("anchor-fail","<span class='anchor-fail'>✕ DISCLOSED VALUE MISMATCH</span> — a value disclosed for this record is not the one it committed to");
       return;
@@ -2413,6 +2459,10 @@ function drawAnchorBanner(){
     }
     if(results.some(function(r){return r.uncommitted;})){
       _showBanner("anchor-offline","<span class='anchor-offline'>In the anchor log, not fully checked here</span> — log index <code>"+safe(s.log_index)+"</code> holds the id in this address, but a value disclosed for this record has no committed digest to compare it with");
+      return;
+    }
+    if(results.some(function(r){return r.unknownForm;})){
+      _showBanner("anchor-offline","<span class='anchor-offline'>In the anchor log, not fully checked here</span> — log index <code>"+safe(s.log_index)+"</code> holds the id in this address, but a value disclosed for this record is committed in a form this page does not know");
       return;
     }
     _showBanner(_ri.cls,"<span class='"+_ri.innerCls+"'>✓ "+_ri.label+"</span> log index <code>"+safe(s.log_index)+"</code>"
@@ -3048,10 +3098,10 @@ async function verifyCapsuleId(cap){
   var errors=(class1.findings||[]).filter(function(f){return f.severity==="error";});
   var recomputed=class1.capsuleId||null;
   if(class1.ok)return{ok:true,stated:stated,recomputed:recomputed};
-  /* an uppercase capsule_id is malformed: the library does not recompute it, so
-   * the page shows what it would be, when that can be computed */
-  if(recomputed===null&&stated!==stated.toLowerCase()){
-    try{recomputed=await computeCapsuleId(c);}catch(ex){recomputed=null;}
+  /* a capsule_id in capitals is malformed, whatever the body: the page says
+   * which of the two it is, from the id the body has, when that is known */
+  if(stated!==stated.toLowerCase()){
+    if(recomputed===null)try{recomputed=await computeCapsuleId(c);}catch(ex){recomputed=null;}
     if(recomputed!==null&&recomputed===stated.toLowerCase())
       return{ok:false,stated:stated,recomputed:recomputed,invalid:"capsule_id is not lowercase hex"};
     /* the body is not the one the capitals name: a mismatch, as for lowercase */
@@ -3326,14 +3376,16 @@ async function checkCompletenessUnguarded(bundle){
      * authenticate the checkpoint (the signature check is the "Signed
      * checkpoint" row below): never "verified" on that alone. */
     var unsigned=(interval.findings||[]).concat(members.findings||[]).indexOf("checkpoint_unverified")>=0;
+    var earlier=(interval.findings||[]).concat(members.findings||[]).indexOf("checkpoint_earlier_form")>=0?
+      "; the checkpoint is in the earlier form of draft -01, so it is not verified under the current checkpoint format":"";
     var all=[graph,interval,members];
     var passed=all.every(function(c){return c.status==="pass";});
     if(passed&&unsigned)
       return{status:"skip",detail:"the checkpoint signature is not verified by this check: the records match the checkpoint's root, "+
-        "and whether that checkpoint is genuinely signed is checked under Signed checkpoint · Witness"};
+        "and whether that checkpoint is genuinely signed is checked under Signed checkpoint · Witness"+earlier};
     if(passed)
       return{status:"pass",detail:"interval endpoints verified — graph closure and per-record membership are independently verified; "+
-        "the checkpoint signature verifies under the key the checkpoint names, and who holds that key is checked under Signed checkpoint · Witness"};
+        "the checkpoint signature verifies under the key the checkpoint names, and who holds that key is checked under Signed checkpoint · Witness"+earlier};
     if(!all.some(function(c){return c.status==="fail";}))
       return{status:"skip",detail:"completeness evidence withheld — "+
         [["graph closure",graph],["interval coverage",interval],["per-record membership",members]]
@@ -3430,7 +3482,12 @@ async function crossCheckSelfReport(bundle,records,integrity,grades){
  * This states, in English, what the records say AND what they don't establish.
  * It never asserts more than the fields carry. */
 function describeBundle(capsules,partial){
-  var caps=capsules.map(drawn).filter(function(c){return c.capsule_id;});
+  var caps=capsules.map(function(record){
+    var c=drawn(record),own=unwrapEnvelope(record);
+    /* an errored record that states no effect: whether it happened is not known */
+    c.effectUnknown=(c.disposition||{}).verdict_class==="errored"&&!Object.prototype.hasOwnProperty.call(own,"effect");
+    return c;
+  }).filter(function(c){return c.capsule_id;});
   if(!caps.length)return null;
   var n=caps.length,parts=[];
 
@@ -3463,12 +3520,15 @@ function describeBundle(capsules,partial){
     : human+" of "+n+" carried a recorded human disposition.");
 
   /* Assurance is the part a reader cannot infer and most needs. */
-  var selfAtt=0,unconfirmed=0;
+  var selfAtt=0,unconfirmed=0,unknown=0;
   caps.forEach(function(c){
     var a=c.assurance||{};
     if(a.attestation_mode==="self_attested")selfAtt++;
-    if(a.effect_mode==="dispatched_unconfirmed")unconfirmed++;
+    if(c.effectUnknown)unknown++;
+    else if(a.effect_mode==="dispatched_unconfirmed")unconfirmed++;
   });
+  if(unknown)parts.push(unknown+" record"+(unknown===1?" reports":"s report")
+    +" an error and no effect — whether the action took effect is not known, and it may have happened in part.");
   if(unconfirmed)parts.push(unconfirmed+" record"+(unconfirmed===1?"":"s")+" report"+(unconfirmed===1?"s":"")
     +" the effect as dispatched but unconfirmed — the runtime says it sent the action; nothing here confirms it landed.");
   if(selfAtt===n&&n>0)parts.push("Every record"+(partial?" counted here":"")+" is self-attested: the same party took the action and wrote the record.");
@@ -3516,11 +3576,9 @@ async function evaluateBundleRitual(records,completeness,crossCheck,integrity,di
         text:"This capsule's content does not hash to its stated capsule_id. The body has been altered after the id was assigned — they no longer content-address to each other.",
         meta:"failed stage: capsule_id_mismatch · stated capsule_id "+firstMismatch.stated+" · recomputed "+(firstMismatch.recomputed||"(error)")};
     }else{
-      stages.push({name:"Integrity",status:"fail",
-        detail:"record fails at stage digest_mismatch — "+firstMismatch.ctx+" no longer matches its fingerprint"});
-      finding={label:"The finding",
-        text:firstMismatch.id+" ("+firstMismatch.ctx+") is not the value that was sealed.",
-        meta:"failed stage: digest_mismatch · field group: "+firstMismatch.ctx+" · digest "+firstMismatch.digest.slice(0,8)+"…"};
+      var failure=disclosureFailure(firstMismatch);
+      stages.push({name:"Integrity",status:"fail",detail:failure.detail});
+      finding={label:"The finding",text:failure.text,meta:failure.meta};
     }
   }else{
     stages.push(unusable?{name:"Integrity",status:"fail",detail:unusable}:unfailedIntegrityStage(records,integrity));
@@ -3633,9 +3691,7 @@ function renderPrivlog(rows){
   rows.forEach(function(r,idx){
     var e=r.entry;
     var st=e.withheld?"<span class='pl-withheld'>WITHHELD</span>":
-            e.matchOk===true?"<span class='pl-match'>REVEALED · ✓ match</span>":
-            e.matchOk===false?"<span class='pl-mismatch'>REVEALED · ✗ MISMATCH</span>":
-            "<span class='pl-revealed'>REVEALED"+(e.unsupported?" · not checked: unsupported record format":e.uncomputed?" · not checked":"")+"</span>";
+            revealedStatusHtml(e);
     h+="<tr data-idx='"+idx+"' data-dig='"+safe(e.digest)+"'><td>"+(r.record_index+1)+"</td><td>"+safe(e.id)+"</td>"+
       "<td>"+safe(e.type)+(e.isKnown?"":' <em class="opaque-badge">OPAQUE</em>')+"</td>"+
       "<td><code>"+safe(e.digest.slice(0,16))+"…</code></td><td class='pl-st'>"+st+"</td>"+

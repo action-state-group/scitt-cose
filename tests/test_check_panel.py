@@ -10,6 +10,7 @@ import json
 from pathlib import Path
 
 import pytest
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from test_unsigned_records import (  # noqa: F401
     HOSTED,
     SIGNED,
@@ -883,6 +884,105 @@ def test_the_records_tree_classifies_only_from_a_matching_disclosure(tmp_path):
         page = _open(tmp_path, HOSTED, ids=[*DETAIL_IDS, "parseErr"], bundle=bundle)
         assert page["parseErr"] == ""
         assert f"rt-{expected}" in page["recordsTableContent"]
+
+
+
+# ---------- what the library says beyond a match or a mismatch ----------
+
+SALTED = {"salt": "ab" * 16, "value": PAYLOAD}
+
+
+def _digest(value):
+    return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+def _salted(value, mark="salted-pair/1"):
+    return _committing(agent_input_digest=_digest(value), agent_input_commitment=mark)
+
+
+def _signed_as_errored(**effect):
+    """A signed record of an action that errored, with the effect given or none."""
+    key = Ed25519PrivateKey.from_private_bytes(b"\x01" * 32)
+    public = key.public_key().public_bytes_raw()
+    record = {k: v for k, v in SIGNED.items() if k not in ("signature", "key_id")}
+    record.update(disposition={"decision": "accept", "verdict_class": "errored", "approver": "policy",
+                               "human_disposed": False},
+                  assurance={**SIGNED["assurance"], "effect_mode": "dispatched_unconfirmed"}, **effect)
+    record["capsule_id"] = _capsule_id(record)
+    protected = (b"\xa3\x03\x78\x23application/agent-action-capsule-id\x04\x58\x20" + public + b"\x01\x27")
+    payload = bytes.fromhex(record["capsule_id"])
+    signed = b"\x84\x6aSignature1\x58" + bytes([len(protected)]) + protected + b"\x40\x58\x20" + payload
+    record["signature"] = (b"\xd2\x84\x58" + bytes([len(protected)]) + protected + b"\xa0\x58\x20" + payload
+                           + b"\x58\x40" + key.sign(signed)).hex()
+    record["key_id"] = public.hex()
+    return record
+
+
+@pytest.mark.parametrize("sent", [SALTED, "another payload"], ids=["same-digest", "another-digest"])
+def test_a_commitment_form_the_page_does_not_know_is_not_checked(tmp_path, sent):
+    record = _salted(SALTED, mark="future/1")
+    for page in _both(tmp_path, record, {"agent_input": sent}):
+        assert _row(page, "Integrity") == (
+            "skip", "not checked — a disclosed value is committed in a form this page does not know, "
+                    "so it was not compared")
+        assert "not checked: unknown commitment form" in page["privlogContent"]
+        assert "✓ match" not in page["privlogContent"] and "MISMATCH" not in page["privlogContent"]
+    page = _open(tmp_path, CAPSULE, ids=DETAIL_IDS, capsuleId=record["capsule_id"],
+                 fragment={"capsule": record, "disclosures": {"agent_input": sent}}, steps=[{"anchor": ANCHORED}])
+    assert GREEN not in page["anchorBanner"] and "a form this page does not know" in page["anchorBanner"]
+
+
+def test_a_salted_pair_matches(tmp_path):
+    for page in _both(tmp_path, _salted(SALTED), {"agent_input": SALTED}):
+        assert _row(page, "Integrity")[0] == "pass"
+        assert "REVEALED · ✓ match" in page["privlogContent"]
+
+
+def test_a_value_not_in_the_form_the_record_names_fails_without_a_digest_claim(tmp_path):
+    record = _salted({})
+    for page in _both(tmp_path, record, {"agent_input": {}}):
+        status, detail = _row(page, "Integrity")
+        assert status == "fail" and "is not in the form the record names for it" in detail, detail
+        assert "✗ not in the form the record names" in page["privlogContent"]
+        shown = page["ritualMount"] + page["recordsTableContent"] + page["privlogContent"]
+        assert "disclosure_wrong_form" in shown
+        assert "digest_mismatch" not in shown and "MISMATCH" not in shown and "✓ verifies" not in shown
+    page = _open(tmp_path, CAPSULE, ids=DETAIL_IDS, capsuleId=record["capsule_id"],
+                 fragment={"capsule": record, "disclosures": {"agent_input": {}}}, steps=[{"anchor": ANCHORED}])
+    assert "DISCLOSED VALUE NOT VALID" in page["anchorBanner"] and GREEN not in page["anchorBanner"]
+
+
+def test_a_salted_pair_that_differs_is_a_digest_mismatch(tmp_path):
+    for page in _both(tmp_path, _salted(SALTED), {"agent_input": {**SALTED, "value": "another payload"}}):
+        status, detail = _row(page, "Integrity")
+        assert status == "fail" and "digest_mismatch" in detail, detail
+
+
+def test_the_records_tree_reads_the_value_inside_a_salted_pair(tmp_path):
+    pair = {"salt": "ab" * 16, "value": {"spec_version": "evaluation-report/v1"}}
+    record = _salted(pair)
+    bundle = {**_bundle(record), "root": record["capsule_id"],
+              "disclosures": {record["capsule_id"]: {"agent_input": pair}}}
+    page = _open(tmp_path, HOSTED, ids=DETAIL_IDS, bundle=bundle)
+    assert "rt-report" in page["recordsTableContent"]
+
+
+def test_a_checkpoint_in_the_earlier_form_is_named_so(tmp_path):
+    status, detail = _row(_open(tmp_path, HOSTED, bundle=_bundle(SIGNED)), "Range membership")
+    assert status == "pass"
+    assert "earlier form of draft -01, so it is not verified under the current checkpoint format" in detail
+
+
+def test_the_summary_says_an_errored_records_effect_is_unknown(tmp_path):
+    silent = _signed_as_errored()
+    stated = _signed_as_errored(effect={"status": "dispatched_unconfirmed", "type": "test.effect",
+                                         "effect_attestation": "runtime_claimed"})
+    for record, known in ((silent, False), (stated, True)):
+        for scripts, op in _both_pages(record):
+            page = _open(tmp_path, scripts, **op)
+            assert "This record is not counted" not in page["ritualMount"], page["ritualMount"]
+            assert ("whether the action took effect is not known" in page["ritualMount"]) is not known
+            assert ("the runtime says it sent the action" in page["ritualMount"]) is known
 
 
 # ---------- a malformed field never refuses the bundle (issue #171) ----------
