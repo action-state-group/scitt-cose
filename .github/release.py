@@ -9,8 +9,14 @@ Each repository lists the packages it publishes in ``.github/releases.json``::
 
 ``kind`` is ``python`` (pyproject.toml), ``npm`` (package.json, plus the
 sibling package-lock.json) or ``cargo`` (Cargo.toml, plus the ``lockfile``
-the entry names). A crate's bump also updates its entry in the other cargo
-entries' lockfiles, where another crate depends on it by path. A package
+the entry names). A ``python`` entry may also list ``"dependents"``, other
+pyproject.toml paths whose ``project.dependencies`` bound this package as
+``name>=floor,<ceiling``; its bump raises that ceiling, keeping the floor, to
+the first minor (0.x) or major version above the new one, unless the bound
+already admits it, and fails if a dependent has no such single requirement.
+Without ``dependents`` a bump changes only the entry's own manifest.
+A crate's bump also updates its entry in the other cargo entries'
+lockfiles, where another crate depends on it by path. A package
 releases under ``tag_prefix + version``.
 
 Commands:
@@ -107,6 +113,68 @@ def replace_toml_version(text: str, table: str, old: str, new: str) -> str:
     return text[: header.end()] + body + text[stop:]
 
 
+_NAME = re.compile(r"[A-Za-z0-9._-]+")
+
+
+def _normalize(name: str) -> str:
+    return re.sub(r"[-_.]+", "-", name).lower()
+
+
+def _release_tuple(version: str) -> tuple[int, ...]:
+    parts = [int(part) for part in version.split(".")]
+    while len(parts) < 3:  # 0.19 and 0.19.0 are the same version
+        parts.append(0)
+    return tuple(parts)
+
+
+def widen_dependent(text: str, name: str, new: str, where: str) -> str:
+    """Raise the upper bound on ``name`` in a pyproject's dependencies to admit ``new``.
+
+    Supports exactly one requirement of the form ``name>=floor,<ceiling``
+    (clauses in any order); anything else fails, so a bound this cannot
+    reason about is never silently skipped. Returns the text unchanged when
+    the ceiling already admits ``new``; otherwise only the ceiling changes.
+    """
+    dependencies = tomllib.loads(text).get("project", {}).get("dependencies")
+    if not isinstance(dependencies, list):
+        raise ValueError(f"{where} has no project.dependencies list")
+    found = []
+    for dep in dependencies:
+        match = _NAME.match(dep) if isinstance(dep, str) else None
+        if match and _normalize(match.group()) == _normalize(name):
+            found.append((dep, dep[match.end():]))
+    if len(found) != 1:
+        raise ValueError(f"{where} must list {name} exactly once in project.dependencies; found {len(found)}")
+    requirement, spec = found[0]
+    clauses = [c.strip() for c in spec.split(",")]
+    if not all(re.fullmatch(r"(>=|<)[0-9]+(\.[0-9]+)*", c) for c in clauses):
+        raise ValueError(f"{where}: cannot widen {requirement!r}; expected {name}>=floor,<ceiling")
+    ceilings = [c for c in clauses if c.startswith("<")]
+    if len(ceilings) != 1 or sum(c.startswith(">=") for c in clauses) != 1:
+        raise ValueError(f"{where}: cannot widen {requirement!r}; expected one >= floor and one < ceiling")
+    if _release_tuple(new) < _release_tuple(ceilings[0][1:]):
+        return text
+    major, minor, _ = _release_tuple(new)
+    widened = f"0.{minor + 1}" if major == 0 else f"{major + 1}"
+    # Rewrite inside [project] only: the same string under another table is not ours.
+    header = re.search(r"^\[project\][ \t]*$", text, re.MULTILINE)
+    if header is None:
+        raise ValueError(f"{where} has no [project] table")
+    end = re.search(r"^\[", text[header.end():], re.MULTILINE)
+    stop = header.end() + end.start() if end else len(text)
+    body = text[header.end():stop]
+    if body.count(f'"{requirement}"') != 1:
+        raise ValueError(f"{where}: {requirement!r} must appear exactly once in [project]")
+    widened_requirement = requirement.replace(ceilings[0], f"<{widened}")
+    body = body.replace(f'"{requirement}"', f'"{widened_requirement}"')
+    result = text[: header.end()] + body + text[stop:]
+    # A requirement quoted another way (single quotes) beside a comment that
+    # repeats it would rewrite the comment only; prove the parsed list moved.
+    if widened_requirement not in tomllib.loads(result)["project"]["dependencies"]:
+        raise ValueError(f"{where}: could not rewrite {requirement!r} in project.dependencies")
+    return result
+
+
 def write_json(path: Path, data: dict) -> None:
     path.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n")
 
@@ -116,6 +184,8 @@ def bump(repo: Path, entry: dict, kind_bump: str, config: dict | None = None) ->
     manifest = repo / entry["manifest"]
     current = read_version(kind, manifest.read_text())
     new = next_version(kind, current, kind_bump)
+    if kind != "python" and entry.get("dependents"):
+        raise ValueError("dependents are supported for python entries only")
     if kind == "npm":
         data = json.loads(manifest.read_text())
         data["version"] = new
@@ -127,11 +197,27 @@ def bump(repo: Path, entry: dict, kind_bump: str, config: dict | None = None) ->
             lock["packages"][""]["version"] = new
             write_json(lock_path, lock)
         return new
-    manifest.write_text(replace_toml_version(manifest.read_text(), TABLE[kind], current, new))
+    writes = {manifest: replace_toml_version(manifest.read_text(), TABLE[kind], current, new)}
+    if kind == "python":
+        # Every dependent is validated before any file is written, so a failure
+        # leaves the tree untouched and a retry does not bump twice.
+        name = tomllib.loads(writes[manifest])["project"]["name"]
+        for dependent in entry.get("dependents", []):
+            path = repo / dependent
+            before = path.read_text()
+            after = widen_dependent(before, name, new, dependent)
+            if after != before:
+                writes[path] = after
+    for path, text in writes.items():
+        path.write_text(text)
     if kind == "cargo":
         name = tomllib.loads(manifest.read_text())["package"]["name"]
+        # A standalone_lockfile belongs to a separate workspace that depends on the
+        # registry release of a crate of this name (the old-name notice crates, #1072):
+        # another crate's bump must not rewrite its registry pins.
         others = {e["lockfile"] for e in (config or {}).values()
-                  if e["kind"] == "cargo" and e.get("lockfile") and e is not entry}
+                  if e["kind"] == "cargo" and e.get("lockfile") and e is not entry
+                  and not e.get("standalone_lockfile")}
         if entry.get("lockfile"):
             if not replace_lock_version(repo / entry["lockfile"], name, current, new):
                 raise ValueError(f"{entry['lockfile']} has no {name} {current} entry")
