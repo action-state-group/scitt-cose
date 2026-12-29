@@ -831,7 +831,7 @@ async function compareDisclosed(g,cap,disclosures){
     if(e.withheld||e.unsupported||(!member&&e._revPayload==null))continue;
     if(member){
       if(!de3){e.uncomputed=true;continue;}
-      if(de3[member]==="disclosure_unchecked"){e.unknownForm=true;e.ctx="payload carried in fragment; not compared";continue;}
+      if(de3[member]==="disclosure_unchecked"){e.unknownForm=true;continue;}
       if(de3[member]==="disclosure_match"){e.matchOk=true;e._recomputedDigest=e.digest;continue;}
       /* the library's mismatch stands: the digest differs, or the value is not in
        * the form the record names for it. Which of the two, for a record that
@@ -856,6 +856,11 @@ async function compareDisclosed(g,cap,disclosures){
       e.uncomputed=true;console.error("digest not computed",ex);
     }
   }
+  /* the context says what was done with a carried payload, from what came of it */
+  g.privlog.forEach(function(e){
+    if(e.withheld||e.matchOk===null||(e.type!=="agent_input"&&e.type!=="agent_output"))return;
+    e.ctx="payload carried in fragment; "+(e.fault==="unknown"?"its digest could not be computed here":"recomputed against committed digest");
+  });
   return g;
 }
 function hasCanonicalForm(value){
@@ -1353,7 +1358,7 @@ function readAac(data){
     var ma=cap.model_attestation||{},ca=ma.compute_attestation||{},subj=ca.subject_digest||"";
     if(isH64(subj)){addArt(subj,"subject","subject",p+"compute_attestation.subject_digest");addEdge(capId,subj,"attests_over");}
     var _actxW=p+"compute_attestation — payload not carried in the record";
-    var _actxR="payload carried in fragment; recomputed against committed digest";
+    var _actxR="payload carried in fragment; not compared"; /* until compareDisclosed says otherwise */
     var other=unsupportedFormat(cap)!==null,first=privlog.length;
     var ai=ca.agent_input_digest||"",aiPre=disclosures.agent_input,aiRev=Object.prototype.hasOwnProperty.call(disclosures,"agent_input");
     if(isH64(ai)&&(addN(ai,"agent_input","agent input "+sh(ai),!aiRev,aiRev?aiPre:null)||aiRev)){
@@ -3159,7 +3164,7 @@ function readAac(data){
     var ma=cap.model_attestation||{},ca=ma.compute_attestation||{},subj=ca.subject_digest||"";
     if(isH64(subj)){addArt(subj,"subject","subject",p+"compute_attestation.subject_digest");addEdge(capId,subj,"attests_over");}
     var _actxW=p+"compute_attestation — payload not carried in the record";
-    var _actxR="payload carried in fragment; recomputed against committed digest";
+    var _actxR="payload carried in fragment; not compared"; /* until compareDisclosed says otherwise */
     var other=unsupportedFormat(cap)!==null,first=privlog.length;
     var ai=ca.agent_input_digest||"",aiPre=disclosures.agent_input,aiRev=Object.prototype.hasOwnProperty.call(disclosures,"agent_input");
     if(isH64(ai)&&(addN(ai,"agent_input","agent input "+sh(ai),!aiRev,aiRev?aiPre:null)||aiRev)){

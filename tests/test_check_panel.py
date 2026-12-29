@@ -962,10 +962,23 @@ def test_a_refused_value_whose_digest_fails_here_is_not_called_a_mismatch(tmp_pa
         shown = page["ritualMount"] + page["privlogContent"]
         assert "digest_mismatch" not in shown and "MISMATCH" not in shown
         assert "rec-altered" in page["ritualMount"]
+        for place in (page["privlogContent"], page["ritualMount"]):
+            assert not ("not verify" in place and "recomputed against" in place), place
         # the panel and the privacy log each compute the digest once
         seen |= {place for place, text in (("privlogContent", "✗ does not verify"), ("ritualMount", "disclosure_invalid"))
                  if text in page[place]}
     assert seen == {"privlogContent", "ritualMount"}
+
+
+def test_the_context_claims_a_comparison_only_where_one_was_made(tmp_path):
+    old = {**_salted(SALTED), "format_version": "2"}
+    for page in _both(tmp_path, old, {"agent_input": SALTED}):
+        assert "unsupported record format" in page["privlogContent"]
+        assert "not compared" in page["privlogContent"] and "recomputed against" not in page["privlogContent"]
+    record = _salted(SALTED)
+    page = _open(tmp_path, CAPSULE, ids=DETAIL_IDS, noSubtle=True,
+                 fragment={"capsule": record, "disclosures": {"agent_input": SALTED}})
+    assert "not compared" in page["privlogContent"] and "recomputed against" not in page["privlogContent"]
 
 
 def test_a_salted_pair_that_differs_is_a_digest_mismatch(tmp_path):
