@@ -299,6 +299,28 @@ def test_a_record_whose_key_this_page_lacks_is_not_checked(tmp_path):
     assert json.loads(out) == ["unchecked", "invalid", "unchecked"]
 
 
+def test_the_signature_follows_the_digest_algorithm_the_record_declares(tmp_path):
+    """The shared record vectors, graded by the page's own code and library. The
+    page reads SHA-256 records: any other declaration has no valid signature."""
+    cases = json.loads((HERE / "fixtures" / "record-signature-vectors.json").read_text())["cases"]
+    assert len(cases) == 18
+    script = (
+        "const vm=require('vm');const [library,records]=JSON.parse(require('fs').readFileSync(0,'utf8'));"
+        "vm.runInThisContext(library);"
+        "const grade=vm.runInThisContext('(function(){function unwrapEnvelope(c){return c}'+process.argv[1]"
+        "+';return gradeProducerSignatures})()');"
+        "grade(records).then(g=>console.log(JSON.stringify(g)))"
+    )
+    out = subprocess.run(
+        ["node", "-e", script, SIGNATURE_JS], input=json.dumps([AAC_CRYPTO_JS, [case["record"] for case in cases]]),
+        capture_output=True, text=True, check=True,
+    ).stdout
+    words = {"authored": "signed", "unclaimed": "unsigned", "invalid": "invalid"}
+    assert dict(zip([case["name"] for case in cases], json.loads(out))) == {
+        case["name"]: words[case["verdict"]] for case in cases
+    }
+
+
 def test_a_failed_computation_is_flagged_apart_from_an_unreadable_signature(tmp_path):
     """A record whose digest could not be computed is "unchecked" and flagged, so
     the cross-check never counts it as compared; an unreadable one is only
