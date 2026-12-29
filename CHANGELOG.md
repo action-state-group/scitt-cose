@@ -11,11 +11,10 @@ viewer is deployed from.
 
 ### Changed
 
-- **Hosted viewer: a record's signature is checked under the digest algorithm the
-  record declares.** The page now carries agent-action-capsule 0.29.0 and
-  checkpointed-local-log 0.18.0. It reads SHA-256 records; a record that declares
-  a `digest_alg` has no valid signature here and is shown so
-  (capsule-evidence#1452).
+- **Hosted viewer: a record that declares a `digest_alg` has no valid signature
+  here, and the page says so.** The page reads SHA-256 records, which declare
+  none. It now carries agent-action-capsule 0.29.0 and checkpointed-local-log
+  0.18.0 (capsule-evidence#1452).
 - **Hosted viewer: what the page says with the new library.** A disclosed value
   committed in a form the page does not know is "not checked"; one that is not in
   the form its record names fails under that reason; an evaluation report
