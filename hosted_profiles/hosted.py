@@ -746,13 +746,12 @@ function invalidDetail(idr){
 /* Whether the body was compared and differs. */
 function bodyDiffers(idr){return!!idr&&idr.ok===false&&!idr.invalid;}
 var MISMATCH_NOTE="✕ digest_mismatch, not verified evidence";
-var WRONG_FORM_NOTE="✕ disclosure_wrong_form, not verified evidence";
 var FORMAT_NOTE="– unsupported format, not checked";
 var UNCHECKED_NOTE="– capsule_id not checked, not verified evidence";
 var INVALID_NOTE="✕ not a valid record, not verified evidence";
 /* The records-table note an integrity result calls for, or null. */
 function integrityNote(idr){
-  if(idr&&idr.differs)return idr.differs.wrongForm?WRONG_FORM_NOTE:MISMATCH_NOTE;
+  if(idr&&idr.differs)return "✕ "+faultOf(idr.differs).code+", not verified evidence";
   if(!idr||idr.ok===true)return null;
   if(idr.unsupported!=null)return FORMAT_NOTE;
   if(idr.unchecked)return UNCHECKED_NOTE;
@@ -832,15 +831,17 @@ async function compareDisclosed(g,cap,disclosures){
     if(e.withheld||e.unsupported||(!member&&e._revPayload==null))continue;
     if(member){
       if(!de3){e.uncomputed=true;continue;}
-      if(de3[member]==="disclosure_unchecked"){e.unknownForm=true;continue;}
+      if(de3[member]==="disclosure_unchecked"){e.unknownForm=true;e.ctx="payload carried in fragment; not compared";continue;}
       if(de3[member]==="disclosure_match"){e.matchOk=true;e._recomputedDigest=e.digest;continue;}
       /* the library's mismatch stands: the digest differs, or the value is not in
-       * the form the record names for it, which an equal digest shows. The digest
-       * shown beside it is computed here when it can be */
+       * the form the record names for it. Which of the two, for a record that
+       * names a form, only a digest computed here can say */
       if(de3[member]==="disclosure_mismatch"){
         e.matchOk=false;
         try{e._recomputedDigest=await AacCrypto.jsonDigest(e._revPayload);}catch(ex){}
-        e.wrongForm=e._recomputedDigest===e.digest;
+        var names=((cap.model_attestation||{}).compute_attestation||{})[member+"_commitment"]!==undefined;
+        e.fault=e._recomputedDigest===e.digest?"form":
+          names&&e._recomputedDigest===undefined&&hasCanonicalForm(e._revPayload)?"unknown":"digest";
         continue;
       }
     }
@@ -910,22 +911,29 @@ function unknownFormDetail(n){
   return "not checked — "+(n===1?"a disclosed value is committed in a form this page does not know, so it was not compared":
     n+" disclosed values are committed in a form this page does not know, so they were not compared");
 }
+/* Why a disclosed value failed, and what each place of the page says of it. */
+var DISCLOSURE_FAULTS={
+  digest:{code:"digest_mismatch",row:"no longer matches its fingerprint",text:"is not the value that was sealed.",status:"MISMATCH",
+    banner:"DISCLOSED VALUE MISMATCH</span> — a value disclosed for this record is not the one it committed to"},
+  form:{code:"disclosure_wrong_form",row:"matches its fingerprint but is not in the form the record names for it",
+    text:"hashes to the committed digest, but it is not in the form the record names for this value.",status:"not in the form the record names",
+    banner:"DISCLOSED VALUE NOT VALID</span> — a value disclosed for this record is not in the form the record names for it"},
+  unknown:{code:"disclosure_invalid",row:"does not verify against the record's commitment",
+    text:"does not verify against the record's commitment. Its digest could not be computed here, so this page cannot say why.",status:"does not verify",
+    banner:"DISCLOSED VALUE NOT VALID</span> — a value disclosed for this record does not verify against the record's commitment"}
+};
+function faultOf(e){return DISCLOSURE_FAULTS[e.fault||"digest"];}
 /* What the Integrity row and the finding say of a disclosed value that failed. */
 function disclosureFailure(e){
-  var where=" · field group: "+e.ctx+" · digest "+e.digest.slice(0,8)+"…";
-  if(e.wrongForm)return{code:"disclosure_wrong_form",
-    detail:"record fails at stage disclosure_wrong_form — "+e.ctx+" matches its fingerprint but is not in the form the record names for it",
-    text:e.id+" ("+e.ctx+") hashes to the committed digest, but it is not in the form the record names for this value.",
-    meta:"failed stage: disclosure_wrong_form"+where};
-  return{code:"digest_mismatch",
-    detail:"record fails at stage digest_mismatch — "+e.ctx+" no longer matches its fingerprint",
-    text:e.id+" ("+e.ctx+") is not the value that was sealed.",
-    meta:"failed stage: digest_mismatch"+where};
+  var fault=faultOf(e);
+  return{code:fault.code,detail:"record fails at stage "+fault.code+" — "+e.ctx+" "+fault.row,
+    text:e.id+" ("+e.ctx+") "+fault.text,
+    meta:"failed stage: "+fault.code+" · field group: "+e.ctx+" · digest "+e.digest.slice(0,8)+"…"};
 }
 /* The privacy log's status for a disclosed value. */
 function revealedStatusHtml(e){
   return e.matchOk===true?"<span class='pl-match'>REVEALED · ✓ match</span>":
-    e.matchOk===false?"<span class='pl-mismatch'>REVEALED · ✗ "+(e.wrongForm?"not in the form the record names":"MISMATCH")+"</span>":
+    e.matchOk===false?"<span class='pl-mismatch'>REVEALED · ✗ "+faultOf(e).status+"</span>":
     "<span class='pl-revealed'>REVEALED"+(e.unsupported?" · not checked: unsupported record format":
       e.unknownForm?" · not checked: unknown commitment form":e.uncomputed?" · not checked":"")+"</span>";
 }
@@ -986,6 +994,7 @@ var NOT_COUNTED={
   mismatch:["does not match its capsule_id","do not match their capsule_id"],
   disclosure:null, /* worded in summarizeBundle */
   wrong_form:["discloses a value that is not in the form the record names","disclose values that are not in the form their records name"],
+  unverified_value:["discloses a value that does not verify against its commitment","disclose values that do not verify against their commitments"],
   format:["uses a format this page does not support","use a format this page does not support"],
   invalid_record:["is not a valid record","are not valid records"],
   uncompared:["could not be compared with its capsule_id","could not be compared with their capsule_id"],
@@ -1000,7 +1009,7 @@ function summarizeBundle(records,grades,integrity){
     var idr=integrity&&integrity[i];
     var group=idr&&idr.unsupported!=null?"format":grades[i]!=="signed"?grades[i]:(idr&&idr.ok!==true)?
       (lacksUsableId(unwrapEnvelope(record))?"no_id":idr.unchecked?"uncompared":idr.invalid?"invalid_record":"mismatch"):
-      idr&&idr.differs?(idr.differs.wrongForm?"wrong_form":"disclosure"):null;
+      idr&&idr.differs?{form:"wrong_form",unknown:"unverified_value"}[idr.differs.fault]||"disclosure":null;
     if(!group){counted.push(record);return;}
     var id=unwrapEnvelope(record).capsule_id;
     (left[group]=left[group]||[]).push(isH64(id)?id.slice(0,16):"record "+(i+1));
@@ -2190,7 +2199,7 @@ async function renderRitual(bundle,witness){
     }
     var n=notes[i],s=_capSummary(cap),idr=integrity&&integrity[i];
     var own=integrityNote(idr);
-    var altered=own===MISMATCH_NOTE||own===INVALID_NOTE;
+    var altered=own===MISMATCH_NOTE||own===INVALID_NOTE||!!(idr&&idr.differs);
     var noteText=lacksUsableId(unwrapEnvelope(cap))?NO_ID_NOTE:own||rowNote(grades[i],n.citesAltered);
     rh+="<tr class='rec-row"+(altered?" rec-altered":(n.citesAltered?" rec-flagged":""))+"'>"
       +"<td>"+(i+1)+"</td><td><code>"+safe(s.capsule_id.slice(0,12))+"…</code> "+safe(s.action_type)+"</td>"
@@ -2422,12 +2431,9 @@ function drawAnchorBanner(){
         +"<div class='anchor-fail-detail'>stated&nbsp;&nbsp;<code>"+safe(bad.stated)+"</code><br>recomputed <code>"+safe(bad.recomputed||"(could not be computed)")+"</code></div>");
       return;
     }
-    if(results.some(function(r){return r.differs&&r.differs.wrongForm;})&&!results.some(function(r){return r.differs&&!r.differs.wrongForm;})){
-      _showBanner("anchor-fail","<span class='anchor-fail'>✕ DISCLOSED VALUE NOT VALID</span> — a value disclosed for this record is not in the form the record names for it");
-      return;
-    }
-    if(results.some(function(r){return r.differs;})){
-      _showBanner("anchor-fail","<span class='anchor-fail'>✕ DISCLOSED VALUE MISMATCH</span> — a value disclosed for this record is not the one it committed to");
+    var differing=results.filter(function(r){return r.differs;})[0];
+    if(differing){
+      _showBanner("anchor-fail","<span class='anchor-fail'>✕ "+faultOf(differing.differs).banner);
       return;
     }
     var other=results.filter(function(r){return r.unsupported!=null;})[0];
@@ -3390,7 +3396,7 @@ async function checkCompletenessUnguarded(bundle){
       return{status:"skip",detail:"completeness evidence withheld — "+
         [["graph closure",graph],["interval coverage",interval],["per-record membership",members]]
           .filter(function(c){return c[1].status!=="pass";}).map(function(c){return c[0];}).join(", ")+
-        ": not cryptographically proven here"};
+        ": not cryptographically proven here"+earlier};
     return{status:"fail",detail:"evidence-bundle completeness verification failed: "+[].concat(graph.findings||[],interval.findings||[],members.findings||[]).join(", ")};
   }
   var cc=bundle.completeness_certificate;

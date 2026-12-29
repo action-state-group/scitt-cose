@@ -927,6 +927,7 @@ def test_a_commitment_form_the_page_does_not_know_is_not_checked(tmp_path, sent)
                     "so it was not compared")
         assert "not checked: unknown commitment form" in page["privlogContent"]
         assert "✓ match" not in page["privlogContent"] and "MISMATCH" not in page["privlogContent"]
+        assert "not compared" in page["privlogContent"] and "recomputed against" not in page["privlogContent"]
     page = _open(tmp_path, CAPSULE, ids=DETAIL_IDS, capsuleId=record["capsule_id"],
                  fragment={"capsule": record, "disclosures": {"agent_input": sent}}, steps=[{"anchor": ANCHORED}])
     assert GREEN not in page["anchorBanner"] and "a form this page does not know" in page["anchorBanner"]
@@ -952,6 +953,21 @@ def test_a_value_not_in_the_form_the_record_names_fails_without_a_digest_claim(t
     assert "DISCLOSED VALUE NOT VALID" in page["anchorBanner"] and GREEN not in page["anchorBanner"]
 
 
+def test_a_refused_value_whose_digest_fails_here_is_not_called_a_mismatch(tmp_path):
+    record = _salted({})
+    seen = set()
+    for call in range(1, 12):
+        page = _open(tmp_path, CAPSULE, ids=DETAIL_IDS, fragment={"capsule": record, "disclosures": {"agent_input": {}}},
+                     failDigest={"call": call, "mode": "reject"})
+        shown = page["ritualMount"] + page["privlogContent"]
+        assert "digest_mismatch" not in shown and "MISMATCH" not in shown
+        assert "rec-altered" in page["ritualMount"]
+        # the panel and the privacy log each compute the digest once
+        seen |= {place for place, text in (("privlogContent", "✗ does not verify"), ("ritualMount", "disclosure_invalid"))
+                 if text in page[place]}
+    assert seen == {"privlogContent", "ritualMount"}
+
+
 def test_a_salted_pair_that_differs_is_a_digest_mismatch(tmp_path):
     for page in _both(tmp_path, _salted(SALTED), {"agent_input": {**SALTED, "value": "another payload"}}):
         status, detail = _row(page, "Integrity")
@@ -971,6 +987,13 @@ def test_a_checkpoint_in_the_earlier_form_is_named_so(tmp_path):
     status, detail = _row(_open(tmp_path, HOSTED, bundle=_bundle(SIGNED)), "Range membership")
     assert status == "pass"
     assert "earlier form of draft -01, so it is not verified under the current checkpoint format" in detail
+
+
+def test_the_earlier_form_is_named_when_closure_is_withheld(tmp_path):
+    bundle = _bundle(SIGNED)
+    bundle["completeness"] = {**bundle["completeness"], "records_mode": "declared_incomplete", "missing": ["d" * 64]}
+    status, detail = _row(_open(tmp_path, HOSTED, bundle=bundle), "Range membership")
+    assert status == "skip" and "graph closure" in detail and "earlier form of draft -01" in detail, detail
 
 
 def test_the_summary_says_an_errored_records_effect_is_unknown(tmp_path):
