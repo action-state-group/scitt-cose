@@ -137,6 +137,7 @@ def test_hosted_bundle_page_is_csp_safe():
         "https://agentactioncapsule.org/docs/",
         "https://witness.agentactioncapsule.org",
         f"{REPO_URL}/blob/main/docs/verification-trust-model.md",
+        f"{REPO_URL}/security/advisories/GHSA-3jcq-h78w-x4j2",
     }
     assert not (external - allowed), external - allowed
 

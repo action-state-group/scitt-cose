@@ -13,6 +13,7 @@ All notable changes to this project will be documented in this file.
   loaded.**
 - **Hosted viewer: the range certificate is checked against the capsule_id of
   the record inside an envelope.**
+- **Notice for these record page fixes:** https://github.com/action-state-group/scitt-cose/security/advisories/GHSA-3jcq-h78w-x4j2
 
 ## [0.8.3] — 2026-12-29
 

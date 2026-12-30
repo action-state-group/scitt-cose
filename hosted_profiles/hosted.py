@@ -507,6 +507,19 @@ INSTRUMENTATION_POLICY = {
     "publishable": True,
 }
 
+# The day the record pages were corrected, and the notice about it.
+_FIXED_DATE = "30 December 2026"
+_NOTICE_ID = "GHSA-3jcq-h78w-x4j2"
+
+
+def _fixed_note() -> str:
+    return (
+        f'<p class="note">Fixed on {_FIXED_DATE}: before that, this page could show a stronger '
+        'result than it had checked. If you relied on it, check the file again. '
+        f'Details: <a href="{REPO_URL}/security/advisories/{_NOTICE_ID}">{_NOTICE_ID}</a></p>'
+    )
+
+
 #: Additional CSS for the capsule verification page (graph + privilege-log).
 _CAPSULE_CSS = """
 .anchor-banner{padding:12px 18px;border-radius:10px;font-size:13.5px;margin-bottom:20px;border:1px solid var(--line)}
@@ -4448,6 +4461,7 @@ def render_capsule_page(capsule_id: str) -> str:
   <div class="pill">capsule · Agent Action Capsule profile</div>
   <h1 style="margin-top:12px">Capsule <code class="mono" style="font-size:1.1rem">{sid}</code></h1>
   <p class="mono" style="font-size:11.5px;word-break:break-all;color:var(--muted);margin-top:6px">{cid}</p>
+  {_fixed_note()}
 </div>
 
 <div class="wrap" style="margin-bottom:8px">
@@ -4854,6 +4868,7 @@ def _bundle_page_body(*, embed_placeholder: bool) -> str:
   <div class="pill">ledger bundle · range membership certificate</div>
   <h1 style="margin-top:12px">Ledger bundle verifier</h1>
   <p class="mono" id="bundleSummary" style="font-size:13px;color:var(--muted);margin-top:6px">No bundle loaded yet.</p>
+  {_fixed_note()}
 </div>
 
 <div class="wrap">
