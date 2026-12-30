@@ -21,6 +21,7 @@ exclude tests/test_receipt_hash_failure.py
 exclude tests/test_hosted_not_checked_badge.py
 exclude tests/test_record_page_numbers.py
 exclude tests/test_record_page_one_record.py
+exclude tests/test_record_page_fixed_note.py
 prune tests/fixtures/witness
 prune tests/fixtures/record-page
 graft tests/fixtures/mldsa
