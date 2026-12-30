@@ -1142,6 +1142,28 @@ function holdsDisallowedNumber(record){
   }
   return false;
 }
+/* The record checked is the record drawn, so an input that can be read as more
+ * than one record is not loaded: an envelope that also states a record of its
+ * own, or a two-party record that also states a capsule_id or has an envelope
+ * for a side. */
+var AMBIGUOUS_DETAIL="it can be read as more than one record";
+function isAmbiguousRecord(x){
+  var object=function(o){return!!o&&typeof o==="object";};
+  var wraps=function(o){return object(o)&&object(o.capsule);};
+  for(;object(x);x=x.capsule){
+    var two=!!(x.buyer_capsule&&x.seller_capsule);
+    if(two&&("capsule_id" in x||wraps(x.buyer_capsule)||wraps(x.seller_capsule)))return true;
+    if(!wraps(x))return false;
+    if("capsule_id" in x||x.buyer_capsule||x.seller_capsule)return true;
+  }
+  return false;
+}
+/* A record, a list of them, or a {bundle:[...]} of them. */
+function holdsAmbiguousRecord(input){
+  if(Array.isArray(input))return input.some(isAmbiguousRecord);
+  if(isAmbiguousRecord(input))return true;
+  return!!input&&Array.isArray(input.bundle)&&input.bundle.some(isAmbiguousRecord);
+}
 /* Compact JSON of a parsed value. A loop, not recursion, so no depth of
  * nesting stops it. keysOf orders an object's keys, nameOf spells one, and
  * leaf spells any other value. */
@@ -2275,10 +2297,12 @@ if(hash){
   try{
     _fragData=parsePageJson(decodeURIComponent(escape(atob(hash))));
     var chain=Array.isArray(_fragData)?_fragData:_isRecord(_fragData)?_fragData.bundle:null;
-    if(_fragData===null||(Array.isArray(chain)&&chain.indexOf(null)>=0)){
+    var ambiguous=holdsAmbiguousRecord(_fragData);
+    if(_fragData===null||(Array.isArray(chain)&&chain.indexOf(null)>=0)||ambiguous){
       /* refused whole: no record of it is shown */
       _chainRefused=true;
-      $("parseErr").textContent=_fragData===null?"Record not loaded: it is null.":"Chain not loaded: it holds a null entry.";
+      $("parseErr").textContent=ambiguous?"Record not loaded: "+AMBIGUOUS_DETAIL+"."
+        :_fragData===null?"Record not loaded: it is null.":"Chain not loaded: it holds a null entry.";
       _fragData=[];
     }else if(!Array.isArray(_fragData)){
       loadCapsule(_fragData);
@@ -2306,6 +2330,7 @@ $("loadBtn").addEventListener("click",function(){
     var data=parsePageJson(txt);
     /* Refused before anything is replaced: the page and its link stay. */
     if(data===null){$("parseErr").textContent="Record not loaded: it is null.";return;}
+    if(holdsAmbiguousRecord(data)){$("parseErr").textContent="Record not loaded: "+AMBIGUOUS_DETAIL+".";return;}
     /* The pasted input replaces whatever the fragment left on the page. */
     _fragData=data;_bundle=null;_bundleWitness=null;_renderSeq++;_bodyGiven=true;
     $("ritualSection").style.display="none";$("chainNav").style.display="none";
@@ -3938,6 +3963,7 @@ async function loadBundle(data,fragmentB64u,ticket){
   /* Refused before anything is written: what is not a list has no record count. */
   if(!data||!Array.isArray(data.records)){ refuseBundle('"records" is missing or is not a list.'); return; }
   if(data.records.indexOf(null)>=0){ refuseBundle('"records" holds a null entry.'); return; }
+  if(data.records.some(isAmbiguousRecord)){ refuseBundle("a record in it cannot be shown: "+AMBIGUOUS_DETAIL+"."); return; }
   var fragment=fragmentB64u||encodeFragment(data);
   var seq=ticket||++_inputSeq;
   if(err)err.textContent="";

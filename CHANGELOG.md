@@ -9,6 +9,8 @@ All notable changes to this project will be documented in this file.
 - **Hosted viewer: a record page reports a match only for a capsule_id it
   computed.** A record holding a number the format does not allow is shown as
   invalid.
+- **Hosted viewer: an input that can be read as more than one record is not
+  loaded.**
 
 ## [0.8.3] — 2026-12-29
 
