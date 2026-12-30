@@ -120,3 +120,68 @@ def test_a_bundle_of_several_records_still_opens(pages, name):
     assert MATCHES in got["ritualMount"]
     for record in records[:2]:
         assert record["capsule_id"][:12] in got["recordsTableContent"]
+
+
+# a settlement record as our tools write it: the inner record's id stated outside too
+SETTLEMENT = json.loads((HERE / "fixtures" / "record-page" / "settlement-record.json").read_text())
+DRAWN_IDS = [*IDS, "privlogContent", "regPanelMount", "bundleSummary", "completenessMount", "chainTableContent"]
+
+
+@pytest.mark.parametrize("how", ["paste", "address"])
+@pytest.mark.parametrize("page", ["record", "bundle"])
+def test_a_settlement_record_loads_and_matches(pages, page, how):
+    got = open_page(pages, page, SETTLEMENT, how)
+    assert got["parseErr"] == ""
+    assert MATCHES in got["ritualMount"]
+
+
+@pytest.mark.parametrize("page", ["record", "bundle"])
+def test_only_the_inner_record_is_drawn(pages, page):
+    outer = {
+        "label": "OUTERMARK-label", "action_type": "OUTERMARK-action", "action_id": "OUTERMARK-id",
+        "operator": "OUTERMARK-operator", "developer": "OUTERMARK-developer",
+        "timestamp": "2031-01-01T00:00:00Z", "amount": {"value": "OUTERMARK-amount"},
+        "settlement": {"leg": "OUTERMARK-leg", "amount": {"value": "OUTERMARK-value"}},
+        "disposition": {"decision": "OUTERMARK-decision", "verdict_class": "OUTERMARK-verdict"},
+        "assurance": {"attestation_mode": "OUTERMARK-mode", "effect_mode": "OUTERMARK-effect"},
+        "chain": {"parent_capsule_id": "e" * 64}, "sealed_terms_hash": "d" * 64, "terms": "OUTERMARK-terms",
+        "model_attestation": {"compute_attestation": {"agent_input_digest": "c" * 64}},
+    }
+    record = {**outer, "capsule": SETTLEMENT["capsule"], "capsule_id": SETTLEMENT["capsule_id"]}
+    value = record if page == "record" else {"records": [record]}
+    got = run(pages[page], {"ids": DRAWN_IDS, "steps": [{"paste": json.dumps(value)}]})
+    assert got["parseErr"] == ""
+    assert MATCHES in got["ritualMount"]
+    written = "".join(got[i] for i in DRAWN_IDS)
+    for mark in ("OUTERMARK", "2031-01-01", "e" * 8, "d" * 8, "c" * 8):
+        assert mark not in written, mark
+
+
+@pytest.mark.parametrize("page", ["record", "bundle"])
+def test_an_outer_id_in_another_case_is_not_the_inner_one(pages, page):
+    record = {**SETTLEMENT, "capsule_id": SETTLEMENT["capsule_id"].upper()}
+    got = open_page(pages, page, record, "paste")
+    assert REFUSED in got["parseErr"]
+    assert MATCHES not in drawn(got)
+
+
+INNER = SETTLEMENT["capsule"]
+ID = SETTLEMENT["capsule_id"]
+UNSTATED = {k: v for k, v in INNER.items() if k != "capsule_id"}
+TWO = {"buyer_capsule": INNER, "seller_capsule": INNER}
+NOT_ONE_RECORD = {
+    "an id outside only": {"capsule": UNSTATED, "capsule_id": ID},
+    "an id beside two sides": {**TWO, "capsule_id": ID},
+    "an id around two sides": {"capsule": TWO, "capsule_id": ID},
+    # the two ids agree, so only the sides beside the envelope are left to refuse it
+    "two sides beside a settlement record": {**SETTLEMENT, **TWO},
+}
+
+
+@pytest.mark.parametrize("how", ["paste", "address"])
+@pytest.mark.parametrize("page", ["record", "bundle"])
+@pytest.mark.parametrize("shape", sorted(NOT_ONE_RECORD))
+def test_an_id_that_is_not_the_inner_records_is_not_loaded(pages, page, shape, how):
+    got = open_page(pages, page, NOT_ONE_RECORD[shape], how)
+    assert REFUSED in got["parseErr"]
+    assert MATCHES not in drawn(got)

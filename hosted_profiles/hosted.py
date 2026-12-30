@@ -1154,7 +1154,9 @@ function isAmbiguousRecord(x){
     var two=!!(x.buyer_capsule&&x.seller_capsule);
     if(two&&("capsule_id" in x||wraps(x.buyer_capsule)||wraps(x.seller_capsule)))return true;
     if(!wraps(x))return false;
-    if("capsule_id" in x||x.buyer_capsule||x.seller_capsule||isMachineMandate(x))return true;
+    /* an id outside that is the inner record's own names no second record */
+    if("capsule_id" in x&&x.capsule_id!==x.capsule.capsule_id)return true;
+    if(x.buyer_capsule||x.seller_capsule||isMachineMandate(x))return true;
   }
   return false;
 }
