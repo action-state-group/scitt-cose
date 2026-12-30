@@ -115,7 +115,6 @@ def test_bundle_page_fails_integrity_and_names_the_record(tmp_path, bad):
     {"buyer_capsule": True, "seller_capsule": True},
     {"buyer_capsule": {}, "seller_capsule": {}},
     {"buyer_capsule": {"capsule_id": None}, "seller_capsule": {"capsule_id": None}},
-    {"buyer_capsule": {}, "seller_capsule": {}, "capsule_id": "abc"},
     {"vct": "https://vocab.tyche.institute/vct/machine-mandate", "capsule_id": "abc"},
 ])
 def test_an_exempt_looking_field_does_not_excuse_a_bad_id(tmp_path, extra):
@@ -1080,9 +1079,23 @@ def _assert_loaded(page):
     assert _row(page, "Integrity")[0] in ("pass", "fail", "skip")
 
 
+def test_two_sides_beside_an_id_are_not_loaded(tmp_path):
+    record = {"action_type": "act-bad", "buyer_capsule": {}, "seller_capsule": {}, "capsule_id": "abc"}
+    ids = [*DETAIL_IDS, "parseErr"]
+    for page in (_open(tmp_path, CAPSULE, ids=ids, fragment=[record]),
+                 _open(tmp_path, HOSTED, ids=ids, steps=[_paste(_bundle(SIGNED, record))])):
+        assert "more than one record" in page["parseErr"]
+        assert page["ritualMount"] == ""
+
+
+def _second_record(path, value):
+    """An object or a list under "capsule" reads as a second record."""
+    return path == "capsule" and isinstance(value, (dict, list))
+
+
 @pytest.mark.parametrize("path", FIELDS)
 def test_a_field_of_any_type_loads_on_both_pages(tmp_path, path):
-    records = [SIGNED, *(_malformed(path, value) for value in WRONG)]
+    records = [SIGNED, *(_malformed(path, value) for value in WRONG if not _second_record(path, value))]
     bundle = {**_bundle(*records), "root": SIGNED["capsule_id"]}
     ids = [*DETAIL_IDS, "parseErr"]
     _assert_loaded(_open(tmp_path, HOSTED, ids=ids, steps=[_paste(bundle)]))

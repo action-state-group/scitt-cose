@@ -662,6 +662,8 @@ async function gradeProducerSignatures(records){
     if(r.verdict==="unclaimed")return "unsigned";
     /* the library's verdict is about format "4" content */
     if(unsupportedFormat(c)!==null)return "unchecked";
+    /* the library verifies the parsed value, which shows 1.0 as 1 */
+    if(holdsDisallowedNumber(c))return "unchecked";
     if(r.verdict==="authored")return "signed";
     /* "invalid" says nothing about the signature when this page could not
      * check it: no Ed25519 here, or no key for the record (ML-DSA). */
@@ -1121,6 +1123,49 @@ function parsePageJson(text){
   }
   return value;
 }
+/* A record holds no number but a whole one in the safe range, written as such.
+ * A parsed value does not show how its number was written (1.0 reads as 1), so
+ * the source twin is read where the record has one. */
+var NUMBER_NOT_ALLOWED="it holds a number the format does not allow";
+function holdsDisallowedNumber(record){
+  var todo=[record];
+  while(todo.length){
+    var v=todo.pop();
+    if(!v||typeof v!=="object")continue;
+    var twin=_jsonTwins.get(v),keys=Object.keys(v);
+    for(var i=0;i<keys.length;i++){
+      var x=v[keys[i]];
+      if(typeof x!=="number"){todo.push(x);continue;}
+      if(!Number.isSafeInteger(x))return true;
+      if(twin&&!/^-?\d+$/.test(twin[Array.isArray(v)?keys[i]:"s"+keys[i]].slice(1)))return true;
+    }
+  }
+  return false;
+}
+/* The record checked is the record drawn, so an input that can be read as more
+ * than one record is not loaded: an envelope that also states a record or a
+ * mandate of its own, or a two-party record that also states a capsule_id or has an envelope
+ * for a side. */
+var AMBIGUOUS_DETAIL="it can be read as more than one record";
+function isAmbiguousRecord(x){
+  var object=function(o){return!!o&&typeof o==="object";};
+  var wraps=function(o){return object(o)&&object(o.capsule);};
+  for(;object(x);x=x.capsule){
+    var two=!!(x.buyer_capsule&&x.seller_capsule);
+    if(two&&("capsule_id" in x||wraps(x.buyer_capsule)||wraps(x.seller_capsule)))return true;
+    if(!wraps(x))return false;
+    /* an id outside that is the inner record's own names no second record */
+    if("capsule_id" in x&&x.capsule_id!==x.capsule.capsule_id)return true;
+    if(x.buyer_capsule||x.seller_capsule||isMachineMandate(x))return true;
+  }
+  return false;
+}
+/* A record, a list of them, or a {bundle:[...]} of them. */
+function holdsAmbiguousRecord(input){
+  if(Array.isArray(input))return input.some(isAmbiguousRecord);
+  if(isAmbiguousRecord(input))return true;
+  return!!input&&Array.isArray(input.bundle)&&input.bundle.some(isAmbiguousRecord);
+}
 /* Compact JSON of a parsed value. A loop, not recursion, so no depth of
  * nesting stops it. keysOf orders an object's keys, nameOf spells one, and
  * leaf spells any other value. */
@@ -1200,11 +1245,8 @@ var KNOWN_TYPES={"capsule":1,"offer_terms":1,"wicket_manifest":1,"response":1,
  * actually renders. A capsule whose body does not hash to its own stated
  * capsule_id has been altered after the id was assigned; see
  * verifyCapsuleId, below, and its callers.
- * Known, accepted gap (matches upstream docs): a JSON float that happens to
- * be integer-valued (e.g. 1.0) parses in JS as the Number 1, indistinguishable
- * from the JSON integer 1 -- the reference Python implementation instead
- * rejects ANY float in a digest-bearing field (S5.1 forbids floats there
- * entirely), so a capsule that follows the spec never contains one. Out of scope here.
+ * A number the format does not allow (1.0 included, which the parsed value
+ * does not show) is refused before this: see holdsDisallowedNumber.
  * NOTE: this lives in the file's raw Python string segment deliberately --
  * everything after the _MM_RENDER_JS splice below is a NON-raw Python
  * string, which silently halves literal backslashes. Do not move this block
@@ -1226,6 +1268,7 @@ async function verifyCapsuleId(cap){
   var format=unsupportedFormat(c);
   if(format!==null)return{ok:null,stated:stated,recomputed:null,unsupported:format};
   if(!isH64(stated))return{ok:null,stated:stated,recomputed:null};
+  if(holdsDisallowedNumber(c))return{ok:false,stated:stated,recomputed:null,invalid:NUMBER_NOT_ALLOWED};
   if(typeof crypto==="undefined"||!crypto.subtle)return{ok:null,stated:stated,recomputed:null,unchecked:true};
   var class1;
   try{
@@ -1236,7 +1279,8 @@ async function verifyCapsuleId(cap){
   }
   var errors=(class1.findings||[]).filter(function(f){return f.severity==="error";});
   var recomputed=class1.capsuleId||null;
-  if(class1.ok)return{ok:true,stated:stated,recomputed:recomputed};
+  /* a match is only ever one this page's library computed */
+  if(class1.ok&&recomputed===stated)return{ok:true,stated:stated,recomputed:recomputed};
   /* a capsule_id in capitals is malformed, whatever the body: the page says
    * which of the two it is, from the id the body has, when that is known */
   if(stated!==stated.toLowerCase()){
@@ -1610,8 +1654,9 @@ function annotateRecords(capsules,integrity){
     var cid=idOf(caps[i]);
     if(!isH64(cid))return;
     var idr=integrity&&integrity[i];
-    /* a disclosed value that differs leaves the cited body as it was */
-    if(bodyDiffers(idr))alteredIds[cid]=true;
+    /* a disclosed value that differs leaves the cited body as it was; a body
+     * refused for a number was never compared, so it is not taken as it was */
+    if(bodyDiffers(idr)||(idr&&idr.invalid===NUMBER_NOT_ALLOWED))alteredIds[cid]=true;
   });
   var byId={};
   caps.forEach(function(c){if(isH64(c.capsule_id))byId[c.capsule_id]=c;});
@@ -1866,6 +1911,7 @@ async function _contentId(record){
 }
 /* "same", "other", or the UNBOUND_REASONS key saying why this page cannot tell. */
 async function statementSignsRecord(statementBytes,item){
+  if(holdsDisallowedNumber(unwrapEnvelope(item)))return "id";
   try{
     var parts=_cborDecode(statementBytes,0).value.value;
     var type=_cborDecode(parts[0],0).value.get(3),payload=parts[2],signed;
@@ -2253,10 +2299,12 @@ if(hash){
   try{
     _fragData=parsePageJson(decodeURIComponent(escape(atob(hash))));
     var chain=Array.isArray(_fragData)?_fragData:_isRecord(_fragData)?_fragData.bundle:null;
-    if(_fragData===null||(Array.isArray(chain)&&chain.indexOf(null)>=0)){
+    var ambiguous=holdsAmbiguousRecord(_fragData);
+    if(_fragData===null||(Array.isArray(chain)&&chain.indexOf(null)>=0)||ambiguous){
       /* refused whole: no record of it is shown */
       _chainRefused=true;
-      $("parseErr").textContent=_fragData===null?"Record not loaded: it is null.":"Chain not loaded: it holds a null entry.";
+      $("parseErr").textContent=ambiguous?"Record not loaded: "+AMBIGUOUS_DETAIL+"."
+        :_fragData===null?"Record not loaded: it is null.":"Chain not loaded: it holds a null entry.";
       _fragData=[];
     }else if(!Array.isArray(_fragData)){
       loadCapsule(_fragData);
@@ -2284,6 +2332,7 @@ $("loadBtn").addEventListener("click",function(){
     var data=parsePageJson(txt);
     /* Refused before anything is replaced: the page and its link stay. */
     if(data===null){$("parseErr").textContent="Record not loaded: it is null.";return;}
+    if(holdsAmbiguousRecord(data)){$("parseErr").textContent="Record not loaded: "+AMBIGUOUS_DETAIL+".";return;}
     /* The pasted input replaces whatever the fragment left on the page. */
     _fragData=data;_bundle=null;_bundleWitness=null;_renderSeq++;_bodyGiven=true;
     $("ritualSection").style.display="none";$("chainNav").style.display="none";
@@ -3103,6 +3152,7 @@ async function verifyCapsuleId(cap){
   var format=unsupportedFormat(c);
   if(format!==null)return{ok:null,stated:stated,recomputed:null,unsupported:format};
   if(!isH64(stated))return{ok:null,stated:stated,recomputed:null};
+  if(holdsDisallowedNumber(c))return{ok:false,stated:stated,recomputed:null,invalid:NUMBER_NOT_ALLOWED};
   if(typeof crypto==="undefined"||!crypto.subtle)return{ok:null,stated:stated,recomputed:null,unchecked:true};
   var class1;
   try{
@@ -3113,7 +3163,8 @@ async function verifyCapsuleId(cap){
   }
   var errors=(class1.findings||[]).filter(function(f){return f.severity==="error";});
   var recomputed=class1.capsuleId||null;
-  if(class1.ok)return{ok:true,stated:stated,recomputed:recomputed};
+  /* a match is only ever one this page's library computed */
+  if(class1.ok&&recomputed===stated)return{ok:true,stated:stated,recomputed:recomputed};
   /* a capsule_id in capitals is malformed, whatever the body: the page says
    * which of the two it is, from the id the body has, when that is known */
   if(stated!==stated.toLowerCase()){
@@ -3240,8 +3291,9 @@ function annotateRecords(capsules,integrity){
     var cid=idOf(caps[i]);
     if(!isH64(cid))return;
     var idr=integrity&&integrity[i];
-    /* a disclosed value that differs leaves the cited body as it was */
-    if(bodyDiffers(idr))alteredIds[cid]=true;
+    /* a disclosed value that differs leaves the cited body as it was; a body
+     * refused for a number was never compared, so it is not taken as it was */
+    if(bodyDiffers(idr)||(idr&&idr.invalid===NUMBER_NOT_ALLOWED))alteredIds[cid]=true;
   });
   var byId={};
   caps.forEach(function(c){if(isH64(c.capsule_id))byId[c.capsule_id]=c;});
@@ -3425,7 +3477,8 @@ async function checkCompletenessUnguarded(bundle){
       return{status:"fail",detail:"bundle holds "+records.length+" records but the range proof claims "+
         (rp.to_seq-rp.from_seq+1)+" (seq "+rp.from_seq+"–"+rp.to_seq+")"};
     }
-    var bodyDigests=records.map(function(r){return r.capsule_id;});
+    /* the capsule_id of the record Integrity checks, inside its envelope */
+    var bodyDigests=records.map(function(r){return unwrapEnvelope(r).capsule_id;});
     /* Evidence Bundle -05 "The leaf of an entry": the older leaf when the
      * certificate names none, and no other value than the two formats. */
     var named=Object.prototype.hasOwnProperty.call(cc,"leaf");
@@ -3913,6 +3966,7 @@ async function loadBundle(data,fragmentB64u,ticket){
   /* Refused before anything is written: what is not a list has no record count. */
   if(!data||!Array.isArray(data.records)){ refuseBundle('"records" is missing or is not a list.'); return; }
   if(data.records.indexOf(null)>=0){ refuseBundle('"records" holds a null entry.'); return; }
+  if(data.records.some(isAmbiguousRecord)){ refuseBundle("a record in it cannot be shown: "+AMBIGUOUS_DETAIL+"."); return; }
   var fragment=fragmentB64u||encodeFragment(data);
   var seq=ticket||++_inputSeq;
   if(err)err.textContent="";

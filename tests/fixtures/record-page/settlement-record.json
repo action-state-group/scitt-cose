@@ -1,0 +1,42 @@
+{
+ "label": "x402-terms",
+ "capsule": {
+  "spec_version": "draft-mih-scitt-agent-action-capsule-05",
+  "format_version": "4",
+  "canonicalization_id": "jcs",
+  "action_id": "x402-terms",
+  "action_type": "fyi",
+  "operator": "payee.example",
+  "developer": "settlement-example-agent@1",
+  "timestamp": "2026-10-01T12:00:00Z",
+  "assurance": {
+   "attestation_mode": "self_attested",
+   "effect_mode": "not_applicable",
+   "ledger_mode": "standalone"
+  },
+  "settlement": {
+   "version": "0",
+   "leg": "terms",
+   "sealer_role": "payee",
+   "amount": {
+    "value": "1500000",
+    "assetCode": "eip155:8453/erc20:0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",
+    "assetScale": 6
+   },
+   "wrapped": [
+    {
+     "type": "x402.offer",
+     "digest_alg": "SHA-256",
+     "digest": "75d921f7b22cf6985b81072664a59d7fbde65c3bc0f86d1c2b05c3f306c77dee"
+    }
+   ],
+   "deliverable": {
+    "description_digest": "bc106c9b597b54ae6e69123d7848f50f1d524fc937256dc4fe5c4c2ad80bb190"
+   }
+  },
+  "capsule_id": "ab23fb829bd595e4154f1eb571d87902620edb3a55b89fac6d67a69473fe8c51"
+ },
+ "capsule_id": "ab23fb829bd595e4154f1eb571d87902620edb3a55b89fac6d67a69473fe8c51",
+ "envelope_hex": "d284584ca301270378236170706c69636174696f6e2f6167656e742d616374696f6e2d63617073756c652d69640458207125e78196a360c3a278d00944a6133f53265c295fe8e1ed7f75a2a65d4681f8a05820ab23fb829bd595e4154f1eb571d87902620edb3a55b89fac6d67a69473fe8c515840a32e3f820a8e413f741c92235e3bd1725372f94333d79678ad15305cfeff9ba5c55b752b454d4b72c9f6ff85758bb0154da7385896ae73d002508a51742f5707",
+ "envelope_kid": "7125e78196a360c3a278d00944a6133f53265c295fe8e1ed7f75a2a65d4681f8"
+}

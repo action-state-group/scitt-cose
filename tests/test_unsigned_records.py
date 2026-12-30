@@ -285,7 +285,7 @@ def test_a_record_whose_key_this_page_lacks_is_not_checked(tmp_path):
         "const answers=JSON.parse(process.argv[1]);"
         "const AacCrypto={isComputationFailure:(e)=>e&&e.name==='ComputationFailedError',probeEd25519:async()=>true,verifyRecordSignature:async(r)=>{"
         "if(!answers[r.i])throw new Error('unreadable');return answers[r.i];}};"
-        "const grade=vm.runInNewContext('function unwrapEnvelope(c){return c}'+src+';gradeProducerSignatures',{AacCrypto});"
+        "const grade=vm.runInNewContext('function unwrapEnvelope(c){return c}function holdsDisallowedNumber(){return false}'+src+';gradeProducerSignatures',{AacCrypto});"
         "grade([{i:0},{i:1},{i:2}]).then(g=>console.log(JSON.stringify(g)))"
     )
     answers = [
@@ -307,7 +307,7 @@ def test_the_signature_follows_the_digest_algorithm_the_record_declares(tmp_path
     script = (
         "const vm=require('vm');const [library,records]=JSON.parse(require('fs').readFileSync(0,'utf8'));"
         "vm.runInThisContext(library);"
-        "const grade=vm.runInThisContext('(function(){function unwrapEnvelope(c){return c}'+process.argv[1]"
+        "const grade=vm.runInThisContext('(function(){function unwrapEnvelope(c){return c}function holdsDisallowedNumber(){return false}'+process.argv[1]"
         "+';return gradeProducerSignatures})()');"
         "grade(records).then(g=>console.log(JSON.stringify(g)))"
     )
@@ -332,7 +332,7 @@ def test_a_failed_computation_is_flagged_apart_from_an_unreadable_signature(tmp_
         "if(r.i===0){const e=new Error('SHA-256 digest could not be computed');e.name='ComputationFailedError';throw e;}"
         "if(r.i===1)throw new Error('unreadable');"
         "return{verdict:'invalid',messages:['x: self-attested Ed25519 signature does not verify against key_id']};}};"
-        "const grade=vm.runInNewContext('function unwrapEnvelope(c){return c}'+src+';gradeProducerSignatures',{AacCrypto});"
+        "const grade=vm.runInNewContext('function unwrapEnvelope(c){return c}function holdsDisallowedNumber(){return false}'+src+';gradeProducerSignatures',{AacCrypto});"
         "grade([{i:0},{i:1},{i:2}]).then(g=>console.log(JSON.stringify({g:Array.from(g),failed:g.digestFailed})))"
     )
     out = subprocess.run(["node", "-e", script], input=SIGNATURE_JS, capture_output=True, text=True, check=True).stdout

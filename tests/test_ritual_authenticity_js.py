@@ -288,11 +288,14 @@ def test_a_statement_gets_the_same_verdict_wherever_it_travels(tmp_path):
 
 
 @pytestmark_node
-def test_an_envelope_that_is_also_a_two_party_record_is_not_checked(tmp_path):
+def test_an_envelope_that_is_also_a_two_party_record_is_not_loaded(tmp_path):
     record = _record()
     both = {"capsule": record, "buyer_capsule": _record("act-buyer"), "seller_capsule": _record("act-seller"),
             "signed_statement": _sidecar(_canonical(record), "application/json")}
-    assert _authenticity(tmp_path, json.dumps(both)) == BY_ID
+    page = _open(tmp_path, (AAC_CRYPTO_JS, CAPSULE_JS), ids=["ritualMount", "parseErr"],
+                 steps=[{"paste": json.dumps(both)}])
+    assert "more than one record" in page["parseErr"]
+    assert page["ritualMount"] == ""
 
 
 @pytestmark_node
