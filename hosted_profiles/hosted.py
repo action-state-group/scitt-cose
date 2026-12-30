@@ -1143,8 +1143,8 @@ function holdsDisallowedNumber(record){
   return false;
 }
 /* The record checked is the record drawn, so an input that can be read as more
- * than one record is not loaded: an envelope that also states a record of its
- * own, or a two-party record that also states a capsule_id or has an envelope
+ * than one record is not loaded: an envelope that also states a record or a
+ * mandate of its own, or a two-party record that also states a capsule_id or has an envelope
  * for a side. */
 var AMBIGUOUS_DETAIL="it can be read as more than one record";
 function isAmbiguousRecord(x){
@@ -1154,7 +1154,7 @@ function isAmbiguousRecord(x){
     var two=!!(x.buyer_capsule&&x.seller_capsule);
     if(two&&("capsule_id" in x||wraps(x.buyer_capsule)||wraps(x.seller_capsule)))return true;
     if(!wraps(x))return false;
-    if("capsule_id" in x||x.buyer_capsule||x.seller_capsule)return true;
+    if("capsule_id" in x||x.buyer_capsule||x.seller_capsule||isMachineMandate(x))return true;
   }
   return false;
 }

@@ -19,6 +19,9 @@ exclude tests/test_check_panel.py
 exclude tests/test_digest_failure.py
 exclude tests/test_receipt_hash_failure.py
 exclude tests/test_hosted_not_checked_badge.py
+exclude tests/test_record_page_numbers.py
+exclude tests/test_record_page_one_record.py
 prune tests/fixtures/witness
+prune tests/fixtures/record-page
 graft tests/fixtures/mldsa
 graft tests/mldsa_go_crosscheck

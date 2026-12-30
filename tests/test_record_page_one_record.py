@@ -23,6 +23,7 @@ HERE = Path(__file__).parent
 pytestmark = pytest.mark.skipif(shutil.which("node") is None, reason="node not available")
 
 REFUSED = "it can be read as more than one record"
+MANDATE = "https://vocab.tyche.institute/vct/machine-mandate"
 FORGED = dict(RECORD, operator="mallory-co", capsule_id="f" * 64)
 AMBIGUOUS = {
     "envelope-and-two-sides": {"capsule": RECORD, "buyer_capsule": FORGED, "seller_capsule": FORGED},
@@ -30,6 +31,11 @@ AMBIGUOUS = {
     "side-is-an-envelope": {"buyer_capsule": dict(FORGED, capsule=RECORD), "seller_capsule": RECORD},
     "two-sides-and-own-id": dict(RECORD, buyer_capsule=FORGED, seller_capsule=FORGED),
     "inside-an-envelope": {"capsule": {"capsule": RECORD, "capsule_id": "f" * 64}},
+    "mandate-around-two-sides": {
+        "vct": MANDATE, "jti": "f" * 24, "capsule": {"buyer_capsule": RECORD, "seller_capsule": RECORD}},
+    "mandate-claims-around-two-sides": {
+        "credential_claims": {"vct": MANDATE}, "jti": "f" * 24,
+        "capsule": {"buyer_capsule": RECORD, "seller_capsule": RECORD}},
 }
 IDS = ["ritualMount", "graphContent", "parseErr", "recordsTableContent", "anchorBanner"]
 
@@ -98,3 +104,19 @@ def test_the_range_certificate_speaks_for_the_record_that_is_checked(tmp_path, w
     )
     assert done.returncode == 0, done.stderr
     assert json.loads(done.stdout)["status"] == status, done.stdout
+
+
+@pytest.mark.parametrize("name", ["capsule-id", "fixture"])
+def test_a_bundle_of_several_records_still_opens(pages, name):
+    vectors = HERE.parent / "test-vectors" / "capsule-id"
+    records = [json.loads((vectors / f"capsule-{i}.json").read_text()) for i in (1, 2, 3)]
+    if name == "capsule-id":
+        bundle = {"records": records}
+    else:  # one of each ordinary shape
+        bundle = {"records": [records[0], {"capsule": records[1], "disclosures": {}},
+                              {"buyer_capsule": records[2], "seller_capsule": records[0]}]}
+    got = run(pages["bundle"], {"ids": IDS, "steps": [{"paste": json.dumps(bundle)}]})
+    assert got["parseErr"] == ""
+    assert MATCHES in got["ritualMount"]
+    for record in records[:2]:
+        assert record["capsule_id"][:12] in got["recordsTableContent"]
