@@ -155,6 +155,7 @@ const shown = (id) => (elements[id]?.innerHTML || "") || (elements[id]?.textCont
 const view = () => ({
   ...Object.fromEntries(op.ids.map((id) => [id, shown(id)])),
   display: Object.fromEntries(Object.entries(elements).map(([id, el]) => [id, el.style.display || ""])),
+  classes: Object.fromEntries(Object.entries(elements).map(([id, el]) => [id, el.className || ""])),
   url, copied, copies, downloaded,
 });
 const snapshots = [];

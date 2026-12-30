@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Changed
+
+- **Hosted viewer: a record page reports a match only for a capsule_id it
+  computed.** A record holding a number the format does not allow is shown as
+  invalid.
+
 ## [0.8.3] — 2026-12-29
 
 The Python package is unchanged since 0.8.2; this release is the tag the hosted

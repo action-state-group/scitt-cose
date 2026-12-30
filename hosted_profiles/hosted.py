@@ -662,6 +662,8 @@ async function gradeProducerSignatures(records){
     if(r.verdict==="unclaimed")return "unsigned";
     /* the library's verdict is about format "4" content */
     if(unsupportedFormat(c)!==null)return "unchecked";
+    /* the library verifies the parsed value, which shows 1.0 as 1 */
+    if(holdsDisallowedNumber(c))return "unchecked";
     if(r.verdict==="authored")return "signed";
     /* "invalid" says nothing about the signature when this page could not
      * check it: no Ed25519 here, or no key for the record (ML-DSA). */
@@ -1121,6 +1123,25 @@ function parsePageJson(text){
   }
   return value;
 }
+/* A record holds no number but a whole one in the safe range, written as such.
+ * A parsed value does not show how its number was written (1.0 reads as 1), so
+ * the source twin is read where the record has one. */
+var NUMBER_NOT_ALLOWED="it holds a number the format does not allow";
+function holdsDisallowedNumber(record){
+  var todo=[record];
+  while(todo.length){
+    var v=todo.pop();
+    if(!v||typeof v!=="object")continue;
+    var twin=_jsonTwins.get(v),keys=Object.keys(v);
+    for(var i=0;i<keys.length;i++){
+      var x=v[keys[i]];
+      if(typeof x!=="number"){todo.push(x);continue;}
+      if(!Number.isSafeInteger(x))return true;
+      if(twin&&!/^-?\d+$/.test(twin[Array.isArray(v)?keys[i]:"s"+keys[i]].slice(1)))return true;
+    }
+  }
+  return false;
+}
 /* Compact JSON of a parsed value. A loop, not recursion, so no depth of
  * nesting stops it. keysOf orders an object's keys, nameOf spells one, and
  * leaf spells any other value. */
@@ -1200,11 +1221,8 @@ var KNOWN_TYPES={"capsule":1,"offer_terms":1,"wicket_manifest":1,"response":1,
  * actually renders. A capsule whose body does not hash to its own stated
  * capsule_id has been altered after the id was assigned; see
  * verifyCapsuleId, below, and its callers.
- * Known, accepted gap (matches upstream docs): a JSON float that happens to
- * be integer-valued (e.g. 1.0) parses in JS as the Number 1, indistinguishable
- * from the JSON integer 1 -- the reference Python implementation instead
- * rejects ANY float in a digest-bearing field (S5.1 forbids floats there
- * entirely), so a capsule that follows the spec never contains one. Out of scope here.
+ * A number the format does not allow (1.0 included, which the parsed value
+ * does not show) is refused before this: see holdsDisallowedNumber.
  * NOTE: this lives in the file's raw Python string segment deliberately --
  * everything after the _MM_RENDER_JS splice below is a NON-raw Python
  * string, which silently halves literal backslashes. Do not move this block
@@ -1226,6 +1244,7 @@ async function verifyCapsuleId(cap){
   var format=unsupportedFormat(c);
   if(format!==null)return{ok:null,stated:stated,recomputed:null,unsupported:format};
   if(!isH64(stated))return{ok:null,stated:stated,recomputed:null};
+  if(holdsDisallowedNumber(c))return{ok:false,stated:stated,recomputed:null,invalid:NUMBER_NOT_ALLOWED};
   if(typeof crypto==="undefined"||!crypto.subtle)return{ok:null,stated:stated,recomputed:null,unchecked:true};
   var class1;
   try{
@@ -1236,7 +1255,8 @@ async function verifyCapsuleId(cap){
   }
   var errors=(class1.findings||[]).filter(function(f){return f.severity==="error";});
   var recomputed=class1.capsuleId||null;
-  if(class1.ok)return{ok:true,stated:stated,recomputed:recomputed};
+  /* a match is only ever one this page's library computed */
+  if(class1.ok&&recomputed===stated)return{ok:true,stated:stated,recomputed:recomputed};
   /* a capsule_id in capitals is malformed, whatever the body: the page says
    * which of the two it is, from the id the body has, when that is known */
   if(stated!==stated.toLowerCase()){
@@ -1610,8 +1630,9 @@ function annotateRecords(capsules,integrity){
     var cid=idOf(caps[i]);
     if(!isH64(cid))return;
     var idr=integrity&&integrity[i];
-    /* a disclosed value that differs leaves the cited body as it was */
-    if(bodyDiffers(idr))alteredIds[cid]=true;
+    /* a disclosed value that differs leaves the cited body as it was; a body
+     * refused for a number was never compared, so it is not taken as it was */
+    if(bodyDiffers(idr)||(idr&&idr.invalid===NUMBER_NOT_ALLOWED))alteredIds[cid]=true;
   });
   var byId={};
   caps.forEach(function(c){if(isH64(c.capsule_id))byId[c.capsule_id]=c;});
@@ -1866,6 +1887,7 @@ async function _contentId(record){
 }
 /* "same", "other", or the UNBOUND_REASONS key saying why this page cannot tell. */
 async function statementSignsRecord(statementBytes,item){
+  if(holdsDisallowedNumber(unwrapEnvelope(item)))return "id";
   try{
     var parts=_cborDecode(statementBytes,0).value.value;
     var type=_cborDecode(parts[0],0).value.get(3),payload=parts[2],signed;
@@ -3103,6 +3125,7 @@ async function verifyCapsuleId(cap){
   var format=unsupportedFormat(c);
   if(format!==null)return{ok:null,stated:stated,recomputed:null,unsupported:format};
   if(!isH64(stated))return{ok:null,stated:stated,recomputed:null};
+  if(holdsDisallowedNumber(c))return{ok:false,stated:stated,recomputed:null,invalid:NUMBER_NOT_ALLOWED};
   if(typeof crypto==="undefined"||!crypto.subtle)return{ok:null,stated:stated,recomputed:null,unchecked:true};
   var class1;
   try{
@@ -3113,7 +3136,8 @@ async function verifyCapsuleId(cap){
   }
   var errors=(class1.findings||[]).filter(function(f){return f.severity==="error";});
   var recomputed=class1.capsuleId||null;
-  if(class1.ok)return{ok:true,stated:stated,recomputed:recomputed};
+  /* a match is only ever one this page's library computed */
+  if(class1.ok&&recomputed===stated)return{ok:true,stated:stated,recomputed:recomputed};
   /* a capsule_id in capitals is malformed, whatever the body: the page says
    * which of the two it is, from the id the body has, when that is known */
   if(stated!==stated.toLowerCase()){
@@ -3240,8 +3264,9 @@ function annotateRecords(capsules,integrity){
     var cid=idOf(caps[i]);
     if(!isH64(cid))return;
     var idr=integrity&&integrity[i];
-    /* a disclosed value that differs leaves the cited body as it was */
-    if(bodyDiffers(idr))alteredIds[cid]=true;
+    /* a disclosed value that differs leaves the cited body as it was; a body
+     * refused for a number was never compared, so it is not taken as it was */
+    if(bodyDiffers(idr)||(idr&&idr.invalid===NUMBER_NOT_ALLOWED))alteredIds[cid]=true;
   });
   var byId={};
   caps.forEach(function(c){if(isH64(c.capsule_id))byId[c.capsule_id]=c;});
