@@ -7,12 +7,18 @@ from __future__ import annotations
 import base64
 import json
 import shutil
+import subprocess
+from pathlib import Path
 
 import pytest
+import test_bundle_page
 import test_record_page_numbers as numbers
 from test_record_page_numbers import MATCHES, RECORD, run
 
+from hosted_profiles.hosted import BUNDLE_JS, MMR_JS
+
 pages = numbers.pages
+HERE = Path(__file__).parent
 
 pytestmark = pytest.mark.skipif(shutil.which("node") is None, reason="node not available")
 
@@ -70,3 +76,25 @@ def test_the_ordinary_shapes_still_load(pages, page, value):
     got = open_page(pages, page, value, "paste")
     assert REFUSED not in got["parseErr"]
     assert MATCHES in got["ritualMount"]
+
+
+@pytest.mark.parametrize("wrapped, status", [(False, "pass"), (True, "fail")], ids=["enveloped", "another-id-outside"])
+def test_the_range_certificate_speaks_for_the_record_that_is_checked(tmp_path, wrapped, status):
+    cases = json.loads((HERE.parent / "test-vectors" / "mmr" / "range-vectors.json").read_text())["range_cases"]
+    bundle = test_bundle_page._range_case_bundle(next(c for c in cases if c["name"] == "three-leaf"))
+    ids = [r["capsule_id"] for r in bundle["records"]]
+    bundle["records"] = [
+        # the certified id outside another record, or on the record inside its envelope
+        {"capsule_id": i, "capsule": RECORD} if wrapped else {"capsule": {"capsule_id": i}} for i in ids
+    ]
+    paths = []
+    for index, body in enumerate((MMR_JS, BUNDLE_JS)):
+        path = tmp_path / f"{index}.js"
+        path.write_text(body)
+        paths.append(str(path))
+    done = subprocess.run(
+        ["node", str(HERE / "js_harness_bundle.mjs"), *paths],
+        input=json.dumps({"fn": "checkCompleteness", "bundle": bundle}), capture_output=True, text=True, timeout=30,
+    )
+    assert done.returncode == 0, done.stderr
+    assert json.loads(done.stdout)["status"] == status, done.stdout

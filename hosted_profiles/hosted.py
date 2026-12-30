@@ -3475,7 +3475,8 @@ async function checkCompletenessUnguarded(bundle){
       return{status:"fail",detail:"bundle holds "+records.length+" records but the range proof claims "+
         (rp.to_seq-rp.from_seq+1)+" (seq "+rp.from_seq+"–"+rp.to_seq+")"};
     }
-    var bodyDigests=records.map(function(r){return r.capsule_id;});
+    /* the capsule_id of the record Integrity checks, inside its envelope */
+    var bodyDigests=records.map(function(r){return unwrapEnvelope(r).capsule_id;});
     /* Evidence Bundle -05 "The leaf of an entry": the older leaf when the
      * certificate names none, and no other value than the two formats. */
     var named=Object.prototype.hasOwnProperty.call(cc,"leaf");

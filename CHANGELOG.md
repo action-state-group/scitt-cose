@@ -11,6 +11,8 @@ All notable changes to this project will be documented in this file.
   invalid.
 - **Hosted viewer: an input that can be read as more than one record is not
   loaded.**
+- **Hosted viewer: the range certificate is checked against the capsule_id of
+  the record inside an envelope.**
 
 ## [0.8.3] — 2026-12-29
 
